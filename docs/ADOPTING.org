@@ -1,0 +1,72 @@
+#+title: Switching nelisp-line to the packages
+
+Not done.  It is a change in the nelisp-line repository, made and tested on a copy (DESIGN decision 3).
+
+* How
+Install the three packages, put their =src= directories on the load-path (nl-qr needs no extra entry for
+=third-party=), and replace the body of each old file by aliases.  Variables first: =defvaralias= must be in place
+before anything binds the old name.  Delete =vendor/qrencode= only afterwards.
+
+* lisp/nelisp-line-thrift.el
+#+begin_src elisp
+(require 'nl-thrift)
+(defvaralias 'nelisp-line-thrift-decode-strings 'nl-thrift-decode-strings)
+(defalias 'nelisp-line-thrift-encode-struct #'nl-thrift-encode-struct)
+(defalias 'nelisp-line-thrift-encode-message #'nl-thrift-encode-message)
+(defalias 'nelisp-line-thrift-decode-struct #'nl-thrift-decode-struct)
+(defalias 'nelisp-line-thrift-decode-message #'nl-thrift-decode-message)
+(defalias 'nelisp-line-thrift-skip-value #'nl-thrift-skip-value)
+(provide 'nelisp-line-thrift)
+#+end_src
+=nelisp-line-thrift-exception= is not part of this file and stays where it is.
+
+* lisp/nelisp-line-crypto.el
+Each line maps =nelisp-line-crypto-X= to =nl-crypto-X=.
+#+begin_src elisp
+(require 'nl-crypto)
+(defvaralias 'nelisp-line-crypto-x25519-raw-scalar 'nl-crypto-x25519-raw-scalar)
+;; Used by lisp/nelisp-line-e2ee.el and the tests although private.
+(defvaralias 'nelisp-line-crypto--shared-secrets 'nl-crypto--shared-secrets)
+(defvaralias 'nelisp-line-crypto--x25519-base-point 'nl-crypto--x25519-base-point)
+(defalias 'nelisp-line-crypto--xor #'nl-crypto--xor)
+(dolist (name '("sha256" "hmac-sha256" "x25519" "x25519-raw" "x25519-clamped-p" "x25519-public-key"
+                "x25519-generate-keypair" "x25519-shared-secret" "aes256-expand-key" "aes256-encrypt-block"
+                "aes256-decrypt-block" "aes256-cbc-encrypt" "aes256-cbc-decrypt" "aes256-gcm-encrypt"
+                "aes256-gcm-decrypt" "pkcs7-pad" "pkcs7-unpad" "random-bytes" "hex-encode" "hex-decode"
+                "bytes-to-int-le" "bytes-to-int-be" "int-to-bytes-le" "int-to-bytes-be"))
+  (defalias (intern (concat "nelisp-line-crypto-" name))
+    (intern (concat "nl-crypto-" name))))
+(provide 'nelisp-line-crypto)
+#+end_src
+
+* lisp/nelisp-line-qr.el
+#+begin_src elisp
+(require 'nl-qr)
+(defalias 'nelisp-line-qr-matrix #'nl-qr-matrix)          ; tools/windows-bridge.el
+(defalias 'nelisp-line-qr-to-svg #'nl-qr-to-svg)
+(defalias 'nelisp-line-qr-write-svg #'nl-qr-write-svg)    ; tools/login.el
+(provide 'nelisp-line-qr)
+#+end_src
+
+* Behaviour that changes
+- The decoder refuses input over its limits, truncated or malformed, a multibyte string, an unknown message type and
+  varints over 64 bits, with =nl-thrift-error= (a child of =error=).
+- X25519 signals =nl-crypto-low-order-point= instead of returning zeros.  In e2ee this happens for a bad peer key:
+  check that the caller reports it as a failed message and does not stop the receive loop.
+- AES block functions refuse blocks that are not 16 bytes.
+- Other errors carry new symbols and messages; code that matches the old message text would no longer match.
+- Random bytes come from =/dev/urandom= through =od= instead of openssl; on Windows from PowerShell only (the
+  openssl fallback is gone).
+
+* Tried on 2026-12-28
+With the thrift and crypto files replaced as above in a temporary copy, the crypto (21), e2ee (14) and request (8)
+tests passed on NeLisp and Emacs.  Of the thrift tests (16), =nelisp-line-thrift-varint-lengths= fails because it
+calls the private =nelisp-line-thrift--varint=; move it to the package or drop it.
+
+* To test before switching
+1. All tests of nelisp-line on a copy, with the runtime the service uses, on Linux and on Windows.
+2. PowerShell random bytes and =od= under the service's environment (PATH, sandbox).
+3. QR login on a phone: the SVG (tools/login.el) and the matrix (tools/windows-bridge.el).
+4. A real session on a copy of the state: log in, receive and send encrypted messages in a chat and in a group,
+   fetch history, transfer a file.
+5. Stored data and group keys read the same (the raw-scalar retry in particular).

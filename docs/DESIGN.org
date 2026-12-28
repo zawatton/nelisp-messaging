@@ -1,0 +1,35 @@
+#+title: nelisp-messaging design
+#+date: 2026-12-28
+* Goal
+Cut the reusable parts of nelisp-messenger, nelisp-line, nelisp-phonelink and nelisp-wl into NeLisp packages, each
+with one job, installed by nelix.  Layout, manifest, tests and recipes follow dev/nelisp-office (its docs/DESIGN.org).
+The programs in use keep running unchanged until a package has proved equal to the code it replaces.
+* Packages
+| stage | package     | comes from                                        | requires  | kind    |
+|-------+-------------+---------------------------------------------------+-----------+---------|
+|     1 | nl-thrift   | nelisp-line-thrift.el (compact protocol)          | -         | generic |
+|     1 | nl-crypto   | nelisp-line-crypto.el (X25519, AES, HMAC)         | -         | generic |
+|     1 | nl-qr       | nelisp-line-qr.el and its vendored qrencode       | -         | generic |
+|     2 | nl-mime     | talk/mail-parse.mjs, composing in mail-compose    | -         | generic |
+|     2 | nl-maildir  | mail-store, mail-index, mail-flags                | nl-mime   | generic |
+|     2 | nl-imap     | nelisp-wl IMAP operations, mail-imap              | -         | generic |
+|     2 | nl-smtp     | mail-smtp                                         | nl-mime   | generic |
+|     3 | nl-schedule | talk/scheduled.mjs (store, grace, missed, crash)  | -         | generic |
+|     3 | nl-outbox   | talk/outbox.mjs (order, sent/failed/uncertain)    | -         | generic |
+|     3 | nl-mcp      | the MCP dispatch of mcp/server.mjs                | -         | generic |
+|     4 | nl-obex     | phonelink-obex.el, phonelink-hex.el               | -         | generic |
+|     4 | nl-ancs     | phonelink-ancs.el                                 | nl-obex   | generic |
+|     5 | line-client | the rest of nelisp-line/lisp                      | stage 1   | private |
+Generic packages hold no account, contact, token, path or message.  line-client is never published.
+* Not packages
+The window (Sumi), Windows notifications and IME, Edge automation (LIFF, X), TDLib, and the OAuth gateway stay in
+JavaScript: they belong to one program or to a library with a JavaScript interface.
+* Decisions
+1. Search first: a package is not written when NeLisp's own packages, its vendored GNU Lisp or nelix already have it.
+2. Extraction keeps behaviour; an improvement is a separate change with its own test.
+3. nelisp-line switches to a package by aliases, in its own repository, after a real session was tested on a copy.
+4. Every package runs on NeLisp without Emacs and on GNU Emacs 31.
+5. Licences are recorded per package (qrencode is third party).
+* Acceptance
+Published test vectors where a standard has them; otherwise the old code and the new one on the same generated input.
+Speed no worse than the code replaced.  Every comparison has a negative control that is seen to fail.

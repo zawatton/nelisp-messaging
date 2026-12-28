@@ -1,0 +1,39 @@
+#!/bin/sh
+# Time the old nelisp-line code and the packages, each in its own process.
+# NL_OLD: nelisp-line checkout.  NL_IMPLS narrows the runtimes.
+set -u
+ulimit -v 8388608 || exit 1
+root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P) || exit 1
+old=${NL_OLD:-$root/../nelisp-line}
+[ -f "$old/lisp/nelisp-line-thrift.el" ] || { echo "no old code in $old; set NL_OLD" >&2; exit 1; }
+# Copy the old sources, so that no .elc is read or written there.
+tmp=$(mktemp -d) || exit 1
+trap 'rm -rf -- "$tmp"' EXIT
+mkdir -p "$tmp/lisp" "$tmp/vendor/qrencode" || exit 1
+for f in thrift crypto qr; do cp "$old/lisp/nelisp-line-$f.el" "$tmp/lisp/" || exit 1; done
+cp "$old/vendor/qrencode/qrencode.el" "$tmp/vendor/qrencode/" || exit 1
+paths="-L $root/tools/check -L $tmp/lisp"
+for d in "$root"/packages/*/src; do paths="$paths -L $d"; done
+ln -s "$root/tools/check/common.el" "$tmp/lisp/nl-check-common.el" || exit 1
+status=0
+for impl in ${NL_IMPLS:-nelisp emacs}; do
+    case $impl in
+        nelisp) bin=${NELISP:-nelisp} ;;
+        *) bin=${EMACS:-emacs}
+           # Time compiled code on Emacs, the same for both sides.
+           mkdir -p "$tmp/elc" || exit 1
+           cp "$tmp"/lisp/*.el "$tmp/vendor/qrencode/qrencode.el" "$root"/packages/*/src/*.el "$tmp/elc/" || exit 1
+           cp "$root/packages/nl-qr/src/third-party/qrencode.el" "$tmp/elc/" || exit 1
+           "$bin" -Q --batch -L "$tmp/elc" -f batch-byte-compile "$tmp"/elc/nl-*.el "$tmp"/elc/nelisp-*.el "$tmp/elc/qrencode.el" >"$tmp/compile.log" 2>&1
+           paths="-L $tmp/elc" ;;
+    esac
+    echo "$impl:"
+    for side in old new; do
+        # shellcheck disable=SC2086
+        NL_SIDE=$side "$bin" -Q --batch $paths -l "$root/tools/check/bench.el" >"$tmp/$side" 2>"$tmp/err" \
+            || { status=1; tail -n 5 "$tmp/err"; }
+    done
+    paste "$tmp/old" "$tmp/new" | LC_ALL=C awk -F '\t' '{
+        printf "%-20s x%-4d old %8.2f ms  new %8.2f ms  new/old %.2f\n", $1, $2, $3, $6, $6 / ($3 > 0 ? $3 : 0.000001) }'
+done
+exit $status

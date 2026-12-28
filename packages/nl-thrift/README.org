@@ -1,0 +1,30 @@
+#+title: nl-thrift
+
+The Apache Thrift compact protocol for NeLisp and GNU Emacs.  Schema-less: values carry their types.
+
+* Values
+A struct is =(:struct FIELD...)= with =FIELD= = =(ID TYPE VALUE)=.  Types: =:bool :byte :i16 :i32 :i64 :double
+:string :binary :struct (:list T) (:set T) (:map K V)=.  Maps are alists.
+
+* Functions
+- =(nl-thrift-encode-struct STRUCT)=, =(nl-thrift-encode-message NAME TYPE SEQID STRUCT)= return unibyte strings;
+  =TYPE= is =:call=, =:reply=, =:exception= or =:oneway=.
+- =(nl-thrift-decode-struct STRING &optional START)= returns =(STRUCT . END)=.
+- =(nl-thrift-decode-message STRING)= returns =(NAME TYPE SEQID STRUCT)=.
+- =(nl-thrift-skip-value STATE CODE)= with =STATE= = =[STRING POS]=.
+- =nl-thrift-decode-strings=: non-nil returns valid UTF-8 binaries as =:string=.
+
+* Untrusted input
+The decoder signals a child of =nl-thrift-error=: =-truncated=, =-malformed=, =-too-large= or =-too-deep=.
+| variable                | default  | limits                               |
+|-------------------------+----------+--------------------------------------|
+| =nl-thrift-max-input=     | 16 MiB   | input length                         |
+| =nl-thrift-max-depth=     | 64       | nesting of structs and containers    |
+| =nl-thrift-max-elements=  | 1000000  | fields plus container items          |
+A declared length or count larger than the bytes left is refused before anything is allocated.  The input must be a
+unibyte string.  Bytes after a complete struct or message are not examined.
+
+* Encoder limits
+The encoder trusts its argument: =:byte= keeps the low 8 bits and integers outside their type are not refused.
+
+Licence: GPL-3.0-or-later.

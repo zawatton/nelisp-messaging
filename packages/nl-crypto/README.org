@@ -1,0 +1,38 @@
+#+title: nl-crypto
+
+SHA-256, HMAC-SHA-256, X25519 and AES-256 (block, CBC, GCM) in Emacs Lisp.  Experimental.
+
+* Not constant-time
+The running time depends on keys and data (bignum arithmetic, table lookups by secret bytes, PKCS#7 checks).
+The GCM tag comparison has no early exit, but that does not make the rest constant-time.
+
+Do not use it:
+- where an attacker can measure timing, for example a network service answering chosen input, or a machine shared
+  with untrusted users;
+- as a CBC padding check visible to an attacker (padding oracle); CBC has no authentication of its own;
+- to protect long-term or high-value keys, or anything that needs an audited library.
+It is meant for a client talking with its own account from its own computer.  Use a native library otherwise.
+
+* Functions
+All byte strings are unibyte.  Errors are children of =nl-crypto-error=.
+- =nl-crypto-sha256=, =nl-crypto-hmac-sha256=.
+- =nl-crypto-x25519=, =-x25519-raw= (unclamped scalar), =-x25519-clamped-p=, =-x25519-public-key=,
+  =-x25519-generate-keypair=, =-x25519-shared-secret= (memoized; =nl-crypto-x25519-raw-scalar= selects the raw ladder;
+  =nl-crypto-clear-shared-secrets= empties the memo, which otherwise keeps keys in memory).
+  An all-zero result signals =nl-crypto-low-order-point=.
+- =nl-crypto-aes256-gcm-encrypt= returns =(CIPHERTEXT . TAG)=; =-gcm-decrypt= returns nil for a wrong tag.
+  Only 96-bit IVs.  Never reuse an IV with the same key.
+- =nl-crypto-aes256-cbc-encrypt= / =-decrypt= (PKCS#7 unless NO-PAD), =nl-crypto-pkcs7-pad= / =-unpad=.
+- =nl-crypto-aes256-encrypt-block= / =-decrypt-block=, =nl-crypto-aes256-expand-key=.
+- =nl-crypto-random-bytes=: =/dev/urandom= (through =od=), PowerShell's =RandomNumberGenerator= on Windows.
+  It never uses =random=.
+- Hex and integer helpers: =nl-crypto-hex-encode=, =-hex-decode=, =-bytes-to-int-le/be=, =-int-to-bytes-le/be=.
+
+Plaintext and AAD must be unibyte; a multibyte string with non-ASCII characters is not refused and gives wrong output.
+
+* Why not an existing library
+SHA-256 is the runtime's =secure-hash=.  NeLisp 8fb9a7c0a and the nelix registry have no HMAC-SHA-256, X25519 or AES.
+GNU Emacs has =rfc2104=, but it replaces a key longer than the block by the hex text of its hash, so RFC 4231 cases
+6 and 7 fail.  GNU Emacs also has =gnutls-symmetric-encrypt=, which NeLisp has not.
+
+Licence: GPL-3.0-or-later.

@@ -1,0 +1,21 @@
+#+title: nl-qr
+
+QR codes on NeLisp and GNU Emacs: module matrix, SVG and terminal text.  No network.
+
+- =(nl-qr-matrix STRING &optional ERRCORR)= returns a vector of row vectors, 1 = dark.
+- =(nl-qr-to-svg STRING &optional MODULE-PX QUIET-ZONE ERRCORR)=, =(nl-qr-write-svg STRING FILE)=.
+- =(nl-qr-to-text STRING &optional QUIET-ZONE INVERT ERRCORR)= draws with half blocks; use =INVERT= on a dark terminal.
+
+The encoder supports byte mode only.
+
+* Third party code
+=src/third-party/qrencode.el= is unmodified from https://github.com/ruediger/qrencode-el (master, fetched
+2026-11-25, sha256 =ec9f4f5c459ed32486689e602c1f54e012a56b46663976e1945a070cbdc7cdf7=).
+Copyright (C) 2021-2026 Free Software Foundation, Inc.  GNU General Public License version 3 or later, without
+warranty; the notice is in the file header, and =src/third-party/README= is the origin note.  Whoever distributes it
+must keep the notices and offer the source under the same terms.
+
+Licence of this package: GPL-3.0-or-later, because it loads and is distributed with that code.
+
+* NeLisp note
+The =seq= library of NeLisp 8fb9a7c0a has no =seq-copy= and =seq-doseq=; =nl-qr= defines them when missing.
