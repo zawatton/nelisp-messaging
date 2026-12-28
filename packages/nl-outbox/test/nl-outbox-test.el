@@ -83,7 +83,7 @@
                                      (funcall done 'other)))
                            :now (lambda () 0)
                            :on-error #'ignore)))
-    (should (eq (nl-outbox-entry-state (nl-outbox-enqueue o "k" "boom")) 'failed))
+    (should (eq (nl-outbox-entry-state (nl-outbox-enqueue o "k" "boom")) 'uncertain))
     (should (eq (nl-outbox-entry-state (nl-outbox-enqueue o "k" "x")) 'failed))
     ;; The earlier failed entry is forgotten by the next item.
     (should (= (length (nl-outbox-entries o "k")) 1))))

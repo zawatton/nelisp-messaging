@@ -11,7 +11,7 @@ An outbox for NeLisp and GNU Emacs: items of one conversation go to the caller's
   =(nl-outbox-check O)=
 - States: =queued=, =sending=, =sent=, =failed=, =uncertain=, =cancelled=.
 - =done= takes =sent=, =uncertain= or anything else (failure).  Only its first call counts.  A sender that signals
-  counts as =failed=; one that may already have delivered must report =uncertain= itself.
+  counts as =uncertain=, since the error may have come after delivery; report a known failure with =done=.
 - A deadline needs =:set-timer= and =:cancel-timer=.  Past it a queued item fails (=expired=) without being sent, one
   being sent becomes =uncertain= (=timeout=) and the next item starts.
 - Sent and cancelled entries are dropped.  Failed and uncertain ones stay until the next item of the conversation.

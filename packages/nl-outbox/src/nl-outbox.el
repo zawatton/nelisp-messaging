@@ -136,8 +136,9 @@ state, ON-ERROR an error object."
       (condition-case err
           (funcall (nl-outbox-send o) entry done)
         (error
+         ;; The error may have come after the item left.
          (nl-outbox--report o err)
-         (funcall done 'failed))))))
+         (funcall done 'uncertain))))))
 
 (defun nl-outbox--pump (o key)
   "Hand over items of KEY while none is being sent.
