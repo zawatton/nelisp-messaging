@@ -32,6 +32,13 @@ the delivery function.
   reported to =:on-error= as =(nl-schedule-damaged FILE ASIDE)=.
 - Payloads are plain data: symbols, numbers, multibyte or ASCII strings, conses and vectors.
 
+* Durability
+A save writes a new file, flushes it, renames it over the state file and flushes the directory,
+and only then is a job delivered.  =(nl-schedule-durable-p)= says whether the runtime can do
+this.  It is true on NeLisp on Linux x86_64.  On GNU Emacs =write-region= flushes the file but
+the directory cannot be flushed, so a power loss may bring back the previous state.  On other
+runtimes (NeLisp on Windows or another architecture) nothing may be flushed.
+
 * Limits
 - One scheduler, in one process, per file.  There is no lock.
 - Atomic against a killed process.  Survival of power loss depends on the runtime's fsync, which is not verified on

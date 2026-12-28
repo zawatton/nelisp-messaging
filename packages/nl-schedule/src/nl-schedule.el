@@ -149,13 +149,56 @@ calendar of the one year limit."
       (signal 'nl-schedule-invalid-data nil))
     copy))
 
+;;;; Durable writes
+
+;; NeLisp's `write-region' opens, writes and closes without fsync, so the
+;; calls are made here.  The numbers are those of Linux on x86_64.
+(defun nl-schedule--syscall-fsync (path)
+  "Flush the file or directory PATH to disk; non-nil on success."
+  (let ((fd (nelisp--syscall-path-int 2 (expand-file-name path) 0))) ; open
+    (and (>= fd 0)
+         (unwind-protect (eql (syscall-direct 74 fd 0 0 0 0 0) 0) ; fsync
+           (syscall-direct 3 fd 0 0 0 0 0)))))                    ; close
+
+(defvar nl-schedule-sync-function
+  (and (eq system-type 'gnu/linux)
+       (fboundp 'nelisp--syscall-path-int)
+       (fboundp 'syscall-direct)
+       (string-prefix-p "x86_64" system-configuration)
+       #'nl-schedule--syscall-fsync)
+  "Function flushing a file or directory name to disk, or nil if none.
+It returns non-nil on success.  It is nil on GNU Emacs, where
+`write-region' flushes the file itself and a directory cannot be flushed.")
+
+(defun nl-schedule-durable-p ()
+  "Non-nil if a save flushes both the state file and its directory."
+  (and nl-schedule-sync-function t))
+
+(defun nl-schedule--sync (path)
+  (when (and nl-schedule-sync-function
+             (not (funcall nl-schedule-sync-function path)))
+    (signal 'file-error (list "Cannot flush to disk" path))))
+
+(defun nl-schedule--make-directory (dir)
+  "Create DIR and missing parents, flushing each parent that gained an entry."
+  (let ((missing nil)
+        (next (directory-file-name dir)))
+    (while (not (file-directory-p next))
+      (push next missing)
+      (setq next (directory-file-name (file-name-directory next))))
+    (with-file-modes #o700 (make-directory dir t))
+    (dolist (new missing)
+      (nl-schedule--sync (file-name-directory new)))))
+
 (defun nl-schedule--write (file items)
-  "Replace FILE by ITEMS: a new file of mode 600, then rename."
+  "Replace FILE by ITEMS: a new file of mode 600, then rename.
+The new file is flushed before the rename and the directory after it.
+An error means the items may not be on disk."
   (let ((dir (file-name-directory file))
         (scratch (format "%s.%d-%06x.tmp" file (emacs-pid) (random #x1000000)))
         (done nil))
     (unless (file-directory-p dir)
-      (with-file-modes #o700 (make-directory dir t)))
+      (nl-schedule--make-directory dir))
     (unwind-protect
         (let ((coding-system-for-write 'utf-8-unix)
               (write-region-inhibit-fsync nil))
@@ -163,8 +206,10 @@ calendar of the one year limit."
             (write-region (concat (nl-schedule--print (cons 'nl-schedule-1 items)) "\n")
                           nil scratch nil 'silent nil 'excl))
           (set-file-modes scratch #o600)
+          (nl-schedule--sync scratch)
           (rename-file scratch file t)
-          (setq done t))
+          (setq done t)
+          (nl-schedule--sync dir))
       (unless done
         (condition-case nil (delete-file scratch) (file-error nil))))))
 

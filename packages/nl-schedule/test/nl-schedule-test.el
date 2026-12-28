@@ -419,5 +419,19 @@
       (delete-file file)
       (should-error (nl-schedule-export s) :type 'nl-schedule-damaged))))
 
+(ert-deftest nl-schedule-test-a-failed-flush-fails-the-save ()
+  (nl-schedule-test--with file
+    (let* ((s (nl-schedule-test--make file))
+           (job (nl-schedule-create s "a" (+ nl-schedule-test--time 1000)))
+           (flushed nil))
+      (let ((nl-schedule-sync-function
+             (lambda (path) (push path flushed) nil)))
+        (should-error (nl-schedule-send-now s (plist-get job :id))
+                      :type 'file-error))
+      (should flushed)
+      (should-not nl-schedule-test--sent)
+      (should (equal (nl-schedule-test--states s) '(pending)))
+      (nl-schedule-stop s))))
+
 (provide 'nl-schedule-test)
 ;;; nl-schedule-test.el ends here
