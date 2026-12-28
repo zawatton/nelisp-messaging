@@ -5,9 +5,12 @@
 (require 'nl-qr)
 (require 'nl-mime)
 (require 'nl-maildir)
+(require 'nl-schedule)
+(require 'nl-outbox)
 
 (let ((store (getenv "NL_SCRATCH")))
-  (dolist (name '("nl-thrift" "nl-crypto" "nl-qr" "qrencode" "nl-mime" "nl-maildir"))
+  (dolist (name '("nl-thrift" "nl-crypto" "nl-qr" "qrencode" "nl-mime" "nl-maildir"
+                  "nl-schedule" "nl-outbox"))
     (let ((file (locate-library name)))
       (unless (and file (string-prefix-p (file-truename store) (file-truename file)))
         (error "%s loaded from %s, not from the store" name file)))))
@@ -32,4 +35,20 @@
 (let ((folder (nl-maildir-make (make-temp-file "nl-installed" t))))
   (unless (equal (nl-maildir-read folder (nl-maildir-deliver folder "x")) "x")
     (error "nl-maildir failed")))
+(let ((s (nl-schedule-make
+          :file (concat (make-temp-file "nl-installed" t) "/state")
+          :now (lambda () 1000)
+          :set-timer (lambda (_delay _fn) 1)
+          :cancel-timer #'ignore
+          :dispatch (lambda (_job done) (funcall done 'sent)))))
+  (nl-schedule-start s)
+  (unless (eq (plist-get (nl-schedule-send-now
+                          s (plist-get (nl-schedule-create s "x" 2000) :id))
+                         :state)
+              'sent)
+    (error "nl-schedule failed")))
+(let ((o (nl-outbox-make :send (lambda (_entry done) (funcall done 'sent))
+                         :now (lambda () 0))))
+  (unless (eq (nl-outbox-entry-state (nl-outbox-enqueue o "k" "x")) 'sent)
+    (error "nl-outbox failed")))
 (princ "installed packages work\n")

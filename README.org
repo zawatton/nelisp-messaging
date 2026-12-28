@@ -5,7 +5,9 @@ Read docs/DESIGN.org first.  The programs in use are not switched; see docs/ADOP
 
 Done (stage 1): [[file:packages/nl-thrift/README.org][nl-thrift]], [[file:packages/nl-crypto/README.org][nl-crypto]],
 [[file:packages/nl-qr/README.org][nl-qr]].
-Done (stage 2): [[file:packages/nl-mime/README.org][nl-mime]], [[file:packages/nl-maildir/README.org][nl-maildir]].  Licence: GPL-3.0-or-later (LICENSE).
+Done (stage 2): [[file:packages/nl-mime/README.org][nl-mime]], [[file:packages/nl-maildir/README.org][nl-maildir]].
+Done (stage 3): [[file:packages/nl-schedule/README.org][nl-schedule]], [[file:packages/nl-outbox/README.org][nl-outbox]].
+nl-mcp is not written, see DESIGN.  Licence: GPL-3.0-or-later (LICENSE).
 
 * Checks
 Runtimes: =NELISP= (default =nelisp=) and =EMACS= (default =emacs=).  Every script limits virtual memory to 8 GiB.

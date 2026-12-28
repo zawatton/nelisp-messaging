@@ -1,0 +1,37 @@
+#+title: nl-schedule
+
+A durable store of future jobs for NeLisp and GNU Emacs.  The payload is the caller's; so are the clock, the timer and
+the delivery function.
+
+* Use
+#+begin_src elisp
+(setq s (nl-schedule-make :file FILE :now NOW-MS :set-timer SET :cancel-timer CANCEL
+                          :dispatch (lambda (job done) ... (funcall done 'sent))))
+(nl-schedule-start s)
+(nl-schedule-create s '(:to "somewhere" :text "hello") DUE-MS)
+#+end_src
+- =(nl-schedule-create S PAYLOAD DUE)=, =(nl-schedule-update S ID :payload P :due D)=, =(nl-schedule-cancel S ID)=,
+  =(nl-schedule-send-now S ID)=, =(nl-schedule-list S)=, =(nl-schedule-get S ID)=, =(nl-schedule-check S)=,
+  =(nl-schedule-stop S)=
+- A job is a plist =(:id :due :created :updated :state :reason :waiting :payload)=; times are milliseconds.
+- States: =pending=, =missed=, =sending=, =sent=, =cancelled=, =failed=.
+- =done= takes =sent=, =uncertain= or anything else (failure).  Only its first call counts.
+- Optional: =:blocked= (why a job cannot go now), =:notify= (became missed or failed), =:changed=, =:removed= (pruned),
+  =:on-error=, =:grace= (10 min), =:retention= (7 days), =:wake= (30 s), =:utc-offset= (seconds).
+
+* Rules
+- Due times are in the future and at most one calendar year ahead.
+- A due job waits while blocked; past the grace period it becomes =missed= and is sent only by =send-now= or =update=.
+- =sending= is written before delivery.  After a crash it becomes =failed= with reason =uncertain= and is never sent
+  again by itself.  =update= on such a job is an explicit decision to send again; the caller should ask first.
+- The state file is replaced atomically and has mode 600.  A damaged file is renamed to =FILE.damaged-TIME= and
+  reported to =:on-error= as =(nl-schedule-damaged FILE ASIDE)=.
+- Payloads are plain data: symbols, numbers, multibyte or ASCII strings, conses and vectors.
+
+* Limits
+- One scheduler, in one process, per file.  There is no lock.
+- Atomic against a killed process.  Survival of power loss depends on the runtime's fsync, which is not verified on
+  NeLisp; the directory is never synced.
+- The one year limit uses a fixed UTC offset, so it can differ by the daylight saving shift.
+
+Licence: GPL-3.0-or-later.

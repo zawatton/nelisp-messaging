@@ -16,7 +16,7 @@ The programs in use keep running unchanged until a package has proved equal to t
 |     2 | nl-smtp     | not written: smtpmail and smtp, see Stage 2       | -         | generic |
 |     3 | nl-schedule | talk/scheduled.mjs (store, grace, missed, crash)  | -         | generic |
 |     3 | nl-outbox   | talk/outbox.mjs (order, sent/failed/uncertain)    | -         | generic |
-|     3 | nl-mcp      | the MCP dispatch of mcp/server.mjs                | -         | generic |
+|     3 | nl-mcp      | not written, see Stage 3                          | -         | generic |
 |     4 | nl-obex     | phonelink-obex.el, phonelink-hex.el               | -         | generic |
 |     4 | nl-ancs     | phonelink-ancs.el                                 | nl-obex   | generic |
 |     5 | line-client | the rest of nelisp-line/lisp                      | stage 1   | private |
@@ -57,6 +57,26 @@ What nl-mime reuses, and what it replaces for a measured reason (one code path o
 | RFC 2047, RFC 2231, MIME tree  | replaced (=rfc2047=, =rfc2231=, =mm-decode=) | do not load on NeLisp; unbounded on Emacs                   |
 | addresses                      | replaced (=ietf-drums= loads)     | drops a raw Japanese name; 15 KB of =<(,= takes 65 s on NeLisp       |
 | composing                      | replaced (=mml=, =rfc2047=)       | =mm-util= does not load on NeLisp                                      |
+
+* Stage 3
+- nl-schedule follows =talk/scheduled.mjs= and its tests.  Differences: the payload is opaque (no recipient, draft or
+  attachment rules, no failure mail; =:removed= lets a caller delete its files); an interrupted delivery is =failed=
+  with reason =uncertain=, as there; one timer capped at 30 s replaces timer plus wake interval; reports arriving after
+  =stop= are not recorded (a stopped instance must not overwrite a newer one); a damaged file is moved aside instead of
+  refusing to start; the one year limit uses a fixed UTC offset.
+- nl-outbox follows =talk/outbox.mjs= (no test there covers it).  Added: deadlines.  Left out: attachment progress and
+  abort, cancelling an item already being sent, message list overlay, Prewarm.  Sending starts inside =enqueue= when
+  the conversation is idle, so that item cannot be cancelled.
+
+** nl-mcp (searched 2026-12-28, NeLisp 8fb9a7c0a)
+=anvil-server.el= already dispatches MCP, so nl-mcp is not written (decision 1).  Measured on NeLisp with only
+anvil on the load-path:
+- loading fails: =void-function documentation= (tool registration of =anvil-server-metrics=, which it requires);
+- with a stub =documentation= it loads; its only anvil =require= is that metrics file;
+- =anvil-server-process-jsonrpc= needs a started server, and =anvil-server-start= (in =anvil-server-commands.el=) fails:
+  =void-function called-interactively-p=.
+So =initialize= and =tools/list= were not reached.  The two missing functions belong in NeLisp or anvil; whether more
+is missing after them is not known.
 
 * Not packages
 The window (Sumi), Windows notifications and IME, Edge automation (LIFF, X), TDLib, and the OAuth gateway stay in
