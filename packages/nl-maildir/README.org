@@ -1,0 +1,27 @@
+#+title: nl-maildir
+
+Maildir files for NeLisp and GNU Emacs: names, flags, listing, delivery.
+
+* Entries
+A message is a plist =(:id :file :subdir :flags :epoch :uid :validity :seen :flagged)=.  =:id= is =UID.VALIDITY= when
+the name carries both, else the name without its flags; it survives a flag rename.  The flag text is =-2,= or =:2,=.
+
+* Functions
+- =(nl-maildir-folder ROOT NAME...)=, =(nl-maildir-folders ROOT)=, =(nl-maildir-make FOLDER)=
+- =(nl-maildir-list FOLDER)= (new then cur, newest first), =(nl-maildir-find FOLDER ID)=
+- =(nl-maildir-read FOLDER ENTRY &optional LIMIT)=: unibyte bytes, nil if the file is gone
+- =(nl-maildir-deliver FOLDER BYTES :flags "S")=: written in =tmp=, then hard linked to its final name
+- =(nl-maildir-set-flags FOLDER ENTRY :add "F" :remove "S")=, =(nl-maildir-set-seen FOLDER ENTRY SEEN)=;
+  the letters are =DFPRST=, renamed files get =nl-maildir-info= (default =-2,=, as messenger writes)
+
+* Safety
+Names with separators or NUL, hidden names and symbolic links are refused.  A final name is made with link(2), which
+fails if it is taken (=nl-maildir-exists=).  A rename is link then unlink: for a moment both names exist.
+
+* Limits
+- Where no hard link function is available (file system without links; NeLisp other than x86_64 GNU/Linux),
+  =rename-file= is used, which refuses an existing name only as well as the runtime's check does.
+- Links are checked before use, not held: a program that swaps a directory between check and use can still win.
+- Folder names are not decoded from modified UTF-7.
+
+Licence: GPL-3.0-or-later.

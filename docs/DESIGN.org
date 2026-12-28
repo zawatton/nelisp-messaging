@@ -11,9 +11,9 @@ The programs in use keep running unchanged until a package has proved equal to t
 |     1 | nl-crypto   | nelisp-line-crypto.el (X25519, AES, HMAC)         | -         | generic |
 |     1 | nl-qr       | nelisp-line-qr.el and its vendored qrencode       | -         | generic |
 |     2 | nl-mime     | talk/mail-parse.mjs, composing in mail-compose    | -         | generic |
-|     2 | nl-maildir  | mail-store, mail-index, mail-flags                | nl-mime   | generic |
-|     2 | nl-imap     | nelisp-wl IMAP operations, mail-imap              | -         | generic |
-|     2 | nl-smtp     | mail-smtp                                         | nl-mime   | generic |
+|     2 | nl-maildir  | mail-store, mail-index, mail-flags                | -         | generic |
+|     2 | nl-imap     | not written yet, see Stage 2                      | -         | generic |
+|     2 | nl-smtp     | not written: smtpmail and smtp, see Stage 2       | -         | generic |
 |     3 | nl-schedule | talk/scheduled.mjs (store, grace, missed, crash)  | -         | generic |
 |     3 | nl-outbox   | talk/outbox.mjs (order, sent/failed/uncertain)    | -         | generic |
 |     3 | nl-mcp      | the MCP dispatch of mcp/server.mjs                | -         | generic |
@@ -21,6 +21,43 @@ The programs in use keep running unchanged until a package has proved equal to t
 |     4 | nl-ancs     | phonelink-ancs.el                                 | nl-obex   | generic |
 |     5 | line-client | the rest of nelisp-line/lisp                      | stage 1   | private |
 Generic packages hold no account, contact, token, path or message.  line-client is never published.
+* Stage 2
+- nl-imap is not written: it waits for the networking work in the NeLisp core.
+- nl-smtp is not written: the vendored =smtpmail= and =smtp= cover it (decision 1).
+- nl-maildir: nnmaildir is not vendored.  nl-maildir needs no other package; mail-index is not ported.
+
+** Why nl-mime exists (measured 2026-12-28, NeLisp 8fb9a7c0a, GNU Emacs 31.1)
+On NeLisp =mail-parse=, =rfc2047=, =rfc2231=, =mm-util= and =mm-decode= fail to load (=void-function
+coding-system-p=; with =emacs-cc-coding-1= loaded first, =sort-coding-systems=), =utf7= is not found, and
+=decode-coding-string= knows UTF-8 only.  =qp=, =rfc2045= and =ietf-drums= load.  "ok" is the right answer.
+| synthetic case                  | GNU on NeLisp | GNU on Emacs                 | mail-parse.mjs | nl-mime (both) |
+|---------------------------------+---------------+------------------------------+----------------+----------------|
+| encoded words UTF-8/JIS/SJIS    | no load       | ok                           | ok             | ok             |
+| character split between words   | no load       | ok                           | ok             | ok             |
+| RFC 2231 split file name        | no load       | ok                           | ok             | ok             |
+| nested multipart                | no load       | ok                           | ok             | ok             |
+| base64 and QP bodies            | no load       | transfer ok, charset not applied by the probe | ok | ok   |
+| raw 8 bit headers               | no load       | bytes, not decoded           | ok             | ok             |
+| missing final boundary          | no load       | ok                           | ok             | ok             |
+| 300 parts                       | no load       | all 300, no limit            | 200 limit      | 200 limit      |
+| nesting of 15                   | no load       | followed, no limit           | cut at 10      | cut at 10      |
+| 1 MiB header                    | no load       | ok                           | cut at 64 KiB  | cut at 64 KiB  |
+| 1 MiB of encoded words          | no load       | 3.4 s, 324000 char subject   | 6 ms, cut      | cut            |
+Time per small message: Emacs GNU about 35 ms in a new process (first use), mjs under 2 ms; nl-mime under 5 ms on
+NeLisp after the charset map is loaded (about 0.1 s, once).  Hostile input of 0.1 to 1 MiB takes at most 2.3 s on
+NeLisp (600 KiB of Shift_JIS text).
+
+What nl-mime reuses, and what it replaces for a measured reason (one code path on both runtimes):
+| part                           | GNU code                          | reason if replaced                                                 |
+|--------------------------------+-----------------------------------+--------------------------------------------------------------------|
+| quoted-printable               | reused: =qp= (trailing blanks cut first) | loads and decodes on both; alone it keeps trailing blanks    |
+| base64, UTF-8                  | reused: builtins                  | input is cleaned first: =base64-decode-string= signals on junk or missing padding |
+| charset tables                 | reused: GNU charset maps          | -                                                                  |
+| Japanese and single byte text  | replaced                          | NeLisp: =coding-system-error=; Emacs =iso-2022-jp= garbles NEC row 13, keeps bad bytes |
+| RFC 2047, RFC 2231, MIME tree  | replaced (=rfc2047=, =rfc2231=, =mm-decode=) | do not load on NeLisp; unbounded on Emacs                   |
+| addresses                      | replaced (=ietf-drums= loads)     | drops a raw Japanese name; 15 KB of =<(,= takes 65 s on NeLisp       |
+| composing                      | replaced (=mml=, =rfc2047=)       | =mm-util= does not load on NeLisp                                      |
+
 * Not packages
 The window (Sumi), Windows notifications and IME, Edge automation (LIFF, X), TDLib, and the OAuth gateway stay in
 JavaScript: they belong to one program or to a library with a JavaScript interface.

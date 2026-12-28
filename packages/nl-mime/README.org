@@ -1,0 +1,34 @@
+#+title: nl-mime
+
+A bounded MIME reader and composer for NeLisp and GNU Emacs.  Input is untrusted.
+
+* Functions
+- =(nl-mime-parse BYTES)= takes a unibyte string and returns a plist: =:headers= (raw unibyte values), =:subject=,
+  =:from=, =:to=, =:cc=, =:reply-to= (lists of =(NAME . ADDRESS)=), =:date= (the header text, not parsed),
+  =:message-id=, =:in-reply-to=, =:references=, =:text=, =:html=, =:attachments= and =:truncated=.
+  An attachment is =(:name :type :size :data :content-id :inline)= with unibyte =:data=.
+- =(nl-mime-build :from F :to L :cc L :subject S :text S :attachments ((NAME . DATA)...) :in-reply-to ID
+  :references IDS :date TIME :zone SECONDS :random FN)= returns a unibyte ASCII message with CRLF ends, the bytes
+  =buildMime= of messenger writes.  It signals =nl-mime-invalid= for controls or line breaks in any header value.
+- =nl-mime-decode-text=, =nl-mime-decode-words=, =nl-mime-parse-parameters=, =nl-mime-parse-addresses=.
+
+* Charsets
+UTF-8, US-ASCII, ISO-2022-JP, Shift_JIS/CP932, EUC-JP, ISO-8859-N, windows-125N (latin1 and iso-8859-1 are read as
+windows-1252).  Unlabelled text is guessed: ISO-2022, UTF-8, Shift_JIS, EUC-JP, latin-1.  The tables are the charset
+maps of GNU Emacs (=nl-mime-charset-map-directory= overrides where they are looked for).  Other labels use UTF-8 with
+replacement characters.  JIS X 0212 and the user defined area of CP932 are not decoded.
+
+* Limits
+| variable               | default | variable                  | default |
+|------------------------+---------+---------------------------+---------|
+| =nl-mime-max-input=      | 32 MiB  | =nl-mime-max-parts=         | 200     |
+| =nl-mime-max-header=     | 64 KiB  | =nl-mime-max-text=          | 200000  |
+| =nl-mime-max-fields=     | 500     | =nl-mime-max-html=          | 2000000 |
+| =nl-mime-max-depth=      | 10      | =nl-mime-max-addresses=     | 100     |
+| =nl-mime-max-attachments= | 100   |                           |         |
+
+* Differences from mail-parse.mjs
+=:text= holds the text/plain parts only: HTML is returned, not converted to text.  =:date= is not parsed.
+No size limit applies to attachment data beyond =nl-mime-max-input=.
+
+Licence: GPL-3.0-or-later.
