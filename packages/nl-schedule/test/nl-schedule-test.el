@@ -386,5 +386,38 @@
           (nl-schedule-stop s)))
       (should (equal (nl-schedule-test--file-string log) "call\n")))))
 
+(ert-deftest nl-schedule-test-payload-and-own-id ()
+  (nl-schedule-test--with file
+    (let* ((s (nl-schedule-test--make file))
+           (job (nl-schedule-create s "a" (+ nl-schedule-test--time 1000) "own")))
+      (should (equal (plist-get job :id) "own"))
+      (should-error (nl-schedule-create s "b" (+ nl-schedule-test--time 1000) "own")
+                    :type 'nl-schedule-invalid-data)
+      (nl-schedule-cancel s "own")
+      (let ((next (nl-schedule-set-payload s "own" "c")))
+        (should (eq (plist-get next :state) 'cancelled))
+        (should (equal (plist-get next :payload) "c"))
+        (should (equal (plist-get next :updated) (plist-get job :updated))))
+      (should-error (nl-schedule-set-payload s "none" "c")
+                    :type 'nl-schedule-not-editable)
+      (nl-schedule-stop s))))
+
+(ert-deftest nl-schedule-test-import-and-export ()
+  (nl-schedule-test--with file
+    (let* ((s (nl-schedule-test--make file))
+           (now nl-schedule-test--time))
+      (should-error (nl-schedule-import s nil) :type 'nl-schedule-error)
+      (nl-schedule-stop s)
+      (nl-schedule-import
+       s (list (list :id "a" :due now :created now :updated now :state 'sending
+                     :reason nil :waiting nil :payload "p")))
+      (should (eq (plist-get (car (nl-schedule-export s)) :state) 'sending))
+      (nl-schedule-start s)
+      (should (equal (nl-schedule-test--states s) '(failed)))
+      (should-not nl-schedule-test--sent)
+      (nl-schedule-stop s)
+      (delete-file file)
+      (should-error (nl-schedule-export s) :type 'nl-schedule-damaged))))
+
 (provide 'nl-schedule-test)
 ;;; nl-schedule-test.el ends here

@@ -13,6 +13,10 @@ the delivery function.
 - =(nl-schedule-create S PAYLOAD DUE)=, =(nl-schedule-update S ID :payload P :due D)=, =(nl-schedule-cancel S ID)=,
   =(nl-schedule-send-now S ID)=, =(nl-schedule-list S)=, =(nl-schedule-get S ID)=, =(nl-schedule-check S)=,
   =(nl-schedule-stop S)=
+- =(nl-schedule-create S PAYLOAD DUE ID)= stores the job under the caller's unused ID string.
+- =(nl-schedule-set-payload S ID PAYLOAD)= replaces the payload and keeps the state and times.
+- =(nl-schedule-import S JOBS)= and =(nl-schedule-export S)= move jobs into and out of the file of a
+  stopped scheduler.  An imported =sending= job becomes uncertain at the next start.
 - A job is a plist =(:id :due :created :updated :state :reason :waiting :payload)=; times are milliseconds.
 - States: =pending=, =missed=, =sending=, =sent=, =cancelled=, =failed=.
 - =done= takes =sent=, =uncertain= or anything else (failure).  Only its first call counts.

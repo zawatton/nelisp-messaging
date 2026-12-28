@@ -390,12 +390,14 @@ A caller may also call it after the machine wakes up."
   "Return the job ID of S, or nil."
   (nl-schedule--public (nl-schedule--find s id)))
 
-(defun nl-schedule-create (s payload due)
-  "Store a job sending PAYLOAD at DUE and return it."
+(defun nl-schedule-create (s payload due &optional id)
+  "Store a job sending PAYLOAD at DUE and return it.
+ID, when given, is a string not used by another job."
   (unless (nl-schedule-running s)
     (signal 'nl-schedule-unavailable nil))
-  (let ((now (funcall (nl-schedule-now s)))
-        (id nil))
+  (let ((now (funcall (nl-schedule-now s))))
+    (when (and id (or (not (stringp id)) (nl-schedule--find s id)))
+      (signal 'nl-schedule-invalid-data (list id)))
     (nl-schedule--check-due s due now)
     (while (or (not id) (nl-schedule--find s id))
       (cl-incf (nl-schedule-serial s))
@@ -427,6 +429,53 @@ A caller may also call it after the machine wakes up."
      (nl-schedule--replace
       s item (nl-schedule--with (nl-schedule--result item 'pending now nil)
                                 :due due :payload payload)))))
+
+(defun nl-schedule-set-payload (s id payload)
+  "Replace the payload of job ID without changing its state or times."
+  (unless (nl-schedule-running s)
+    (signal 'nl-schedule-unavailable nil))
+  (let ((item (nl-schedule--find s id)))
+    (unless item
+      (signal 'nl-schedule-not-editable (list id)))
+    (nl-schedule--public
+     (nl-schedule--replace
+      s item (nl-schedule--with item :payload (nl-schedule--copy-data payload))))))
+
+(defun nl-schedule-import (s jobs)
+  "Write JOBS, taken over from another store, to the file of stopped S.
+Any jobs already in the file are replaced.  A job is a plist as returned
+by `nl-schedule-list'.  A `sending' job is kept as such, so that
+`nl-schedule-start' reports it as uncertain."
+  (when (nl-schedule-running s)
+    (signal 'nl-schedule-error (list "stop the scheduler before an import")))
+  (let ((items (mapcar (lambda (job)
+                         (unless (nl-schedule--item-p job)
+                           (signal 'nl-schedule-invalid-data nil))
+                         (nl-schedule--copy-data job))
+                       jobs))
+        (ids (make-hash-table :test 'equal)))
+    (dolist (item items)
+      (when (gethash (plist-get item :id) ids)
+        (signal 'nl-schedule-invalid-data (list (plist-get item :id))))
+      (puthash (plist-get item :id) t ids))
+    (nl-schedule--write (nl-schedule-file s) items)
+    (setf (nl-schedule-items s) nil)
+    (length items)))
+
+(defun nl-schedule-export (s)
+  "Return the jobs in the file of S without starting or changing anything.
+A missing or damaged file signals an error."
+  (let ((file (nl-schedule-file s)))
+    (unless (file-exists-p file)
+      (signal 'nl-schedule-damaged (list file)))
+    (let ((parsed (nl-schedule--parse
+                   (with-temp-buffer
+                     (let ((coding-system-for-read 'utf-8-unix))
+                       (insert-file-contents file))
+                     (buffer-string)))))
+      (unless parsed
+        (signal 'nl-schedule-damaged (list file)))
+      (car parsed))))
 
 (defun nl-schedule-cancel (s id)
   "Cancel the pending or missed job ID."
