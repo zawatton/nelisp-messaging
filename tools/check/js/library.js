@@ -1,0 +1,16 @@
+console.log([3, 1, 2].sort().map((x) => x * 2), [1, [2, [3]]].flat(Infinity), Array.from({ length: 3 }, (_, i) => i));
+console.log([1, 2, 3].reduce((a, b) => a + b), [5, 6, 7].findIndex((x) => x === 6), [1, 2, 3].includes(2));
+console.log(JSON.stringify({ a: [1, 2], b: "x", c: undefined, d: { e: null } }), JSON.parse('[1,{"a":true}]'));
+console.log(JSON.stringify([1, { a: 2 }], null, 2));
+console.log(Object.entries({ x: 1, y: 2 }), Object.assign({}, { a: 1 }), Object.keys([4, 5]));
+const map = new Map([[1, 2], ["a", {}]]);
+console.log(map, new Set([1, 1, 2]), map.get(1), map.size);
+console.log(Math.max(1, 2), Math.min(), Math.floor(-1.5), Math.round(2.5), Math.sqrt(16), Math.sign(-3), Math.hypot(3, 4), Math.atan2(1, 1).toFixed(4));
+console.log(Number("0x10"), parseInt("42px"), parseFloat("3.5e2z"), (255).toString(16), (3.14159).toFixed(2), Number.MAX_SAFE_INTEGER);
+console.log("Hello".padStart(8, "."), "a,b,c".split(","), "abc".localeCompare("abd"), "😀x".length, [..."😀x"]);
+const f = new Float32Array(4); f.fill(1.5);
+const u = new Uint8Array(f.buffer);
+console.log(f, u[3], new Uint8ClampedArray([300, -1, 1.5]), new Int16Array([40000]));
+const d = new DataView(new ArrayBuffer(8)); d.setFloat64(0, Math.PI); console.log(d.getUint32(0), d.getFloat64(0));
+console.log(new Date(0).toISOString(), new Date(Date.UTC(2024, 1, 29, 12)).getDate(), String(Symbol("q")));
+const e = new RangeError("bad"); console.log(e.message, e.name, String(e));
