@@ -27,9 +27,24 @@ Names follow Canvas 2D with the prefix =nl-canvas-=; properties are =nl-canvas-s
 - Properties: =set-fill-style=, =set-stroke-style=, =set-line-width=, =set-line-cap=, =set-line-join=,
   =set-miter-limit=, =set-line-dash=, =set-line-dash-offset=, =set-global-alpha=, =set-font=, =set-text-align=,
   =set-text-baseline=, =set-image-smoothing=.
+- Compositing: =set-global-composite-operation= with all 26 modes of Canvas 2D.
+- Image data: =create-image-data=, =get-image-data=, =put-image-data= (with dirty rectangle); =image-data-width=,
+  =-height= and =-data=, a vector of R G B A bytes.  =to-data-url= (PNG).
+- Paths: =create-path2d= (empty, a path, SVG path data), =path2d-move-to= and the other path calls,
+  =path2d-add-path= (with a matrix); =fill=, =stroke=, =clip= take a path; =arc-to=, =is-point-in-path=,
+  =is-point-in-stroke=, =get-line-dash=, =get-transform=, =reset=.
+- Patterns and gradients: =create-pattern= (canvas or PNG; four repeat modes), =pattern-set-transform=,
+  =create-conic-gradient=.
+- Shadows: =set-shadow-color=, =set-shadow-blur=, =set-shadow-offset-x=, =set-shadow-offset-y=.
+- Filter: =set-filter= with =none=, =blur=, =brightness=, =contrast=, =drop-shadow=, =grayscale=, =hue-rotate=,
+  =invert=, =opacity=, =saturate=, =sepia= and lists of them.
+- Text properties: =set-letter-spacing=, =set-word-spacing=, =set-font-kerning= (=none= unless set); =measure-text=
+  gives all values of =TextMetrics=.
+- Scaling: =set-image-smoothing-quality= (=high= enlarges with a cubic filter).
 - Colours: =#rgb=, =#rgba=, =#rrggbb=, =#rrggbbaa=, =rgb()=, =rgba()= and basic names.  A bad colour is an error.
 - Gradients: =create-linear-gradient=, =create-radial-gradient=, =add-color-stop=.
-- Text: =fill-text=, =stroke-text= (with optional maximum width), =measure-text= (plist =:width :ascent :descent=).
+- Text: =fill-text=, =stroke-text= (with optional maximum width), =measure-text= (plist =:width=,
+  =:actual-bounding-box-left= and so on, =:ascent :descent=).
 - Pictures: =draw-image CANVAS IMAGE DX DY=, =... DX DY DW DH= or =... SX SY SW SH DX DY DW DH=; IMAGE is a canvas,
   a PNG file name or PNG bytes.
 
@@ -52,6 +67,9 @@ a PNG image (Emacs 31 and older).  =nl-canvas= itself has no display code.
   with =:background=, else the frame's background, which is what a PNG image shows.  After changing the background,
   refresh all of the picture.
 - Animation: =emacs -Q -L src -l examples/emacs-animation.el=.
+- =nl-canvas-image-data-type=: =vector= (default) or =string=, the pixels as a unibyte string of little-endian
+  ARGB32, for a display that copies strings much faster (nemacs; not measured there).  Emacs 32, 800x600, compiled:
+  vector 30 ms to convert and 0.6 ms to refresh, string 62 ms and 2.5 ms.
 
 Emacs' canvas is a pixel buffer with a fast display and no drawing operations; nl-canvas is drawing operations with
 no display.  Measured 2026-12-31, compiled, 800x600, a circle and a line of text, on a loaded Linux machine under
@@ -81,7 +99,9 @@ nelisp -Q --batch -L src -l src/nl-canvas-worker.el -f nl-canvas-worker-main
 #+end_src
 Command names and arguments are those of Canvas 2D (=fillStyle=, =lineCap=, =setLineDash=, ...; =drawImage= takes a
 file name).  A gradient style is ={"type":"linear","coords":[x0,y0,x1,y1],"stops":[[0,"#000"],[1,"#fff"]]}= (radial: six
-numbers).  Answers are ={"id":1,"ok":true}= or ={"id":1,"error":CODE}= with CODE =bad-json=, =bad-request=,
+numbers; also =conic=, and ={"type":"pattern","image":file,"repeat":...}=).  =fill=, =stroke=, =clip= and =isPointIn*=
+take ={"path":SVG or calls}=; =copyImageData= is =getImageData= then =putImageData=; queries add ="results"= to the
+answer.  Answers are ={"id":1,"ok":true}= or ={"id":1,"error":CODE}= with CODE =bad-json=, =bad-request=,
 =unknown-command=, =bad-argument=, =limit=, =font=, =png=, =io=, =failed=.  The picture is written under a temporary
 name and renamed.  A request names files to read and write, so only a trusted program may send requests.
 
@@ -106,14 +126,35 @@ v1.5.0-2273 is too slow to be useful (demo over 50 s): its =sqrt=, =round= and f
 - PNG reading: 8-bit grey, grey+alpha, RGB, RGBA and 1/2/4/8-bit palette, not interlaced.  Anything else is an error.
 - PNG writing: 8-bit RGB or RGBA, one fixed Huffman block.  Flat areas compress well, photographs hardly at all.
 - Anti-aliasing uses 6 sample rows per pixel and exact horizontal coverage; no gamma correction.
-- Text: no kerning, ligatures, shaping, right-to-left layout, hinting, colour or variable fonts (a variable font draws
+- Text: no ligatures, shaping, right-to-left layout, hinting, colour or variable fonts (a variable font draws
   its default instance if it has =glyf=; =CFF2= is not supported).  Text width is the sum of advances.
-- Missing from Canvas 2D: =arcTo=, =isPointInPath=, patterns, shadows, composite operations, filters, image data.
+- Not supported from Canvas 2D: =drawFocusIfNeeded=, =drawElementImage=, =lang=, right-to-left text and
+  =direction=, =fontStretch=, =fontVariantCaps=, =textRendering=, colour spaces, WebGL, colour emoji, JPEG.
 - Curves are flattened when added to the path; scaling down a picture averages 2x2 blocks, then interpolates.
+
+* Canvas 2D features since 0.3.0
+| Chrome feature                    | supported                 | limits                                                  |
+|-----------------------------------+---------------------------+---------------------------------------------------------|
+| globalCompositeOperation          | all 26                    | unknown name is an error                                |
+| get/create/putImageData           | yes                       | integers only, sRGB                                     |
+| Path2D, arcTo, isPointIn*, reset  | yes                       | curves flattened at use                                 |
+| createPattern, createConicGradient | yes                      | source: canvas or PNG; copied at creation               |
+| shadow*                           | yes                       | slow for large areas (a layer per operation)            |
+| filter                            | the listed functions      | no url(), lengths in px only                            |
+| letterSpacing, wordSpacing        | px                        | no other units                                          |
+| fontKerning                       | GPOS pairs or kern table  | default =none=, unlike Chrome; no ligatures             |
+| measureText, textAlign            | all values                | ltr only; glyphs are not hinted                         |
+| imageSmoothingQuality             | low, medium, high         | medium is the same as low                               |
+| drawImage, toDataURL              | canvas or PNG; PNG        | no other types                                          |
+
+Text baselines =top=, =middle= and =bottom= now follow the em box of the =OS/2= table, as Chrome does, so text with
+these baselines moved compared with 0.2.0.
 
 * Checks
 ERT on both runtimes (=tools/test.sh=), and =tools/independent-png.sh= (python3; =NL_TAMPER=png= must fail), and
 =tools/emacs-canvas-check.sh= (screenshots under =xvfb-run= of the Emacs named by =NL_EMACS=; =NL_TAMPER=1= must
-fail).
+fail).  =tools/chrome-canvas-check.sh= draws the same scenes with the worker and in Chrome (=NL_CHROME=; SKIPPED
+without it; no low =ulimit -v=) and compares pixels and query results; =NL_TAMPER=1= must fail, =NL_LOOK=DIR=
+writes side by side pictures.
 
 Licence: GPL-3.0-or-later.

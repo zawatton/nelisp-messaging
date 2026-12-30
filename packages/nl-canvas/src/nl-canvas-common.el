@@ -38,6 +38,53 @@
                                  (:copier nil))
   width height pixels state stack path)
 
+(cl-defstruct (nl-canvas--state (:constructor nl-canvas--state-make)
+                                (:copier nl-canvas--state-copy))
+  (matrix (vector 1.0 0.0 0.0 1.0 0.0 0.0))
+  (fill-style #x000000ff)
+  (stroke-style #x000000ff)
+  (line-width 1.0)
+  (line-cap 'butt)
+  (line-join 'miter)
+  (miter-limit 10.0)
+  (dash nil)
+  (dash-offset 0.0)
+  (alpha 255)
+  (font-size 10.0)
+  (fonts nil)
+  (text-align 'start)
+  (text-baseline 'alphabetic)
+  (smoothing t)
+  (smoothing-quality 'low)
+  (composite 'source-over)
+  (shadow-color 0)
+  (shadow-blur 0.0)
+  (shadow-x 0.0)
+  (shadow-y 0.0)
+  ;; The filter as (STRING . OPERATIONS), or nil.
+  (filter nil)
+  ;; Non-nil when composite, shadow or filter needs a layer to draw.
+  (effects nil)
+  (letter-spacing 0.0)
+  (word-spacing 0.0)
+  (kerning nil)
+  ;; The clip mask (a vector of 0..255 per pixel) or nil, and its bounds.
+  (mask nil)
+  (bounds nil))
+
+;; A subpath: points newest first, in device coordinates, as (X . Y).
+(cl-defstruct (nl-canvas--sub (:constructor nl-canvas--sub-make) (:copier nil))
+  points (closed nil))
+
+(cl-defstruct (nl-canvas--gradient (:constructor nl-canvas--gradient-make) (:copier nil))
+  kind coords stops lut)
+
+;; PIXELS is a private copy of the picture; MATRIX is the pattern's transform.
+(cl-defstruct (nl-canvas--pattern (:constructor nl-canvas--pattern-make) (:copier nil))
+  pixels width height repeat-x repeat-y matrix)
+
+(defsubst nl-canvas--st (canvas) (nl-canvas--canvas-state canvas))
+
 (defun nl-canvas--read-file (file &optional beg end)
   "Return the bytes of FILE from BEG to END as a unibyte string."
   (with-temp-buffer

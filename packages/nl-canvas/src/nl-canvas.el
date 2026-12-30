@@ -13,38 +13,16 @@
 (require 'nl-canvas-common)
 (require 'nl-canvas-png)
 (require 'nl-canvas-font)
+(require 'nl-canvas-composite)
+(require 'nl-canvas-effects)
+(require 'nl-canvas-style)
+(require 'nl-canvas-path)
+(require 'nl-canvas-data)
+(require 'nl-canvas-text)
 
 (defconst nl-canvas--samples 6
   "Sample rows per pixel row used for anti-aliasing.")
 (defconst nl-canvas--pi 3.141592653589793)
-
-(cl-defstruct (nl-canvas--state (:constructor nl-canvas--state-make)
-                                (:copier nl-canvas--state-copy))
-  (matrix (vector 1.0 0.0 0.0 1.0 0.0 0.0))
-  (fill-style #x000000ff)
-  (stroke-style #x000000ff)
-  (line-width 1.0)
-  (line-cap 'butt)
-  (line-join 'miter)
-  (miter-limit 10.0)
-  (dash nil)
-  (dash-offset 0.0)
-  (alpha 255)
-  (font-size 10.0)
-  (fonts nil)
-  (text-align 'start)
-  (text-baseline 'alphabetic)
-  (smoothing t)
-  ;; The clip mask (a vector of 0..255 per pixel) or nil, and its bounds.
-  (mask nil)
-  (bounds nil))
-
-;; A subpath: points newest first, in device coordinates, as (X . Y).
-(cl-defstruct (nl-canvas--sub (:constructor nl-canvas--sub-make) (:copier nil))
-  points (closed nil))
-
-(cl-defstruct (nl-canvas--gradient (:constructor nl-canvas--gradient-make) (:copier nil))
-  kind coords stops lut)
 
 ;;; Colours
 
@@ -130,8 +108,6 @@ A point outside the canvas is (0 0 0 0)."
 
 ;;; State
 
-(defsubst nl-canvas--st (canvas) (nl-canvas--canvas-state canvas))
-
 (defun nl-canvas-save (canvas)
   "Push the drawing state of CANVAS."
   (when (>= (length (nl-canvas--canvas-stack canvas)) 1000)
@@ -203,10 +179,11 @@ A point outside the canvas is (0 0 0 0)."
 
 (defun nl-canvas--style (value)
   (cond ((nl-canvas--gradient-p value) value)
+        ((nl-canvas--pattern-p value) value)
         (t (nl-canvas-parse-color value))))
 
 (defun nl-canvas-set-fill-style (canvas style)
-  "Set the fill STYLE: a colour string or a gradient."
+  "Set the fill STYLE: a colour string, a gradient or a pattern."
   (setf (nl-canvas--state-fill-style (nl-canvas--st canvas)) (nl-canvas--style style)))
 
 (defun nl-canvas-set-stroke-style (canvas style)
@@ -764,9 +741,12 @@ ALPHA is the global alpha, MASK the clip mask or nil."
          (width (nl-canvas--canvas-width canvas))
          (mask (nl-canvas--state-mask st))
          (alpha (nl-canvas--state-alpha st)))
-    (if (integerp style)
-        (lambda (row from to cov)
-          (nl-canvas--solid-row pixels (* row width) from to cov mask style alpha))
+    (cond
+     ((integerp style)
+      (lambda (row from to cov)
+        (nl-canvas--solid-row pixels (* row width) from to cov mask style alpha)))
+     ((nl-canvas--pattern-p style) (nl-canvas--pattern-painter canvas style))
+     (t
       (let ((inv (nl-canvas--invert (nl-canvas--state-matrix st)))
             (lut (nl-canvas--lut style))
             (coords (nl-canvas--gradient-coords style)))
@@ -776,14 +756,18 @@ ALPHA is the global alpha, MASK the clip mask or nil."
           (lambda (row from to cov)
             (nl-canvas--radial-row pixels (* row width) from to cov mask
                                    lut alpha inv row coords)))
-         (t (nl-canvas--linear-painter pixels width mask alpha inv lut coords)))))))
+         ((eq (nl-canvas--gradient-kind style) 'conic)
+          (nl-canvas--conic-painter pixels width mask alpha inv lut coords))
+         (t (nl-canvas--linear-painter pixels width mask alpha inv lut coords))))))))
 
 (defun nl-canvas--paint (canvas polygons evenodd style)
   "Fill the device POLYGONS of CANVAS with STYLE, a colour or a gradient."
-  (let ((emit (nl-canvas--painter canvas style)))
-    (when emit
-      (nl-canvas--raster polygons evenodd (nl-canvas--clip-bounds canvas)
-                         (nl-canvas--canvas-width canvas) emit))))
+  (if (nl-canvas--state-effects (nl-canvas--st canvas))
+      (nl-canvas--paint-effects canvas polygons evenodd style)
+    (let ((emit (nl-canvas--painter canvas style)))
+      (when emit
+        (nl-canvas--raster polygons evenodd (nl-canvas--clip-bounds canvas)
+                           (nl-canvas--canvas-width canvas) emit)))))
 
 ;;; Filling and clipping
 
@@ -807,13 +791,23 @@ ALPHA is the global alpha, MASK the clip mask or nil."
 (defun nl-canvas--rule (rule)
   (eq (nl-canvas--keyword (or rule 'nonzero) '(nonzero evenodd)) 'evenodd))
 
-(defun nl-canvas-fill (canvas &optional rule)
-  "Fill the current path with the fill style; RULE is `nonzero' or `evenodd'."
-  (nl-canvas--paint canvas (nl-canvas--path-polygons canvas) (nl-canvas--rule rule)
-                    (nl-canvas--state-fill-style (nl-canvas--st canvas))))
+(defun nl-canvas-fill (canvas &optional path rule)
+  "Fill PATH, else the current path, with the fill style.
+RULE is `nonzero' or `evenodd'; it may be given in place of PATH."
+  (if (nl-canvas-path2d-p path)
+      (nl-canvas--with-path canvas path (lambda () (nl-canvas-fill canvas rule)))
+    (nl-canvas--paint canvas (nl-canvas--path-polygons canvas)
+                      (nl-canvas--rule (or path rule))
+                      (nl-canvas--state-fill-style (nl-canvas--st canvas)))))
 
-(defun nl-canvas-clip (canvas &optional rule)
-  "Restrict later drawing to the inside of the current path."
+(defun nl-canvas-clip (canvas &optional path rule)
+  "Restrict later drawing to the inside of PATH, else the current path.
+RULE may be given in place of PATH."
+  (if (nl-canvas-path2d-p path)
+      (nl-canvas--with-path canvas path (lambda () (nl-canvas-clip canvas rule)))
+    (nl-canvas--clip canvas (nl-canvas--rule (or path rule)))))
+
+(defun nl-canvas--clip (canvas evenodd)
   (let* ((width (nl-canvas--canvas-width canvas))
          (height (nl-canvas--canvas-height canvas))
          (st (nl-canvas--st canvas))
@@ -821,7 +815,7 @@ ALPHA is the global alpha, MASK the clip mask or nil."
          (mask (make-vector (* width height) 0))
          (left width) (top height) (right 0) (bottom 0))
     (nl-canvas--raster
-     (nl-canvas--path-polygons canvas) (nl-canvas--rule rule)
+     (nl-canvas--path-polygons canvas) evenodd
      (nl-canvas--clip-bounds canvas) width
      (lambda (row from to cov)
        (let ((x from) (base (* row width)))
@@ -893,6 +887,7 @@ ALPHA is the global alpha, MASK the clip mask or nil."
                       (= (logand style 255) 255)
                       (= (nl-canvas--state-alpha st) 255)
                       (null (nl-canvas--state-mask st))
+                      (null (nl-canvas--state-effects st))
                       (nl-canvas--pixel-rect canvas x y width height))))
       (cond (rect (nl-canvas--fill-pixels (nl-canvas--canvas-pixels canvas)
                                           (nl-canvas--canvas-width canvas) rect style))
@@ -1169,11 +1164,13 @@ ALPHA is the global alpha, MASK the clip mask or nil."
                   (setq out (nl-canvas--stroke-line points closed st m scale out)))))))))
     out))
 
-(defun nl-canvas-stroke (canvas)
-  "Draw the outline of the current path with the stroke style."
-  (nl-canvas--paint canvas
-                    (nl-canvas--stroke-polygons canvas (nl-canvas--canvas-path canvas))
-                    nil (nl-canvas--state-stroke-style (nl-canvas--st canvas))))
+(defun nl-canvas-stroke (canvas &optional path)
+  "Draw the outline of PATH, else the current path, with the stroke style."
+  (if path
+      (nl-canvas--with-path canvas path (lambda () (nl-canvas-stroke canvas)))
+    (nl-canvas--paint canvas
+                      (nl-canvas--stroke-polygons canvas (nl-canvas--canvas-path canvas))
+                      nil (nl-canvas--state-stroke-style (nl-canvas--st canvas)))))
 
 (defun nl-canvas-stroke-rect (canvas x y width height)
   "Draw the outline of a rectangle; the path is not changed."
@@ -1255,20 +1252,7 @@ FONTS the fonts stay as they were."
         (push (list font gid x) glyphs)
         (setq x (+ x (/ (* size (nl-canvas-font-advance font gid))
                         (nl-canvas--font-units font))))))
-    (cons x (nreverse glyphs))))
-
-(defun nl-canvas--vertical (canvas)
-  "Return (ASCENT . DESCENT) of the first font at the current size."
-  (let* ((font (car (nl-canvas--fonts-of canvas)))
-         (k (/ (nl-canvas--state-font-size (nl-canvas--st canvas))
-               (nl-canvas--font-units font))))
-    (cons (* k (nl-canvas--font-ascent font)) (* k (nl-canvas--font-descent font)))))
-
-(defun nl-canvas-measure-text (canvas text)
-  "Return (:width W :ascent A :descent D) of TEXT, in user units."
-  (let ((v (nl-canvas--vertical canvas)))
-    (list :width (car (nl-canvas--layout canvas text))
-          :ascent (car v) :descent (cdr v))))
+    (nl-canvas--space-text (nl-canvas--st canvas) text (cons x (nreverse glyphs)))))
 
 (defun nl-canvas--glyph-subpaths (m outline scale ox oy)
   "Return subpaths for OUTLINE at OX, OY (user space) under the matrix M."
@@ -1326,13 +1310,7 @@ FONTS the fonts stay as they were."
            (squeeze (if (and max-width (< max-width width) (> width 0))
                         (/ (max 0 max-width) width)
                       1.0))
-           (v (nl-canvas--vertical canvas))
-           (dy (pcase (nl-canvas--state-text-baseline st)
-                 ('top (car v))
-                 ('hanging (* 0.8 (car v)))
-                 ('middle (/ (- (car v) (cdr v)) 2.0))
-                 ((or 'bottom 'ideographic) (- (cdr v)))
-                 (_ 0.0)))
+           (dy (nl-canvas--baseline-shift canvas))
            (dx (* squeeze (pcase (nl-canvas--state-text-align st)
                             ('center (- (/ width 2.0)))
                             ((or 'right 'end) (- width))
@@ -1484,6 +1462,11 @@ CanvasRenderingContext2D."
             (nl-canvas--draw-picture canvas image sx sy sw sh dx dy dw dh)))))))
 
 (defun nl-canvas--draw-picture (canvas image sx sy sw sh dx dy dw dh)
+  (if (nl-canvas--state-effects (nl-canvas--st canvas))
+      (nl-canvas--picture-effects canvas image sx sy sw sh dx dy dw dh)
+    (nl-canvas--draw-picture-1 canvas image sx sy sw sh dx dy dw dh)))
+
+(defun nl-canvas--draw-picture-1 (canvas image sx sy sw sh dx dy dw dh)
   (let* ((st (nl-canvas--st canvas))
          (m (nl-canvas--state-matrix st))
          (full (nl-canvas--multiply
@@ -1499,7 +1482,8 @@ CanvasRenderingContext2D."
             (top (floor sy))
             (right (1- (ceiling (+ sx sw))))
             (bottom (1- (ceiling (+ sy sh))))
-            (smooth (nl-canvas--state-smoothing st)))
+            (smooth (nl-canvas--state-smoothing st))
+            (quality (nl-canvas--state-smoothing-quality st)))
         ;; Drawing a picture onto itself must read the old pixels.
         (when (eq source (nl-canvas--canvas-pixels canvas))
           (setq source (copy-sequence source)))
@@ -1523,13 +1507,20 @@ CanvasRenderingContext2D."
                (p (lambda (x y)
                     (let ((q (nl-canvas--device canvas x y)))
                       (list (car q) (cdr q))))))
+          (when (and smooth (eq quality 'high)
+                     (>= (+ (expt (aref full 0) 2) (expt (aref full 1) 2)) 1.0001)
+                     (>= (+ (expt (aref full 2) 2) (expt (aref full 3) 2)) 1.0001))
+            (setq smooth 'cubic))
           (nl-canvas--raster
            (list (vconcat (funcall p dx dy) (funcall p (+ dx dw) dy)
                           (funcall p (+ dx dw) (+ dy dh)) (funcall p dx (+ dy dh))))
            nil (nl-canvas--clip-bounds canvas) width
            (lambda (row from to cov)
-             (nl-canvas--image-row pixels (* row width) from to cov mask alpha inv row
-                                   source stride rows left top right bottom smooth))))))))
+             (if (eq smooth 'cubic)
+                 (nl-canvas--cubic-row pixels (* row width) from to cov mask alpha inv row
+                                       source stride left top right bottom)
+               (nl-canvas--image-row pixels (* row width) from to cov mask alpha inv row
+                                     source stride rows left top right bottom smooth)))))))))
 
 ;;; PNG output
 
@@ -1561,8 +1552,14 @@ CanvasRenderingContext2D."
     nl-canvas--bits-match nl-canvas--code-index nl-canvas--reverse-bits
     nl-canvas--take nl-canvas--decode nl-canvas--inflate nl-canvas--unfilter
     nl-canvas--decode-png nl-canvas--huffman
+    ;; Layers, styles and image data.
+    nl-canvas--composite nl-canvas--porter nl-canvas--blend nl-canvas--blend-channel
+    nl-canvas--blur-plane nl-canvas--box-rows nl-canvas--box-columns nl-canvas--convolve
+    nl-canvas--shadow-layer nl-canvas--blur-layer nl-canvas--color-filter
+    nl-canvas--pattern-row nl-canvas--conic-row nl-canvas--cubic-row
+    nl-canvas-get-image-data nl-canvas-put-image-data
     ;; In nl-canvas-image.el, when that is loaded.
-    nl-canvas-image--convert)
+    nl-canvas-image--convert nl-canvas-image--convert-string)
   "Functions whose speed decides the speed of drawing.")
 
 (defun nl-canvas-compile ()

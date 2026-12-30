@@ -66,6 +66,45 @@ that are not opaque are blended with BACKGROUND, #xRRGGBB, as libpng does."
           (setq i (1+ i))))
       (setq y (1+ y)))))
 
+(defvar nl-canvas-image-data-type 'vector
+  "How new canvas images hold their pixels: `vector' or `string'.
+A unibyte string of little-endian ARGB32 is for a display that copies strings
+much faster than vectors, as nemacs does.  Emacs 32 converts into a vector
+about twice as fast, so `vector' is the default.")
+
+(defun nl-canvas-image--convert-string (canvas string background x0 y0 x1 y1)
+  "Like `nl-canvas-image--convert' into STRING, bytes B G R A per pixel."
+  (let ((pixels (nl-canvas--canvas-pixels canvas))
+        (width (nl-canvas--canvas-width canvas))
+        (br (/ background 65536))
+        (bg (% (/ background 256) 256))
+        (bb (% background 256))
+        (y y0))
+    (while (< y y1)
+      (let* ((i (+ (* y width) x0))
+             (end (+ (* y width) x1))
+             (o (* 4 i)))
+        (while (< i end)
+          (let* ((p (aref pixels i))
+                 (a (% p 256))
+                 (r (/ p 16777216))
+                 (g (% (/ p 65536) 256))
+                 (b (% (/ p 256) 256)))
+            (when (< a 255)
+              (let ((na (- 255 a)))
+                (setq r (+ (* r a) (* br na) 128)
+                      g (+ (* g a) (* bg na) 128)
+                      b (+ (* b a) (* bb na) 128)
+                      r (/ (+ r (/ r 256)) 256)
+                      g (/ (+ g (/ g 256)) 256)
+                      b (/ (+ b (/ b 256)) 256))))
+            (aset string o b)
+            (aset string (+ o 1) g)
+            (aset string (+ o 2) r)
+            (aset string (+ o 3) 255))
+          (setq i (1+ i) o (+ o 4))))
+      (setq y (1+ y)))))
+
 (defun nl-canvas-image (canvas &rest props)
   "Return an image descriptor of CANVAS for a `display' property.
 PROPS go to `create-image'; :scale is 1.0 unless given.  The image does not
@@ -75,11 +114,15 @@ follow later drawing until `nl-canvas-image-refresh' is called."
          (type (if (nl-canvas-image--canvas-p) 'canvas 'png))
          (data (if (eq type 'png)
                    (nl-canvas-to-png canvas)
-                 (let ((vector (make-vector (* width height) 0)))
-                   (nl-canvas-image--convert
-                    canvas vector (nl-canvas-image--background props)
-                    0 0 width height)
-                   vector)))
+                 (let ((store (if (eq nl-canvas-image-data-type 'string)
+                                  (make-string (* 4 width height) 0)
+                                (make-vector (* width height) 0))))
+                   (funcall (if (stringp store)
+                                #'nl-canvas-image--convert-string
+                              #'nl-canvas-image--convert)
+                            canvas store (nl-canvas-image--background props)
+                            0 0 width height)
+                   store)))
          (all (append (list :data-width width :data-height height)
                       (unless (plist-member props :scale) (list :scale 1.0))
                       props)))
@@ -110,9 +153,11 @@ must call `redisplay' itself."
               (x1 (if x (min w (ceiling (+ x width))) w))
               (y1 (if x (min h (ceiling (+ y height))) h)))
           (when (and (< x0 x1) (< y0 y1))
-            (nl-canvas-image--convert
-             canvas (plist-get plist :data)
-             (nl-canvas-image--background plist) x0 y0 x1 y1)
+            (funcall (if (stringp (plist-get plist :data))
+                         #'nl-canvas-image--convert-string
+                       #'nl-canvas-image--convert)
+                     canvas (plist-get plist :data)
+                     (nl-canvas-image--background plist) x0 y0 x1 y1)
             (when (fboundp 'canvas-refresh)
               (canvas-refresh image t))))
       (let ((png (nl-canvas-to-png canvas)))
