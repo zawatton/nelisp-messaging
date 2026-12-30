@@ -1,0 +1,72 @@
+;;; nl-canvas-common.el --- Shared definitions for nl-canvas  -*- lexical-binding: t; -*-
+
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
+;;; Commentary:
+
+;; The error type, the limits and the canvas record used by the other files.
+
+;;; Code:
+
+(require 'cl-lib)
+
+(define-error 'nl-canvas-error "nl-canvas error")
+
+(defconst nl-canvas-max-pixels (* 16 1024 1024)
+  "Largest number of pixels a canvas or a decoded image may have.")
+
+(defconst nl-canvas-max-dimension 32768
+  "Largest width or height of a canvas or a decoded image.")
+
+(defun nl-canvas--error (code format &rest args)
+  "Signal `nl-canvas-error' with CODE and a message made of FORMAT and ARGS."
+  (signal 'nl-canvas-error (list code (apply #'format format args))))
+
+(defun nl-canvas--check-size (width height)
+  "Signal an error unless WIDTH and HEIGHT are an acceptable picture size."
+  (unless (and (integerp width) (integerp height) (> width 0) (> height 0))
+    (nl-canvas--error 'bad-argument "size must be positive integers"))
+  (unless (and (<= width nl-canvas-max-dimension)
+               (<= height nl-canvas-max-dimension)
+               (<= (* width height) nl-canvas-max-pixels))
+    (nl-canvas--error 'limit "picture of %dx%d is too large" width height)))
+
+;; A canvas, and also a decoded picture: PIXELS is a vector of WIDTH*HEIGHT
+;; integers #xRRGGBBAA (not premultiplied), STATE and STACK are the drawing
+;; state, PATH the current path.
+(cl-defstruct (nl-canvas--canvas (:constructor nl-canvas--make-canvas)
+                                 (:copier nil))
+  width height pixels state stack path)
+
+(defun nl-canvas--read-file (file &optional beg end)
+  "Return the bytes of FILE from BEG to END as a unibyte string."
+  (with-temp-buffer
+    (set-buffer-multibyte nil)
+    (insert-file-contents-literally file nil beg end)
+    (buffer-string)))
+
+;; NeLisp on Windows has no `atan'.
+(defun nl-canvas--atan2-series (y x)
+  "The angle of the point (X, Y) without `atan'."
+  (let ((ax (abs (float x))) (ay (abs (float y))))
+    (if (and (= ax 0.0) (= ay 0.0))
+        0.0
+      (let* ((steep (> ay ax))
+             (z (if steep (/ ax ay) (/ ay ax)))
+             (angle 0.0) (n 27))
+        ;; Halve the angle twice, then a short series is exact enough.
+        (dotimes (_ 2)
+          (setq z (/ z (+ 1.0 (sqrt (+ 1.0 (* z z)))))))
+        (while (> n 0)
+          (setq angle (- (/ 1.0 n) (* z z angle))
+                n (- n 2)))
+        (setq angle (* 4.0 z angle))
+        (when steep (setq angle (- (/ 3.141592653589793 2) angle)))
+        (when (< x 0) (setq angle (- 3.141592653589793 angle)))
+        (if (< y 0) (- angle) angle)))))
+
+(defun nl-canvas--atan2 (y x)
+  (if (fboundp 'atan) (atan y x) (nl-canvas--atan2-series y x)))
+
+(provide 'nl-canvas-common)
+;;; nl-canvas-common.el ends here

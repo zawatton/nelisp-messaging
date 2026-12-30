@@ -1,0 +1,89 @@
+#+title: nl-canvas
+
+A 2D drawing library for NeLisp and GNU Emacs with the operations of the HTML Canvas 2D API, writing PNG.  Lisp only:
+no FFI, no cairo, no external program.  Tried on Linux and on Windows (NeLisp r195); GNU Emacs only on Linux.
+
+* Use
+#+begin_src elisp
+(require 'nl-canvas)
+(setq c (nl-canvas-create 400 200 "#fff"))
+(nl-canvas-set-fill-style c "#e76f51")
+(nl-canvas-begin-path c)
+(nl-canvas-round-rect c 20 20 160 100 16)
+(nl-canvas-fill c)
+(nl-canvas-set-font c 24 (list (nl-canvas-find-font 'latin) (nl-canvas-find-font 'japanese)))
+(nl-canvas-fill-text c "Hello 世界" 20 160)
+(nl-canvas-write-png c "out.png")
+#+end_src
+Example picture: =nelisp -Q --batch -L src -l examples/demo.el= (=NL_CANVAS_OUT= names the file).
+
+Names follow Canvas 2D with the prefix =nl-canvas-=; properties are =nl-canvas-set-NAME=.
+- Canvas: =create WIDTH HEIGHT [BACKGROUND]=, =width=, =height=, =get-pixel= (list =(R G B A)=), =to-png= (unibyte
+  string), =write-png=, =read-png= (file name or PNG bytes).
+- State: =save=, =restore=, =translate=, =scale=, =rotate=, =transform=, =set-transform=, =reset-transform=.
+- Path: =begin-path=, =move-to=, =line-to=, =quadratic-curve-to=, =bezier-curve-to=, =arc=, =ellipse=, =rect=,
+  =round-rect= (radii as in CSS), =close-path=, =fill [RULE]=, =stroke=, =clip [RULE]=.  RULE is =nonzero= or =evenodd=.
+- Rectangles: =fill-rect=, =stroke-rect=, =clear-rect=.
+- Properties: =set-fill-style=, =set-stroke-style=, =set-line-width=, =set-line-cap=, =set-line-join=,
+  =set-miter-limit=, =set-line-dash=, =set-line-dash-offset=, =set-global-alpha=, =set-font=, =set-text-align=,
+  =set-text-baseline=, =set-image-smoothing=.
+- Colours: =#rgb=, =#rgba=, =#rrggbb=, =#rrggbbaa=, =rgb()=, =rgba()= and basic names.  A bad colour is an error.
+- Gradients: =create-linear-gradient=, =create-radial-gradient=, =add-color-stop=.
+- Text: =fill-text=, =stroke-text= (with optional maximum width), =measure-text= (plist =:width :ascent :descent=).
+- Pictures: =draw-image CANVAS IMAGE DX DY=, =... DX DY DW DH= or =... SX SY SW SH DX DY DW DH=; IMAGE is a canvas,
+  a PNG file name or PNG bytes.
+
+Errors are =nl-canvas-error= with =(CODE MESSAGE)=, CODE one of =bad-argument=, =limit=, =font=, =png=.
+
+* Fonts
+The caller names font files: =.ttf=, =.otf=, =.ttc= (as =(FILE . INDEX)=), with =glyf= or =CFF = outlines (CID fonts
+included).  =set-font= takes a list; each character uses the first font that has it.  =(nl-canvas-find-font 'latin)=
+and ='japanese= search the usual Linux and Windows font directories; they are also the default fonts.  Files are read
+by ranges, and at most =nl-canvas-glyph-cache-limit= glyph outlines per font are kept.
+
+* Worker
+For programs that are not Lisp, =nl-canvas-worker.el= reads one JSON request per line and writes one answer:
+#+begin_src sh
+nelisp -Q --batch -L src -l src/nl-canvas-worker.el -f nl-canvas-worker-main
+#+end_src
+#+begin_src js
+{"id":1,"width":200,"height":80,"background":"#fff",
+ "commands":[["fillStyle","#c00"],["fillRect",10,10,50,50],["font","20px",["/path/font.ttf"]],["fillText","hi",70,40]],
+ "output":"picture.png"}
+#+end_src
+Command names and arguments are those of Canvas 2D (=fillStyle=, =lineCap=, =setLineDash=, ...; =drawImage= takes a
+file name).  A gradient style is ={"type":"linear","coords":[x0,y0,x1,y1],"stops":[[0,"#000"],[1,"#fff"]]}= (radial: six
+numbers).  Answers are ={"id":1,"ok":true}= or ={"id":1,"error":CODE}= with CODE =bad-json=, =bad-request=,
+=unknown-command=, =bad-argument=, =limit=, =font=, =png=, =io=, =failed=.  The picture is written under a temporary
+name and renamed.  A request names files to read and write, so only a trusted program may send requests.
+
+* Speed
+The inner loops run as loaded.  =(nl-canvas-compile)= byte compiles them (worker: =NL_CANVAS_COMPILE=1=): on NeLisp
+loading its compiler takes several seconds once, then drawing is two to five times faster.  Measured 2026-12-31 on a
+lightly loaded Linux machine, NeLisp 8fb9a7c0a and GNU Emacs 31.1, 800x600 (times before the vertical samples went from
+5 to 6, which adds roughly a fifth):
+| case                                       | NeLisp | NeLisp compiled | Emacs | Emacs compiled |
+|--------------------------------------------+--------+-----------------+-------+----------------|
+| 50 filled and stroked shapes               | 1.4 s  | 0.42 s          | 1.5 s | 0.22 s         |
+| 200 Japanese characters, 20 px, few glyphs | 0.54 s | 0.42 s          | 0.36 s | 0.06 s        |
+| PNG encoding of the busy picture (190 KB)  | 1.6 s  | 0.38 s          | 1.5 s | 0.26 s         |
+200 different characters, measured later on a heavily loaded machine: 3.6 s NeLisp, 0.8 s Emacs.
+
+Windows, NeLisp r195, not compiled (2026-12-31): =examples/demo.el= 7.3 to 9.6 s, a 200x200 linear gradient 0.38 s, the 26
+tests each under 2.5 s.  The compiler library is missing there, so =nl-canvas-compile= does nothing.  The older build
+v1.5.0-2273 is too slow to be useful (demo over 50 s): its =sqrt=, =round= and float operations are slow.
+
+* Limits
+- At most 16 M pixels and 32768 per side, for canvases and decoded pictures.
+- PNG reading: 8-bit grey, grey+alpha, RGB, RGBA and 1/2/4/8-bit palette, not interlaced.  Anything else is an error.
+- PNG writing: 8-bit RGB or RGBA, one fixed Huffman block.  Flat areas compress well, photographs hardly at all.
+- Anti-aliasing uses 6 sample rows per pixel and exact horizontal coverage; no gamma correction.
+- Text: no kerning, ligatures, shaping, right-to-left layout, hinting, colour or variable fonts (a variable font draws
+  its default instance if it has =glyf=; =CFF2= is not supported).  Text width is the sum of advances.
+- Missing from Canvas 2D: =arcTo=, =isPointInPath=, patterns, shadows, composite operations, filters, image data.
+- Curves are flattened when added to the path; scaling down a picture averages 2x2 blocks, then interpolates.
+
+* Checks
+ERT on both runtimes (=tools/test.sh=), and =tools/independent-png.sh= (python3; =NL_TAMPER=png= must fail).
+
+Licence: GPL-3.0-or-later.

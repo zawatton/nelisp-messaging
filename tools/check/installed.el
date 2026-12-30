@@ -7,10 +7,11 @@
 (require 'nl-maildir)
 (require 'nl-schedule)
 (require 'nl-outbox)
+(require 'nl-canvas)
 
 (let ((store (getenv "NL_SCRATCH")))
   (dolist (name '("nl-thrift" "nl-crypto" "nl-qr" "qrencode" "nl-mime" "nl-maildir"
-                  "nl-schedule" "nl-outbox"))
+                  "nl-schedule" "nl-outbox" "nl-canvas"))
     (let ((file (locate-library name)))
       (unless (and file (string-prefix-p (file-truename store) (file-truename file)))
         (error "%s loaded from %s, not from the store" name file)))))
@@ -24,6 +25,10 @@
                                                (car sealed) (cdr sealed))
                  "text")
     (error "nl-crypto round trip failed")))
+(unless (equal (nl-canvas-get-pixel
+                (nl-canvas-read-png (nl-canvas-to-png (nl-canvas-create 2 2 "#f00"))) 1 1)
+               '(255 0 0 255))
+  (error "nl-canvas round trip failed"))
 (unless (= (length (nl-qr-matrix "hello")) 21)
   (error "nl-qr failed"))
 (unless (equal (plist-get (nl-mime-parse (nl-mime-build :from '("" . "a@example.com")

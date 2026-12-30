@@ -1,0 +1,143 @@
+;;; demo.el --- Draw an example picture  -*- lexical-binding: t; -*-
+
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
+;; Run from the package directory:
+;;   nelisp -Q --batch -L src -l examples/demo.el
+;; NL_CANVAS_OUT names the picture (default demo.png).
+
+;;; Code:
+
+(require 'nl-canvas)
+
+(defun nl-canvas-demo--stamp ()
+  "Return a small picture as PNG bytes."
+  (let ((c (nl-canvas-create 64 64)))
+    (nl-canvas-set-fill-style c "#fa0")
+    (nl-canvas-begin-path c)
+    (nl-canvas-arc c 32 32 30 0 7)
+    (nl-canvas-fill c)
+    (nl-canvas-set-fill-style c "#333")
+    (nl-canvas-fill-rect c 18 20 8 10)
+    (nl-canvas-fill-rect c 38 20 8 10)
+    (nl-canvas-set-line-width c 4)
+    (nl-canvas-set-line-cap c 'round)
+    (nl-canvas-begin-path c)
+    (nl-canvas-arc c 32 34 16 0.3 2.84)
+    (nl-canvas-stroke c)
+    (nl-canvas-to-png c)))
+
+(defun nl-canvas-demo ()
+  (let ((c (nl-canvas-create 800 600 "#fafafa"))
+        (stamp (nl-canvas-demo--stamp))
+        (sky (nl-canvas-create-linear-gradient 0 0 800 0))
+        (ball (nl-canvas-create-radial-gradient 320 130 5 340 150 80)))
+    (nl-canvas-add-color-stop sky 0 "#1e3c72")
+    (nl-canvas-add-color-stop sky 1 "#2a9d8f")
+    (nl-canvas-set-fill-style c sky)
+    (nl-canvas-fill-rect c 0 0 800 60)
+    (nl-canvas-set-font c 30)
+    (nl-canvas-set-fill-style c "white")
+    (nl-canvas-fill-text c "nl-canvas: 図形とテキスト Drawing demo" 20 40)
+    ;; Shapes.
+    (nl-canvas-set-fill-style c "#e76f51")
+    (nl-canvas-begin-path c)
+    (nl-canvas-round-rect c 30 90 150 110 24)
+    (nl-canvas-fill c)
+    (nl-canvas-set-stroke-style c "#264653")
+    (nl-canvas-set-line-width c 4)
+    (nl-canvas-stroke c)
+    ;; A star, both winding rules.
+    (dolist (spec '((250 nonzero) (410 evenodd)))
+      (let ((cx (+ (car spec) 280)))
+        (nl-canvas-begin-path c)
+        (dotimes (i 5)
+          (let ((a (- (* i 2.513274) 1.570796)))
+            (if (= i 0)
+                (nl-canvas-move-to c (+ cx (* 60 (cos a))) (+ 145 (* 60 (sin a))))
+              (nl-canvas-line-to c (+ cx (* 60 (cos a))) (+ 145 (* 60 (sin a)))))))
+        (nl-canvas-close-path c)
+        (nl-canvas-set-fill-style c "#e9c46a")
+        (nl-canvas-fill c (cadr spec))
+        (nl-canvas-set-line-width c 1.5)
+        (nl-canvas-stroke c)))
+    (nl-canvas-add-color-stop ball 0 "#fff")
+    (nl-canvas-add-color-stop ball 0.4 "#4895ef")
+    (nl-canvas-add-color-stop ball 1 "#03045e")
+    (nl-canvas-set-fill-style c ball)
+    (nl-canvas-begin-path c)
+    (nl-canvas-arc c 340 150 65 0 7)
+    (nl-canvas-fill c)
+    ;; Dashes, joins and caps.
+    (nl-canvas-set-line-width c 10)
+    (let ((y 240))
+      (dolist (style '((butt miter (20 8)) (round round (1 18)) (square bevel nil)))
+        (nl-canvas-set-line-cap c (nth 0 style))
+        (nl-canvas-set-line-join c (nth 1 style))
+        (nl-canvas-set-line-dash c (nth 2 style))
+        (nl-canvas-begin-path c)
+        (nl-canvas-move-to c 40 y)
+        (nl-canvas-line-to c 130 (+ y 40))
+        (nl-canvas-line-to c 200 y)
+        (nl-canvas-quadratic-curve-to c 280 (+ y 70) 360 y)
+        (nl-canvas-stroke c)
+        (setq y (+ y 55))))
+    (nl-canvas-set-line-dash c nil)
+    ;; Rotated text and translucency.
+    (nl-canvas-save c)
+    (nl-canvas-translate c 470 300)
+    (nl-canvas-rotate c -0.35)
+    (nl-canvas-set-fill-style c "rgba(230,57,70,0.25)")
+    (nl-canvas-fill-rect c -155 -28 310 56)
+    (nl-canvas-set-fill-style c "#c1121f")
+    (nl-canvas-set-text-align c 'center)
+    (nl-canvas-set-text-baseline c 'middle)
+    (nl-canvas-set-font c 26)
+    (nl-canvas-fill-text c "回転した文字 Rotated" 0 0)
+    (nl-canvas-restore c)
+    ;; Outlined text.
+    (nl-canvas-set-font c 56)
+    (nl-canvas-set-stroke-style c "#1d3557")
+    (nl-canvas-set-line-width c 1.5)
+    (nl-canvas-stroke-text c "輪郭 Outline" 420 430)
+    ;; Pictures: as is, scaled, part of it, rotated.
+    (nl-canvas-draw-image c stamp 620 200)
+    (nl-canvas-draw-image c stamp 700 200 32 32)
+    (nl-canvas-draw-image c stamp 0 0 32 32 660 248 90 90)
+    (nl-canvas-save c)
+    (nl-canvas-translate c 764 300)
+    (nl-canvas-rotate c 0.5)
+    (nl-canvas-draw-image c stamp -32 -32)
+    (nl-canvas-restore c)
+    ;; Clipping.
+    (nl-canvas-save c)
+    (nl-canvas-begin-path c)
+    (nl-canvas-ellipse c 140 500 110 70 0 0 7)
+    (nl-canvas-clip c)
+    (dotimes (i 16)
+      (nl-canvas-set-fill-style c (if (= (% i 2) 0) "#2a9d8f" "#f4a261"))
+      (nl-canvas-fill-rect c (+ 20 (* i 16)) 420 16 160))
+    (nl-canvas-set-global-alpha c 0.8)
+    (nl-canvas-set-fill-style c "black")
+    (nl-canvas-set-text-align c 'center)
+    (nl-canvas-set-font c 36)
+    (nl-canvas-fill-text c "切り抜き" 140 512)
+    (nl-canvas-restore c)
+    ;; A Japanese paragraph.
+    (nl-canvas-set-font c 17)
+    (nl-canvas-set-fill-style c "#222")
+    (let ((y 480))
+      (dolist (line '("吾輩は猫である。名前はまだ無い。どこで生れたか"
+                      "とんと見当がつかぬ。何でも薄暗いじめじめした所で"
+                      "ニャーニャー泣いていた事だけは記憶している。"
+                      "The quick brown fox jumps over the lazy dog. 0123456789"))
+        (nl-canvas-fill-text c line 280 y)
+        (setq y (+ y 28))))
+    c))
+
+(let ((out (or (getenv "NL_CANVAS_OUT") "demo.png"))
+      (start (float-time)))
+  (nl-canvas-write-png (nl-canvas-demo) out)
+  (princ (format "%s in %.2f s\n" out (- (float-time) start))))
+
+;;; demo.el ends here

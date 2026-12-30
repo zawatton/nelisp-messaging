@@ -19,6 +19,7 @@ The programs in use keep running unchanged until a package has proved equal to t
 |     3 | nl-mcp      | not written, see Stage 3                          | -         | generic |
 |     4 | nl-obex     | phonelink-obex.el, phonelink-hex.el               | -         | generic |
 |     4 | nl-ancs     | phonelink-ancs.el                                 | nl-obex   | generic |
+|     - | nl-canvas   | new: HTML Canvas 2D operations, fonts, PNG       | -         | generic |
 |     5 | line-client | the rest of nelisp-line/lisp                      | stage 1   | private |
 Generic packages hold no account, contact, token, path or message.  line-client is never published.
 * Stage 2

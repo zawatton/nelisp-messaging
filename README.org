@@ -7,6 +7,7 @@ Done (stage 1): [[file:packages/nl-thrift/README.org][nl-thrift]], [[file:packag
 [[file:packages/nl-qr/README.org][nl-qr]].
 Done (stage 2): [[file:packages/nl-mime/README.org][nl-mime]], [[file:packages/nl-maildir/README.org][nl-maildir]].
 Done (stage 3): [[file:packages/nl-schedule/README.org][nl-schedule]], [[file:packages/nl-outbox/README.org][nl-outbox]].
+Added: [[file:packages/nl-canvas/README.org][nl-canvas]] (2D drawing and PNG, new code).
 nl-mcp is not written, see DESIGN.  Licence: GPL-3.0-or-later (LICENSE).
 
 * Checks
@@ -16,10 +17,12 @@ Runtimes: =NELISP= (default =nelisp=) and =EMACS= (default =emacs=).  Every scri
 | =tools/test.sh=            | ERT tests of every package on both runtimes; zero tests is a failure    | =NELISP_COMPAT=        |
 | =tools/parity.sh=          | old nelisp-line code against the packages on seeded random input        | =NL_OLD=               |
 | =tools/independent.sh=     | AES-GCM and X25519 against node:crypto, QR against talk/qr.mjs          | node, =NL_QR_MJS=      |
+| =tools/independent-png.sh= | nl-canvas PNG writing and reading against python3 zlib and struct       | python3              |
 | =tools/bench=              | old and new times                                                       | =NL_OLD=               |
 | =tools/install-check.sh=   | recipes, scratch nelix install, load from the store, changed tarball    | =NL_NELIX=             |
 The variables default to sibling checkouts (=../nelisp/standalone-compat=, =../nelisp-line=, =../nelisp-messenger=,
 =../nelix=).  Negative controls, which must fail: =NL_PARITY_TAMPER=1=, =NL_TAMPER=gcm|x25519|qr= (independent.sh),
+=NL_TAMPER=png= (independent-png.sh),
 =NL_TEST_PACKAGES=none= (test.sh).
 
 * nelix
