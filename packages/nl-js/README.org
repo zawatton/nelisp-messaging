@@ -1,0 +1,70 @@
+#+TITLE: nl-js: JavaScript in Emacs Lisp
+
+nl-js runs JavaScript programs written for a browser (games, charts,
+animations) on NeLisp and GNU Emacs, without a browser.  It is the language
+only; drawing and input come from host objects the caller defines.
+
+* How it works
+Source, tokens, syntax tree, scope analysis, Lisp.  Each JavaScript binding
+becomes a Lisp lexical variable, the result is byte-compiled, and nothing
+walks the tree at run time.  Generator and async bodies are rewritten into
+continuation closures.  The functions of the engine are byte-compiled when
+the first realm is made.  A loop of two million steps took 2.10 s as an
+evaluated closure and 0.10 s byte-compiled on NeLisp (0.85 s and 0.30 s on
+Emacs), so byte compilation is used.
+
+* Use
+#+begin_src emacs-lisp
+(require 'nl-js)
+(setq realm (nl-js-make-realm :console (lambda (_level text) (message "%s" text))
+                              :step-limit 10000000 :time-limit 5))
+(nl-js-define-object realm "ctx"
+  :methods `(("fillRect" . ,(lambda (_this x y w h) :undefined)))
+  :accessors `(("width" ,(lambda (_this) 640) nil)))
+(nl-js-run realm "function frame(t) { ctx.fillRect(0, 0, ctx.width, 1); requestAnimationFrame(frame) }
+                  requestAnimationFrame(frame)")
+(nl-js-run-frame realm 16)    ; the host drives the clock
+(nl-js-run-timers realm 100)
+#+end_src
+
+Functions: =nl-js-run=, =nl-js-run-module=, =nl-js-call=, =nl-js-get=,
+=nl-js-set=, =nl-js-to-js=, =nl-js-to-lisp=, =nl-js-define-function=,
+=nl-js-define-object=, =nl-js-define-class=, =nl-js-set-host-data=,
+=nl-js-host-data=, =nl-js-run-timers=, =nl-js-run-frame=, =nl-js-pending-p=.
+An uncaught exception signals =nl-js-uncaught= with (DESCRIPTION VALUE); a
+step or time limit signals =nl-js-limit=, which scripts cannot catch.  Deep
+recursion throws =RangeError= (=:max-depth=, default 1500).
+
+Scripts have no access to Lisp, files, processes or the network.  They see
+only the built-in library and what the host defines.
+
+* Strings
+A JavaScript string is a Lisp string with one character per UTF-16 code unit;
+characters above U+FFFF are surrogate pairs, so =length= and indexing agree
+with JavaScript.  Convert at the boundary with =nl-js-to-utf16= and
+=nl-js-from-utf16= (=nl-js-to-js= and console output do this).
+
+* Regular expressions
+They need the separate package =nl-jsregexp=, loaded on first use.  Without it
+any regular expression throws =SyntaxError=, and literals are only checked
+when evaluated.
+
+* Differences and limits
+- No BigInt, =eval=, =Function()=, =with=, Proxy, Reflect, WeakRef, Intl,
+  =for await=, dynamic =import()=.
+- Few early errors are reported: many programs that must be rejected run.
+- =WeakMap= and =WeakSet= hold their keys strongly.
+- =Math.random= and date formatting are simple; local time is taken as UTC.
+- =toUpperCase= / =toLowerCase= are those of Lisp; =normalize= does nothing.
+- A =yield= inside a destructuring default is rejected.  Loops inside
+  generators share one binding per loop for closures made in =for(;;)=.
+  =for-of= inside a generator does not close its iterator on =break=.
+- =import= / =export= work only between sources given by =:module-loader=.
+
+* Checks
+- =tools/test.sh= (=NL_TEST_PACKAGES=nl-js=): ERT on both runtimes.
+- =tools/test262.sh=: the official suite at a pinned commit; results in
+  =packages/nl-js/test262-ledger.txt= (run on Emacs).
+- =tools/js-compare.sh=: programs of =tools/check/js= in node and nl-js,
+  with a negative control.
+- =tools/js-bench.sh=: speed against node.
