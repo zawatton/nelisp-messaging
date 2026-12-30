@@ -1560,7 +1560,9 @@ CanvasRenderingContext2D."
     nl-canvas--bits-put nl-canvas--bits-byte nl-canvas--bits-literal
     nl-canvas--bits-match nl-canvas--code-index nl-canvas--reverse-bits
     nl-canvas--take nl-canvas--decode nl-canvas--inflate nl-canvas--unfilter
-    nl-canvas--decode-png nl-canvas--huffman)
+    nl-canvas--decode-png nl-canvas--huffman
+    ;; In nl-canvas-image.el, when that is loaded.
+    nl-canvas-image--convert)
   "Functions whose speed decides the speed of drawing.")
 
 (defun nl-canvas-compile ()
@@ -1570,7 +1572,7 @@ times faster, after a few seconds spent loading its compiler."
   ;; Some builds lack `byte-compile', or have it without the compiler library.
   (when (and (fboundp 'byte-compile) (require 'bytecomp nil t))
     (dolist (f nl-canvas--hot-functions)
-      (unless (compiled-function-p (symbol-function f))
+      (unless (or (not (fboundp f)) (compiled-function-p (symbol-function f)))
         (byte-compile f)))))
 
 (provide 'nl-canvas)

@@ -18,11 +18,12 @@ Runtimes: =NELISP= (default =nelisp=) and =EMACS= (default =emacs=).  Every scri
 | =tools/parity.sh=          | old nelisp-line code against the packages on seeded random input        | =NL_OLD=               |
 | =tools/independent.sh=     | AES-GCM and X25519 against node:crypto, QR against talk/qr.mjs          | node, =NL_QR_MJS=      |
 | =tools/independent-png.sh= | nl-canvas PNG writing and reading against python3 zlib and struct       | python3              |
+| =tools/emacs-canvas-check.sh= | nl-canvas pictures as Emacs shows them, compared by screenshot     | xvfb-run, =NL_EMACS=   |
 | =tools/bench=              | old and new times                                                       | =NL_OLD=               |
 | =tools/install-check.sh=   | recipes, scratch nelix install, load from the store, changed tarball    | =NL_NELIX=             |
 The variables default to sibling checkouts (=../nelisp/standalone-compat=, =../nelisp-line=, =../nelisp-messenger=,
 =../nelix=).  Negative controls, which must fail: =NL_PARITY_TAMPER=1=, =NL_TAMPER=gcm|x25519|qr= (independent.sh),
-=NL_TAMPER=png= (independent-png.sh),
+=NL_TAMPER=png= (independent-png.sh), =NL_TAMPER=1= (emacs-canvas-check.sh),
 =NL_TEST_PACKAGES=none= (test.sh).
 
 * nelix

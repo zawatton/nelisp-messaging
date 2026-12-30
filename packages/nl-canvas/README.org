@@ -35,6 +35,34 @@ Names follow Canvas 2D with the prefix =nl-canvas-=; properties are =nl-canvas-s
 
 Errors are =nl-canvas-error= with =(CODE MESSAGE)=, CODE one of =bad-argument=, =limit=, =font=, =png=.
 
+* In Emacs
+=nl-canvas-image.el= shows a canvas in a buffer: as an image of type =canvas= where Emacs has it (Emacs 32), else as
+a PNG image (Emacs 31 and older).  =nl-canvas= itself has no display code.
+#+begin_src elisp
+(require 'nl-canvas-image)
+(setq image (nl-canvas-insert c))                  ; or (nl-canvas-image c) for a `display' property
+(nl-canvas-fill-rect c 10 10 50 50)
+(nl-canvas-image-refresh image c 10 10 50 50)      ; without the rectangle: all of it
+#+end_src
+- =nl-canvas-image CANVAS PROPS...=: PROPS go to =create-image=; =:scale= is 1.0 unless given.
+- =nl-canvas-image-refresh IMAGE CANVAS [X Y WIDTH HEIGHT]=: the rectangle, clipped to the canvas, limits what is
+  converted for a canvas image; a PNG image is always encoded whole.  The sizes must match.  In a loop, call
+  =redisplay= yourself.
+- Transparency: a canvas image shows the colour bytes and ignores alpha, so pixels that are not opaque are blended
+  with =:background=, else the frame's background, which is what a PNG image shows.  After changing the background,
+  refresh all of the picture.
+- Animation: =emacs -Q -L src -l examples/emacs-animation.el=.
+
+Emacs' canvas is a pixel buffer with a fast display and no drawing operations; nl-canvas is drawing operations with
+no display.  Measured 2026-12-31, compiled, 800x600, a circle and a line of text, on a loaded Linux machine under
+Xvfb (each refresh includes =redisplay=):
+| ms                             | Emacs 32, canvas | Emacs 31.1, PNG |
+|--------------------------------+------------------+-----------------|
+| draw the picture               |               21 |              27 |
+| refresh all                    |               22 |              86 |
+| refresh a 100x100 rectangle    |              1.2 |              87 |
+| draw and refresh all           |               49 |             104 |
+
 * Fonts
 The caller names font files: =.ttf=, =.otf=, =.ttc= (as =(FILE . INDEX)=), with =glyf= or =CFF = outlines (CID fonts
 included).  =set-font= takes a list; each character uses the first font that has it.  =(nl-canvas-find-font 'latin)=
@@ -84,6 +112,8 @@ v1.5.0-2273 is too slow to be useful (demo over 50 s): its =sqrt=, =round= and f
 - Curves are flattened when added to the path; scaling down a picture averages 2x2 blocks, then interpolates.
 
 * Checks
-ERT on both runtimes (=tools/test.sh=), and =tools/independent-png.sh= (python3; =NL_TAMPER=png= must fail).
+ERT on both runtimes (=tools/test.sh=), and =tools/independent-png.sh= (python3; =NL_TAMPER=png= must fail), and
+=tools/emacs-canvas-check.sh= (screenshots under =xvfb-run= of the Emacs named by =NL_EMACS=; =NL_TAMPER=1= must
+fail).
 
 Licence: GPL-3.0-or-later.

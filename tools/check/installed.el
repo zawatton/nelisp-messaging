@@ -8,6 +8,7 @@
 (require 'nl-schedule)
 (require 'nl-outbox)
 (require 'nl-canvas)
+(require 'nl-canvas-image)
 
 (let ((store (getenv "NL_SCRATCH")))
   (dolist (name '("nl-thrift" "nl-crypto" "nl-qr" "qrencode" "nl-mime" "nl-maildir"
@@ -25,6 +26,8 @@
                                                (car sealed) (cdr sealed))
                  "text")
     (error "nl-crypto round trip failed")))
+(unless (plist-get (cdr (nl-canvas-image (nl-canvas-create 2 2 "#f00"))) :data)
+  (error "nl-canvas-image failed"))
 (unless (equal (nl-canvas-get-pixel
                 (nl-canvas-read-png (nl-canvas-to-png (nl-canvas-create 2 2 "#f00"))) 1 1)
                '(255 0 0 255))
