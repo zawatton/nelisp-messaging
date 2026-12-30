@@ -55,6 +55,14 @@ def cases():
     yield "jpeg-restart", compare.run("cjpeg", "-restart", "1B", "-sample", "1x2", stdin=ppm)
     yield "jpeg-rgb", compare.run("cjpeg", "-rgb", stdin=ppm)
 
+    def pal(w, h):
+        return pic(w, h).quantize(16)
+
+    yield "gif-interlaced", save(pal(13, 17), "GIF", interlace=True, transparency=3)
+    for name, disposal in (("gif-keep", 1), ("gif-background", 2), ("gif-previous", 3)):
+        yield name, save(pal(12, 10), "GIF", save_all=True, append_images=[pal(12, 10), pal(12, 10)],
+                         duration=[40, 70, 100], loop=2, disposal=disposal, transparency=0)
+
 
 def main():
     lines = [";;; nl-image-data.el --- Test pictures, written by make-data.py  -*- lexical-binding: t; -*-",

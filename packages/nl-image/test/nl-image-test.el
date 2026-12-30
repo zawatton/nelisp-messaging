@@ -57,6 +57,19 @@
   (dolist (name '(jpeg-420 jpeg-444 jpeg-grey jpeg-progressive jpeg-cmyk jpeg-restart jpeg-rgb))
     (nl-image-test--check name)))
 
+(ert-deftest nl-image-gif-pixels ()
+  (dolist (name '(gif-interlaced gif-keep gif-background gif-previous))
+    (nl-image-test--check name)))
+
+(ert-deftest nl-image-gif-loops-and-limits ()
+  (let ((bytes (nl-image-test--bytes 'gif-keep)))
+    ;; The NETSCAPE block says 2 repetitions: 3 plays.
+    (should (= (nl-image-loop-count bytes) 3))
+    (should (eq (car (condition-case err (nl-image-frames bytes :max-frames 2)
+                       (nl-image-error (cdr err))))
+                'limit))
+    (should (eq (nl-image-test--code bytes :max-pixels 10) 'limit))))
+
 (ert-deftest nl-image-type-of-bytes ()
   (should (eq (nl-image-type (nl-image-test--bytes 'jpeg-420)) 'jpeg))
   (should (eq (nl-image-type "GIF89a......") 'gif))

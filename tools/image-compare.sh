@@ -67,7 +67,7 @@ for format in "$@"; do
                 cat "$work"/fuzz.* | grep -v '^fuzz:' | head -n 8 | cut -c1-200
                 sum=$(cat "$work"/fuzz.* | awk -v want="$jobs" '/^fuzz:/ {p+=$2; e+=$4; n+=$6; o+=$8; k++}
                     END {printf "%d pictures, %d errors, %d internal, %d other", p, e, n, o;
-                         exit (k != want || o > 0)}') || status=1
+                         exit (k != want || o > 0 || n > 0)}') || status=1
                 echo "$impl: fuzz $format: $sum"
                 rm -f "$work"/fuzz.*
             done

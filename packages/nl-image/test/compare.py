@@ -119,9 +119,77 @@ def gen_jpeg(rng, out):
         pil(picture(rng, w, h, "CMYK"), quality=70, progressive=True)
 
 
-GENERATORS = {"jpeg": gen_jpeg}
+def coalesce(path, directory):
+    """The frames of an animated picture as ImageMagick composes them."""
+    base = os.path.join(directory, "frame")
+    run("convert", path, "-coalesce", base + "-%03d.png")
+    frames = []
+    for i in range(1000):
+        name = "%s-%03d.png" % (base, i)
+        if not os.path.exists(name):
+            break
+        frames.append(Image.open(name).convert("RGBA"))
+        os.remove(name)
+    return frames
+
+
+def gen_gif(rng, out):
+    n = 0
+
+    def save(data=None, path=None):
+        nonlocal n
+        if path is None:
+            path = os.path.join(out, "%03d.gif" % n)
+            open(path, "wb").write(data)
+        n += 1
+        delays = [int(x) * 10 for x in run("identify", "-format", "%T\n", path).split()]
+        write_frames(path[:-4] + ".exp", list(zip(coalesce(path, out), delays)))
+
+    def pil(frames, **kw):
+        b = io.BytesIO()
+        frames[0].save(b, "GIF", save_all=len(frames) > 1, append_images=frames[1:], **kw)
+        save(b.getvalue())
+
+    def paletted(w, h, colors):
+        return picture(rng, w, h).quantize(colors)
+
+    for w, h in SIZES:
+        pil([paletted(w, h, rng.choice([2, 4, 16, 256]))], interlace=rng.random() < 0.5)
+        pil([paletted(w, h, 32)], transparency=rng.randrange(32), interlace=True)
+    pil([paletted(200, 150, 256)], interlace=False)
+    for _ in range(12):
+        w, h = rng.choice(SIZES[5:])
+        frames = [paletted(w, h, rng.choice([8, 64])) for _ in range(rng.randrange(2, 6))]
+        kw = {"duration": [rng.randrange(1, 40) * 10 for _ in frames], "loop": rng.randrange(3),
+              "disposal": rng.choice([1, 2, 3]), "interlace": rng.random() < 0.3,
+              "optimize": rng.random() < 0.5}
+        if rng.random() < 0.6:
+            kw["transparency"] = 0
+        pil(frames, **kw)
+    # Frames smaller than the screen, at offsets, with mixed disposal methods.
+    for _ in range(12):
+        args = ["convert"]
+        for i in range(rng.randrange(2, 6)):
+            tile = os.path.join(out, "tile%d.png" % i)
+            w, h = (40, 30) if i == 0 else (rng.randrange(1, 30), rng.randrange(1, 25))
+            im = picture(rng, w, h, "RGBA")
+            a = np.array(im)
+            a[:, :, 3] = np.where(a[:, :, 3] < 90, 0, 255)
+            Image.fromarray(a, "RGBA").save(tile)
+            page = "40x30+0+0" if i == 0 else "40x30+%d+%d" % (rng.randrange(40 - w + 1), rng.randrange(30 - h + 1))
+            args += ["-dispose", rng.choice(["None", "Background", "Previous"]), "-delay",
+                     str(rng.randrange(1, 30)), "-page", page, tile]
+        path = os.path.join(out, "%03d.gif" % n)
+        run(*args, "-loop", "0", path)
+        save(path=path)
+    for x in os.listdir(out):
+        if x.startswith("tile"):
+            os.remove(os.path.join(out, x))
+
+
+GENERATORS = {"jpeg": gen_jpeg, "gif": gen_gif}
 # Largest allowed difference per channel.
-TOLERANCE = {"jpeg": 1}
+TOLERANCE = {"jpeg": 1, "gif": 0}
 
 
 def check(directory, fmt):
