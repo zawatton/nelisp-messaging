@@ -193,7 +193,8 @@ function compare(a, b, edge) {
 
 (async () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'nlch-'));
-  const look = process.env.NL_LOOK || tmp;
+  const look = process.env.NL_LOOK ? path.resolve(process.env.NL_LOOK) : tmp;
+  fs.mkdirSync(look, { recursive: true });
   const names = fs.readdirSync(programs).filter(f => f.endsWith('.html'))
     .map(f => f.slice(0, -5)).filter(n => !wanted.length || wanted.includes(n));
   if (!names.length) { console.log('no such program'); process.exit(1); }
