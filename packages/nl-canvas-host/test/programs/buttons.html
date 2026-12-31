@@ -1,0 +1,11 @@
+<!DOCTYPE html>
+<!-- plan {"times":[50,200,400],"events":[[100,"mousemove",50,40],[250,"mousedown",150,40],[260,"mouseup",150,40],[300,"mousemove",150,40]]} -->
+<body style="margin:0"><canvas id="c" width="220" height="100"></canvas>
+<script>
+const c=document.getElementById('c'),g=c.getContext('2d');
+const b=[{x:10,y:20,on:false},{x:110,y:20,on:false}];let hover=-1;
+const hit=e=>{const r=c.getBoundingClientRect();return b.findIndex(k=>e.clientX-r.left>=k.x&&e.clientX-r.left<k.x+90&&e.clientY-r.top>=k.y&&e.clientY-r.top<k.y+40)};
+c.addEventListener('mousemove',e=>{hover=hit(e);draw()});c.addEventListener('click',e=>{const i=hit(e);if(i>=0)b[i].on=!b[i].on;draw()});
+function draw(){g.clearRect(0,0,220,100);b.forEach((k,i)=>{g.beginPath();g.roundRect(k.x,k.y,90,40,[12,4]);g.fillStyle=k.on?'#2b9348':i===hover?'#90caf9':'#ddd';g.fill();g.lineWidth=2;g.strokeStyle='#333';g.stroke()})}
+draw();
+</script></body>

@@ -1,0 +1,12 @@
+<!DOCTYPE html>
+<!-- plan {"times":[0]} -->
+<body style="margin:0"><canvas id="c" width="200" height="150"></canvas>
+<script>
+const c=document.getElementById('c'),g=c.getContext('2d');
+const star=new Path2D();for(let i=0;i<10;i++){const r=i%2?15:35,a=i*Math.PI/5-Math.PI/2;star[i?'lineTo':'moveTo'](r*Math.cos(a),r*Math.sin(a))}star.closePath();
+const heart=new Path2D('M10 30 A20 20 0 0 1 50 30 A20 20 0 0 1 90 30 Q90 60 50 90 Q10 60 10 30 z');
+g.save();g.translate(45,45);g.fillStyle='gold';g.fill(star);g.strokeStyle='#850';g.lineWidth=3;g.stroke(star);g.restore();
+g.save();g.translate(95,30);g.fillStyle='crimson';g.fill(heart);g.restore();
+const p=new Path2D();p.addPath(star,new DOMMatrix([0.6,0,0,0.6,40,115]));g.fillStyle='teal';g.fill(p,'evenodd');
+g.fillStyle=g.isPointInPath(heart,50,50)?'green':'black';g.fillRect(90,130,10,10);g.fillStyle=g.isPointInStroke(star,0,-35)?'blue':'gray';g.fillRect(110,130,10,10);
+</script></body>

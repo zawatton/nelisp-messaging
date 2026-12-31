@@ -1,0 +1,12 @@
+<!DOCTYPE html>
+<!-- plan {"times":[200,800]} -->
+<body style="margin:0"><canvas id="c" width="240" height="180"></canvas>
+<script>
+const c=document.getElementById('c'),g=c.getContext('2d');
+const balls=[];for(let i=0;i<12;i++)balls.push({x:20+Math.random()*200,y:20+Math.random()*140,vx:Math.random()*4-2,vy:Math.random()*4-2,r:6+Math.random()*12,h:Math.floor(Math.random()*360)});
+function step(){g.clearRect(0,0,c.width,c.height);
+ for(const b of balls){b.x+=b.vx;b.y+=b.vy;if(b.x<b.r||b.x>c.width-b.r)b.vx*=-1;if(b.y<b.r||b.y>c.height-b.r)b.vy*=-1;
+  g.fillStyle=`hsl(${b.h}, 70%, 55%)`;g.beginPath();g.arc(b.x,b.y,b.r,0,7);g.fill();g.strokeStyle='rgba(0,0,0,0.5)';g.lineWidth=2;g.stroke()}
+ requestAnimationFrame(step)}
+step();
+</script></body>

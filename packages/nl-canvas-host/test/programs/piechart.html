@@ -1,0 +1,11 @@
+<!DOCTYPE html>
+<!-- plan {"times":[0],"tol":"text"} -->
+<body style="margin:0"><canvas id="c" width="260" height="200"></canvas>
+<script>
+const c=document.getElementById('c'),g=c.getContext('2d');
+const v=[30,22,18,15,10,5],col=['#264653','#2a9d8f','#e9c46a','#f4a261','#e76f51','#8d99ae'];
+let a=-Math.PI/2;const sum=v.reduce((p,q)=>p+q,0);
+v.forEach((x,i)=>{const b=a+x/sum*Math.PI*2;g.beginPath();g.moveTo(100,100);g.arc(100,100,85,a,b);g.closePath();g.fillStyle=col[i];g.fill();g.strokeStyle='#fff';g.lineWidth=2;g.stroke();
+ const m=(a+b)/2;g.fillStyle='#fff';g.font='bold 11px NL';g.textAlign='center';g.textBaseline='middle';g.fillText(x+'%',100+55*Math.cos(m),100+55*Math.sin(m));a=b;
+ g.fillStyle=col[i];g.fillRect(200,20+i*18,12,12)});
+</script></body>

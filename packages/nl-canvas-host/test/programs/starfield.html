@@ -1,0 +1,8 @@
+<!DOCTYPE html>
+<!-- plan {"times":[200,620]} -->
+<body style="margin:0"><canvas id="c" width="200" height="150"></canvas>
+<script>
+const c=document.getElementById('c'),g=c.getContext('2d');
+const stars=Array.from({length:80},()=>({x:Math.random()*200-100,y:Math.random()*150-75,z:Math.random()*100+1}));
+setInterval(()=>{g.fillStyle='black';g.fillRect(0,0,200,150);for(const s of stars){s.z-=2;if(s.z<1)s.z=100;const x=100+s.x*50/s.z,y=75+s.y*50/s.z,r=Math.max(1,3-s.z/35);g.fillStyle=`rgb(${255-s.z},${255-s.z},255)`;g.fillRect(x,y,r,r)}},30);
+</script></body>

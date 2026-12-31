@@ -1,0 +1,9 @@
+<!DOCTYPE html>
+<!-- plan {"times":[0],"tol":"soft"} -->
+<body style="margin:0"><canvas id="c" width="200" height="150"></canvas>
+<script>
+const c=document.getElementById('c'),g=c.getContext('2d');
+g.fillStyle='#eee';g.fillRect(0,0,200,150);g.shadowColor='rgba(0,0,0,0.6)';g.shadowOffsetX=8;g.shadowOffsetY=8;
+g.fillStyle='#48c';g.fillRect(20,20,60,40);g.shadowBlur=10;g.fillStyle='#e85';g.beginPath();g.arc(140,50,30,0,7);g.fill();
+g.shadowColor='blue';g.shadowOffsetX=0;g.shadowOffsetY=0;g.lineWidth=5;g.strokeStyle='#222';g.strokeRect(40,95,120,35);
+</script></body>

@@ -1,0 +1,306 @@
+;;; nl-canvas-host-test.el --- Tests of nl-canvas-host  -*- lexical-binding: t; -*-
+
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
+;;; Commentary:
+
+;; Expected values are those of the HTML, CSS Color, Geometry Interfaces,
+;; UI Events and PNG standards.  The scripts avoid try/catch: errors are
+;; seen as the report of an uncaught exception.
+
+;;; Code:
+
+(require 'ert)
+(require 'nl-canvas-host)
+
+(defvar nl-canvas-host-test--log nil)
+(defvar nl-canvas-host-test--errors nil)
+
+(defun nl-canvas-host-test--open (source &rest options)
+  "Open SOURCE with OPTIONS, collecting console output and errors."
+  (setq nl-canvas-host-test--log nil
+        nl-canvas-host-test--errors nil)
+  (apply #'nl-canvas-host-open source
+         :console (lambda (_level text) (push text nl-canvas-host-test--log))
+         :error (lambda (text) (push text nl-canvas-host-test--errors))
+         :width 40 :height 30
+         options))
+
+(defun nl-canvas-host-test--lines ()
+  "The console lines so far, oldest first."
+  (reverse nl-canvas-host-test--log))
+
+(defun nl-canvas-host-test--run (source &rest options)
+  "The console lines of the script SOURCE run with OPTIONS; fail on errors."
+  (apply #'nl-canvas-host-test--open source :type 'js options)
+  (should-not nl-canvas-host-test--errors)
+  (nl-canvas-host-test--lines))
+
+(defun nl-canvas-host-test--throws (source name)
+  "Check that SOURCE ends with an uncaught exception called NAME."
+  (nl-canvas-host-test--open source :type 'js)
+  (should (= (length nl-canvas-host-test--errors) 1))
+  (should (string-prefix-p (concat "Uncaught " name)
+                           (car nl-canvas-host-test--errors))))
+
+(defun nl-canvas-host-test--pixel (host x y)
+  "The pixel X, Y of the canvas of HOST as #xRRGGBBAA."
+  (let ((p (nl-canvas-get-pixel (plist-get (nl-canvas-host-canvas host) :picture) x y)))
+    (logior (ash (nth 0 p) 24) (ash (nth 1 p) 16) (ash (nth 2 p) 8) (nth 3 p))))
+
+(defconst nl-canvas-host-test--2d "var c=canvas.getContext('2d');")
+
+(ert-deftest nl-canvas-host-styles ()
+  (should (equal (nl-canvas-host-test--run
+                  (concat nl-canvas-host-test--2d
+                          "console.log(c.fillStyle, c.lineWidth, c.font, c.textAlign);
+c.fillStyle='red'; console.log(c.fillStyle);
+c.fillStyle='nonsense'; console.log(c.fillStyle);
+c.fillStyle='rgba(0,0,0,0.5)'; console.log(c.fillStyle);
+c.strokeStyle='#0F0'; console.log(c.strokeStyle);
+c.lineWidth=5; c.lineWidth=0; c.lineWidth=-1; c.lineWidth=NaN; c.lineWidth=Infinity;
+console.log(c.lineWidth);
+c.globalAlpha=0.5; c.globalAlpha=2; console.log(c.globalAlpha);
+c.lineCap='round'; c.lineCap='x'; console.log(c.lineCap);
+c.save(); c.lineCap='square'; c.restore(); console.log(c.lineCap);"))
+                 '("#000000 1 10px sans-serif start" "#ff0000" "#ff0000"
+                   "rgba(0, 0, 0, 0.5)" "#00ff00" "5" "0.5" "round" "round"))))
+
+(ert-deftest nl-canvas-host-exceptions ()
+  (let ((c nl-canvas-host-test--2d))
+    (nl-canvas-host-test--throws (concat c "c.arc(0,0,-1,0,1)") "IndexSizeError")
+    (nl-canvas-host-test--throws (concat c "c.createImageData(0,1)") "IndexSizeError")
+    (nl-canvas-host-test--throws (concat c "c.getImageData(0,0,1,0)") "IndexSizeError")
+    (nl-canvas-host-test--throws
+     (concat c "c.createLinearGradient(0,0,1,1).addColorStop(2,'red')") "IndexSizeError")
+    (nl-canvas-host-test--throws
+     (concat c "c.createLinearGradient(0,0,1,1).addColorStop(0,'no')") "SyntaxError")
+    (nl-canvas-host-test--throws
+     (concat c "c.createPattern(new OffscreenCanvas(0,0),'repeat')") "InvalidStateError")
+    (nl-canvas-host-test--throws (concat c "c.fillRect(1,2)") "TypeError")))
+
+(ert-deftest nl-canvas-host-non-finite-is-ignored ()
+  (should (equal (nl-canvas-host-test--run
+                  (concat nl-canvas-host-test--2d
+                          "c.arc(0,0,NaN,0,1); c.fillRect(NaN,0,1,1); c.translate(Infinity,0);
+console.log(c.getTransform().e, c.getImageData(0,0,1,1).data[3]);"))
+                 '("0 0"))))
+
+(ert-deftest nl-canvas-host-pixels ()
+  (let ((host (nl-canvas-host-test--open
+               (concat nl-canvas-host-test--2d
+                       "c.fillStyle='#ff0000'; c.fillRect(0,0,10,10);
+var d=c.getImageData(0,0,2,1); console.log(Array.from(d.data.slice(0,4)).join());
+d.data[0]=300; d.data[1]=1.5; d.data[2]=-5;
+console.log(d.data[0], d.data[1], d.data[2], d.width, d.data.length);
+c.putImageData(d,20,0);")
+               :type 'js)))
+    (should-not nl-canvas-host-test--errors)
+    (should (equal (nl-canvas-host-test--lines) '("255,0,0,255" "255 2 0 2 8")))
+    (should (= (nl-canvas-host-test--pixel host 5 5) #xff0000ff))
+    (should (= (nl-canvas-host-test--pixel host 15 5) 0))
+    (should (= (nl-canvas-host-test--pixel host 20 0) #xff0200ff))))
+
+(ert-deftest nl-canvas-host-full-circle-both-ways ()
+  (let ((host (nl-canvas-host-test--open
+               (concat nl-canvas-host-test--2d
+                       "c.beginPath(); c.arc(10,10,8,0,2*Math.PI,true); c.fill();
+c.beginPath(); c.arc(30,10,8,0,-2*Math.PI); c.fill();")
+               :type 'js)))
+    (should (= (nl-canvas-host-test--pixel host 10 10) #x000000ff))
+    (should (= (nl-canvas-host-test--pixel host 30 10) #x000000ff))))
+
+(ert-deftest nl-canvas-host-matrix ()
+  (should (equal (nl-canvas-host-test--run
+                  "var m=new DOMMatrix().translate(10,20).scale(2);
+console.log(m.a, m.d, m.e, m.f, m.is2D, m.isIdentity);
+console.log(m.toString());
+var p=m.transformPoint({x:1,y:1}); console.log(p.x, p.y);
+console.log(m.inverse().e, new DOMMatrix([1,0,0,1,3,4]).f);")
+                 '("2 2 10 20 true false" "matrix(2, 0, 0, 2, 10, 20)" "12 22" "-5 4"))))
+
+(ert-deftest nl-canvas-host-data-url-is-png ()
+  ;; The PNG signature and the start of its IHDR chunk, in base64.
+  (should (equal (nl-canvas-host-test--run
+                  "console.log(canvas.toDataURL().slice(0,38))")
+                 '("data:image/png;base64,iVBORw0KGgoAAAAN"))))
+
+(ert-deftest nl-canvas-host-timers-and-frames ()
+  (let ((host (nl-canvas-host-test--open
+               "var n=0; function f(t){n++; if(n<=2)console.log('frame', Math.round(t));
+requestAnimationFrame(f)} requestAnimationFrame(f);
+setTimeout(function(){console.log('late', Date.now())}, 25);
+setTimeout(function(){console.log('soon', performance.now()>=10)}, 10);"
+               :type 'js :epoch 1000000)))
+    (should-not (nl-canvas-host-test--lines))
+    (nl-canvas-host-frame host 100)
+    (should-not nl-canvas-host-test--errors)
+    (should (equal (nl-canvas-host-test--lines)
+                   '("soon true" "frame 17" "late 1000025" "frame 33")))
+    (nl-canvas-host-test--open "0" :type 'js)))
+
+(ert-deftest nl-canvas-host-keys ()
+  (let ((host (nl-canvas-host-test--open
+               "addEventListener('keydown', function(e){
+console.log(e.type, e.key, e.code, e.keyCode, e.repeat, e.shiftKey); if(e.key=='x')e.preventDefault()});
+document.addEventListener('keyup', function(e){console.log(e.type, e.key)});"
+               :type 'js)))
+    (should (nl-canvas-host-key host 'down "ArrowLeft"))
+    (should (nl-canvas-host-key host 'down "ArrowLeft"))
+    (nl-canvas-host-key host 'up "ArrowLeft")
+    (should (nl-canvas-host-key host 'down "a" nil '(shift)))
+    (should-not (nl-canvas-host-key host 'down "x"))
+    (should-not nl-canvas-host-test--errors)
+    (should (equal (nl-canvas-host-test--lines)
+                   '("keydown ArrowLeft ArrowLeft 37 false false"
+                     "keydown ArrowLeft ArrowLeft 37 true false"
+                     "keyup ArrowLeft"
+                     "keydown a KeyA 65 false true"
+                     "keydown x KeyX 88 false false")))))
+
+(ert-deftest nl-canvas-host-clicks ()
+  (let ((host (nl-canvas-host-test--open
+               "['mousedown','mouseup','click','mousemove'].forEach(function(n){
+canvas.addEventListener(n, function(e){console.log(n, e.offsetX, e.offsetY, e.buttons)})});"
+               :type 'js)))
+    (nl-canvas-host-mouse host 'move 3 4)
+    (nl-canvas-host-mouse host 'down 3 4)
+    (nl-canvas-host-mouse host 'up 3 4)
+    (should-not nl-canvas-host-test--errors)
+    (should (equal (nl-canvas-host-test--lines)
+                   '("mousemove 3 4 0" "mousedown 3 4 1" "mouseup 3 4 0" "click 3 4 0")))))
+
+(ert-deftest nl-canvas-host-resize-event ()
+  (let ((host (nl-canvas-host-test--open
+               "onresize=function(){console.log(innerWidth, innerHeight)};" :type 'js)))
+    (nl-canvas-host-resize host 64 48)
+    (should (equal (nl-canvas-host-test--lines) '("64 48")))))
+
+(ert-deftest nl-canvas-host-changed-rectangle ()
+  (let ((host (nl-canvas-host-test--open
+               (concat nl-canvas-host-test--2d
+                       "setTimeout(function(){c.fillRect(2,3,4,5)}, 20);")
+               :type 'js)))
+    (should (equal (plist-get (nl-canvas-host-canvas host) :rect) '(0 0 40 30)))
+    (should-not (plist-get (nl-canvas-host-canvas host) :changed))
+    (nl-canvas-host-frame host 30)
+    (let ((r (plist-get (nl-canvas-host-canvas host) :rect)))
+      ;; It holds the drawn square and is not the whole canvas.
+      (should (and r (<= (nth 0 r) 2) (<= (nth 1 r) 3)
+                   (>= (+ (nth 0 r) (nth 2 r)) 6) (>= (+ (nth 1 r) (nth 3 r)) 8)
+                   (< (nth 2 r) 40))))))
+
+(ert-deftest nl-canvas-host-page ()
+  (let ((host (nl-canvas-host-test--open
+               "<!DOCTYPE html><!-- <script>console.log('no')</script> -->
+<body onload=\"console.log('load')\"><CANVAS id=a width=12 height='8'></CANVAS>
+<script type=\"text/plain\">console.log('no')</script>
+<script>var a=document.getElementById('a'); console.log(a.width, a.height, '</' + 'x>');</script>")))
+    (should-not nl-canvas-host-test--errors)
+    (should (equal (nl-canvas-host-test--lines) '("12 8 </x>" "load")))
+    (should (= (plist-get (nl-canvas-host-canvas host "a") :width) 12))
+    (should-not (nl-canvas-host-canvas host "b"))))
+
+(ert-deftest nl-canvas-host-files-stay-below-the-page ()
+  (let* ((top (make-temp-file "nlch" t))
+         (dir (expand-file-name "page" top))
+         (page (expand-file-name "index.html" dir)))
+    (unwind-protect
+        (progn
+          (make-directory dir)
+          (dolist (f (list (cons (expand-file-name "in.js" dir) "console.log('in')")
+                           (cons (expand-file-name "out.js" top) "console.log('out')")))
+            (with-temp-file (car f) (insert (cdr f))))
+          (with-temp-file page
+            (insert "<script src=in.js></script><script src=../out.js></script>"
+                    "<script src=\"" (expand-file-name "out.js" top) "\"></script>"
+                    "<script src=http://example.com/a.js></script>"
+                    "<script src=%2e%2e/out.js></script>"))
+          (nl-canvas-host-test--open page)
+          (should (equal (nl-canvas-host-test--lines) '("in")))
+          (should (= (length nl-canvas-host-test--errors) 4)))
+      (delete-directory top t))))
+
+(ert-deftest nl-canvas-host-image-from-data-url ()
+  (let ((host (nl-canvas-host-test--open
+               (concat nl-canvas-host-test--2d
+                       "var i=new Image(); i.onload=function(){console.log(i.width,i.height,i.complete);
+c.drawImage(i,0,0)};
+i.src=\"data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='4' height='3'>\"
++\"<rect width='4' height='3' fill='%2300ff00'/></svg>\";
+var bad=new Image(); bad.onerror=function(){console.log('error')}; bad.src='data:image/png;base64,AAAA';")
+               :type 'js)))
+    (nl-canvas-host-frame host 20)
+    (should (member "4 3 true" (nl-canvas-host-test--lines)))
+    (should (member "error" (nl-canvas-host-test--lines)))
+    (should (= (nl-canvas-host-test--pixel host 1 1) #x00ff00ff))))
+
+(ert-deftest nl-canvas-host-seeded-random ()
+  (let* ((source "console.log(Math.random(), Math.random())")
+         (a (nl-canvas-host-test--run source :seed 7))
+         (b (nl-canvas-host-test--run source :seed 7))
+         (c (nl-canvas-host-test--run source :seed 8)))
+    (should (equal a b))
+    (should-not (equal a c))))
+
+(ert-deftest nl-canvas-host-stand-ins-and-webgl ()
+  (should (equal (nl-canvas-host-test--run
+                  "console.log(canvas.getContext('webgl'), canvas.getContext('nothing'));
+new Audio('a.mp3').play(); new Audio('b.mp3').play(); console.log('ok')")
+                 ;; One warning for WebGL and one for each missing object.
+                 '("WebGL is not available; it does nothing" "null null"
+                   "Audio is not available; it does nothing" "ok")))
+  (should (equal (let ((nl-canvas-host-webgl-function
+                        (lambda (&rest _) (nl-js-to-utf16 "gl"))))
+                   (nl-canvas-host-test--run "console.log(canvas.getContext('webgl'))"))
+                 '("gl"))))
+
+(ert-deftest nl-canvas-host-hostile-input ()
+  (dolist (call (list (lambda () (nl-canvas-host-open 5))
+                      (lambda () (nl-canvas-host-open "no-such-file.html"))
+                      (lambda () (nl-canvas-host-open "0" :width 100000))
+                      (lambda () (nl-canvas-host-frame (nl-canvas-host-test--open "0" :type 'js) 1e300))
+                      (lambda () (nl-canvas-host-key (nl-canvas-host-test--open "0" :type 'js) 'hold "a"))
+                      (lambda () (nl-canvas-host-mouse (nl-canvas-host-test--open "0" :type 'js)
+                                                       'move "1" 2))))
+    (should-error (funcall call) :type 'nl-canvas-host-error))
+  ;; A script that never ends is stopped.
+  (nl-canvas-host-test--open "while(true){}" :type 'js :step-limit 1000)
+  (should (= (length nl-canvas-host-test--errors) 1))
+  ;; A canvas of an absurd size allocates nothing.
+  (let ((host (nl-canvas-host-test--open
+               "canvas.width=1e9; canvas.height=1e9; console.log('on')" :type 'js)))
+    (let ((picture (plist-get (nl-canvas-host-canvas host) :picture)))
+      (should (< (* (nl-canvas-width picture) (nl-canvas-height picture)) 20000000)))))
+
+(ert-deftest nl-canvas-host-test-files-stay-below-the-page ()
+  "A page reads plain files below its directory, never through a link."
+  (when (memq system-type '(windows-nt ms-dos)) (ert-skip "No links"))
+  (let* ((top (file-name-as-directory (make-temp-file "nl-host" t)))
+         (page (concat top "page/")))
+    (unwind-protect
+        (progn
+          (make-directory (concat page "sub") t)
+          (write-region "ok" nil (concat page "sub/a.txt") nil 'silent)
+          (write-region "SECRET" nil (concat top "secret.txt") nil 'silent)
+          (call-process "ln" nil nil nil "-s" "../secret.txt" (concat page "link.txt"))
+          (call-process "ln" nil nil nil "-s" ".." (concat page "up"))
+          (call-process "ln" nil nil nil "-s" "a.txt" (concat page "sub/inner"))
+          (call-process "mkfifo" nil nil nil (concat page "pipe"))
+          (dolist (url '("sub/a.txt" "./sub//a.txt" "sub/a.txt?v=1" "sub/%61.txt"))
+            (should (equal (nl-canvas-host-res-read page url) "ok")))
+          (dolist (name '("link.txt" "up/secret.txt" "sub/inner" "pipe"))
+            (should (file-attributes (concat page name)))
+            (should-not (nl-canvas-host-res-read page name)))
+          (dolist (url (list "../secret.txt" "sub/../../secret.txt" "%2e%2e/secret.txt"
+                             "..%2fsecret.txt" (concat top "secret.txt")
+                             (concat "file://" top "secret.txt") "~/x" "/ssh:h:/x"
+                             "http://127.0.0.1/x" "sub" "sub/" "." "" "none.txt"
+                             "sub/a.txt\0x" "sub/a.txt/x"))
+            (should-not (nl-canvas-host-res-read page url)))
+          (let ((nl-canvas-host-res--max-bytes 1))
+            (should-not (nl-canvas-host-res-read page "sub/a.txt"))))
+      (delete-directory top t))))
+
+(provide 'nl-canvas-host-test)
+;;; nl-canvas-host-test.el ends here

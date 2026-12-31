@@ -1,0 +1,10 @@
+<!DOCTYPE html>
+<!-- plan {"times":[0],"tol":"soft"} -->
+<body style="margin:0"><canvas id="c" width="240" height="160"></canvas>
+<script>
+const c=document.getElementById('c'),g=c.getContext('2d');
+let gr=g.createLinearGradient(0,0,120,80);gr.addColorStop(0,'red');gr.addColorStop(0.5,'yellow');gr.addColorStop(1,'blue');g.fillStyle=gr;g.fillRect(0,0,120,80);
+gr=g.createRadialGradient(180,40,5,190,45,55);gr.addColorStop(0,'#fff');gr.addColorStop(1,'#063');g.fillStyle=gr;g.fillRect(120,0,120,80);
+gr=g.createConicGradient(1,60,120);['#f00','#ff0','#0f0','#0ff','#00f','#f0f','#f00'].forEach((col,i)=>gr.addColorStop(i/6,col));g.fillStyle=gr;g.beginPath();g.arc(60,120,38,0,7);g.fill();
+gr=g.createLinearGradient(130,0,230,0);gr.addColorStop(0,'rgba(0,0,0,0)');gr.addColorStop(1,'rgba(128,0,128,1)');g.strokeStyle=gr;g.lineWidth=16;g.strokeRect(135,95,90,50);
+</script></body>
