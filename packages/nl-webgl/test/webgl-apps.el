@@ -23,7 +23,9 @@ var __out = Array.prototype.join.call(__px, \",\");")
 
 (defconst nla-allowances
   '(("grid-lines.js" 0 8)               ; lines of width fwidth
-    ("instances-by-loop.js" 2 3))       ; 2 pixels on edges of rotated squares
+    ("grid-lines.js.aa" 0 8)
+    ("instances-by-loop.js" 2 3)        ; 2 pixels on edges of rotated squares
+    ("instances-by-loop.js.aa" 2 3))
   "List of (NAME PIXELS TOLERANCE) for the programs that need more.")
 
 (defun nla-file (file)
@@ -53,30 +55,39 @@ var __out = Array.prototype.join.call(__px, \",\");")
 
 (defun nla-main (apps browser size &optional only)
   "Compare the programs of the directory APPS with the pictures in BROWSER.
-SIZE is the width and height of the canvas; ONLY limits the run to one file."
-  (setq nl-webgl-subpixel-bits 4)       ; as SwiftShader
+SIZE is the width and height of the canvas; ONLY limits the run to one file.
+Every program runs twice, the second time antialiased."
+  (setq nl-webgl-subpixel-bits 4        ; as SwiftShader
+        nl-webgl-mirror-sample-depth t)
   (let ((common (nla-file (expand-file-name "common.js" apps)))
         (failures 0)
         (count 0))
     (dolist (file (directory-files apps nil "\\.js\\'"))
       (unless (or (equal file "common.js") (and only (not (equal file only))))
-        (setq count (1+ count))
-        (let* ((allowance (assoc file nla-allowances))
-               (result
-                (condition-case err
-                    (nla-compare
-                     (nla-run (concat common (nla-file (expand-file-name file apps))) size)
-                     (mapcar #'string-to-number
-                             (split-string
-                              (nla-file (expand-file-name (concat file ".pixels") browser)) ","))
-                     (or (nth 2 allowance) nla-tolerance))
-                  (error (format "%S" err))))
-               (ok (and (consp result) (<= (car result) (or (nth 1 allowance) 0)))))
-          (unless ok (setq failures (1+ failures)))
-          (princ (if (consp result)
-                     (format "%s %s: %d differ (allowed %d), max %d\n" (if ok "ok  " "FAIL")
-                             file (car result) (or (nth 1 allowance) 0) (cdr result))
-                   (format "FAIL %s: %s\n" file (substring result 0 (min 300 (length result)))))))))
+        (dolist (suffix '("" ".aa"))
+          (setq count (1+ count))
+          (let* ((name (concat file suffix))
+                 (allowance (assoc name nla-allowances))
+                 (source (concat common (nla-file (expand-file-name file apps))))
+                 (result
+                  (condition-case err
+                      (nla-compare
+                       (nla-run (if (equal suffix "")
+                                    source
+                                  (string-replace "antialias: false" "antialias: true" source))
+                                size)
+                       (mapcar #'string-to-number
+                               (split-string
+                                (nla-file (expand-file-name (concat name ".pixels") browser)) ","))
+                       (or (nth 2 allowance) nla-tolerance))
+                    (error (format "%S" err))))
+                 (ok (and (consp result) (<= (car result) (or (nth 1 allowance) 0)))))
+            (unless ok (setq failures (1+ failures)))
+            (princ (if (consp result)
+                       (format "%s %s: %d differ (allowed %d), max %d\n" (if ok "ok  " "FAIL")
+                               name (car result) (or (nth 1 allowance) 0) (cdr result))
+                     (format "FAIL %s: %s\n" name
+                             (substring result 0 (min 300 (length result))))))))))
     (princ (format "%d programs, %d failures\n" count failures))
     (kill-emacs (if (= failures 0) 0 1))))
 

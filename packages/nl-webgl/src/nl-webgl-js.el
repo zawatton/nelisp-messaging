@@ -282,6 +282,8 @@
         (let ((v (nl-webgl-js--property attributes (car a))))
           (unless (eq v :undefined)
             (setq plist (cons (cdr a) (cons (nl-js--truthy v) plist)))))))
+    (unless (plist-member plist :antialias)
+      (setq plist (cons :antialias (cons t plist))))
     (let ((gl (nl-webgl-create-context (nl-webgl-js--canvas-width canvas)
                                        (nl-webgl-js--canvas-height canvas) plist))
           (context (nl-js--new-object)))

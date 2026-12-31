@@ -12,12 +12,15 @@ const read = '\nvar __px = new Uint8Array(canvas.width * canvas.height * 4);' +
   const common = fs.readFileSync(path.join(dir, 'common.js'), 'utf8');
   for (const name of fs.readdirSync(dir).sort()) {
     if (name === 'common.js' || !name.endsWith('.js')) continue;
-    const page = await browser.newPage();
-    await page.setContent(`<canvas id="c" width="${size}" height="${size}"></canvas>`);
-    const source = common + fs.readFileSync(path.join(dir, name), 'utf8') + read;
-    const pixels = await page.evaluate((s) => new Function(s + '\nreturn __out;')(), source);
-    fs.writeFileSync(path.join(out, name + '.pixels'), pixels);
-    await page.close();
+    const plain = common + fs.readFileSync(path.join(dir, name), 'utf8') + read;
+    // Each program also with the antialiasing that WebGL has by default.
+    for (const [suffix, source] of [['', plain], ['.aa', plain.replace('antialias: false', 'antialias: true')]]) {
+      const page = await browser.newPage();
+      await page.setContent(`<canvas id="c" width="${size}" height="${size}"></canvas>`);
+      const pixels = await page.evaluate((s) => new Function(s + '\nreturn __out;')(), source);
+      fs.writeFileSync(path.join(out, name + suffix + '.pixels'), pixels);
+      await page.close();
+    }
   }
   await browser.close();
 })().catch((e) => { console.error(e); process.exit(1); });

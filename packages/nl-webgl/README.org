@@ -139,4 +139,13 @@ to mean a working one).
 
 The programs of =test/apps= (18, in the manner of tutorials) run unchanged in Chromium and in nl-js;
 =tools/webgl-compare.sh= compares their pictures, 64x64.  Channels may differ by 3; =grid-lines.js= by 8,
-=instances-by-loop.js= in 2 pixels.
+=instances-by-loop.js= in 2 pixels.  Each program also runs antialiased.
+
+* Antialiasing
+
+=:antialias= gives 4x multisampling at the standard sample positions: coverage, depth and stencil per
+sample, every fragment shaded at the pixel centre.  In JavaScript it is on unless =getContext= is given
+={antialias: false}=, as in browsers; in =nl-webgl-create-context= it is off unless asked for.  Every
+sample runs the whole pipeline, so a frame costs about 4 times as much.  =sampleCoverage= and alpha to
+coverage have no effect.  =nl-webgl-mirror-sample-depth= imitates SwiftShader, which takes depth at the
+sample positions mirrored in x.

@@ -7,7 +7,7 @@
  :version "0.1.0"
  :class 'emacs-package
  :systems
- '((x86_64-linux :source (:type url :url "file://dist/nl-webgl-0.1.0.tar.gz" :sha256 "sha256-ccfca7acb15d90062fce2ed078bd134ec9d78ca1cd42fe527648ca7694ce746a") :dependencies ("nl-glsl" "nl-js") :install (:type build :build-system emacs-package :pname "nl-webgl" :load-paths ("src") :extra-data-paths ("README.org") :features (nl-webgl)))
-   (x86_64-windows :source (:type url :url "file://dist/nl-webgl-0.1.0.tar.gz" :sha256 "sha256-ccfca7acb15d90062fce2ed078bd134ec9d78ca1cd42fe527648ca7694ce746a") :dependencies ("nl-glsl" "nl-js") :install (:type build :build-system emacs-package :pname "nl-webgl" :load-paths ("src") :extra-data-paths ("README.org") :features (nl-webgl)))))
+ '((x86_64-linux :source (:type url :url "file://dist/nl-webgl-0.1.0.tar.gz" :sha256 "sha256-f36042101a5391e9dc87096904faf6db1197b76cbbd1fca3ca8c3ddaf633e6fa") :dependencies ("nl-glsl" "nl-js") :install (:type build :build-system emacs-package :pname "nl-webgl" :load-paths ("src") :extra-data-paths ("README.org") :features (nl-webgl)))
+   (x86_64-windows :source (:type url :url "file://dist/nl-webgl-0.1.0.tar.gz" :sha256 "sha256-f36042101a5391e9dc87096904faf6db1197b76cbbd1fca3ca8c3ddaf633e6fa") :dependencies ("nl-glsl" "nl-js") :install (:type build :build-system emacs-package :pname "nl-webgl" :load-paths ("src") :extra-data-paths ("README.org") :features (nl-webgl)))))
 
 ;;; nl-webgl.el ends here

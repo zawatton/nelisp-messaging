@@ -52,5 +52,30 @@ var out = '' + gl.getExtension('OES_texture_float') + ' ' + canvas.getContext('2
 gl.enable(12345); out += ' ' + (gl.getError() === gl.INVALID_ENUM);" "out")
                  "null null true")))
 
+(ert-deftest nl-webgl-js-test-antialias ()
+  ;; As in a browser, antialiasing is on unless refused: a pixel half covered
+  ;; by a white triangle comes out grey.
+  (should (equal (nwj-run "
+var c = document.getElementById('c'), gl = c.getContext('webgl');
+var p = gl.createProgram();
+[[gl.VERTEX_SHADER, 'attribute vec2 a; void main(){ gl_Position = vec4(a, 0.0, 1.0); }'],
+ [gl.FRAGMENT_SHADER, 'void main(){ gl_FragColor = vec4(1.0); }']].forEach(function (s) {
+  var h = gl.createShader(s[0]); gl.shaderSource(h, s[1]); gl.compileShader(h); gl.attachShader(p, h); });
+gl.linkProgram(p); gl.useProgram(p);
+gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 0.125, -1, 0.125, 1, -1, 1]), gl.STATIC_DRAW);
+gl.enableVertexAttribArray(0);
+gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+gl.clearColor(0, 0, 0, 1);
+gl.clear(gl.COLOR_BUFFER_BIT);
+gl.drawArrays(gl.TRIANGLE_FAN, 0, 4);
+var px = new Uint8Array(8 * 8 * 4);
+gl.readPixels(0, 0, 8, 8, gl.RGBA, gl.UNSIGNED_BYTE, px);
+var row = [];
+for (var i = 3; i < 6; i++) row.push(px[4 * i]);
+var result = [gl.getParameter(gl.SAMPLES), gl.getContextAttributes().antialias].join(' ') + ' ' + row.join(' ');
+var out = result;" "out")
+                 "4 true 255 128 0")))
+
 (provide 'nl-webgl-js-test)
 ;;; nl-webgl-js-test.el ends here

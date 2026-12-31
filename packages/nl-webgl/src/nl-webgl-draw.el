@@ -348,6 +348,16 @@ the same point."
 
 (defun nl-webgl--run (gl mode indices first count max-index)
   "Draw COUNT vertices as MODE: INDICES[first...] or first... when nil."
+  (if (and (not nl-webgl--sample) (nl-webgl--multisample-p gl))
+      (progn
+        (setf (nl-webgl--context-unresolved gl) t)
+        (dotimes (k 4)
+          (let ((nl-webgl--sample k))
+            (nl-webgl--run-1 gl mode indices first count max-index))))
+    (nl-webgl--run-1 gl mode indices first count max-index)))
+
+(defun nl-webgl--run-1 (gl mode indices first count max-index)
+  "Do `nl-webgl--run' on one sample."
   (let ((program (nl-webgl--context-program gl)))
     (if (not program)
         (nl-webgl--error gl nl-webgl-INVALID_OPERATION)
