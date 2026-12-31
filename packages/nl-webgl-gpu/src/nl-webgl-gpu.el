@@ -708,6 +708,14 @@ SCALE is the largest depth of OUT."
   depth depth-scale stencil             ; Lisp planes, or nil
   alpha width height)
 
+(defun nl-webgl-gpu--depth-max (gl renderbuffer)
+  "Return the largest depth integer the CPU keeps in RENDERBUFFER of GL."
+  (let ((format (nl-webgl--renderbuffer-format renderbuffer)))
+    (cond ((eql format nl-webgl-DEPTH_STENCIL) #xffffff)
+          ((eql format nl-webgl-DEPTH_COMPONENT16) #xffff)
+          ((nl-webgl--context-es3 gl) #xffffff)
+          (t #xffff))))
+
 (defun nl-webgl-gpu--target-of (c plist)
   "Return the target of context C described by PLIST, or a reason string."
   (let* ((gl (nl-webgl-gpu--context-gl c))
@@ -752,9 +760,8 @@ SCALE is the largest depth of OUT."
              :dstore (and other (nl-webgl-gpu--depth-store c other))
              :depth (and depth (list (nl-webgl--renderbuffer-depth other)))
              :depth-scale (and depth
-                               (if (eql (nl-webgl--renderbuffer-format other)
-                                        nl-webgl-DEPTH_STENCIL)
-                                   #xffffff #xffff))
+                               (nl-webgl-gpu--depth-max
+                                gl other))
              :stencil (and stencil (list (nl-webgl--renderbuffer-stencil other)))
              :alpha (not (eq format 'rgb8)))))))))))
 
@@ -795,6 +802,44 @@ Return nil when that cannot be done."
             (nl-webgl-gpu--store-shadow dstore) nil))
     (when stencil (setf (nl-webgl-gpu--store-stencil dstore) 'gpu))))
 
+(defun nl-webgl-gpu--take-all (c)
+  "Make every Lisp vector of context C current and every GPU copy stale.
+For WebGL 2, where the CPU reads and writes textures and renderbuffers in ways
+that are not all reported."
+  (let ((drawing (nl-webgl-gpu--context-drawing c)))
+    (when drawing (nl-webgl-gpu--take-back c drawing)))
+  (maphash (lambda (object store)
+             (when (nl-webgl-gpu--store-image store)
+               (if (nl-webgl--texture-p object)
+                   (progn (nl-webgl-gpu--read-color c store)
+                          (setf (nl-webgl-gpu--store-color store) 'cpu))
+                 (nl-webgl-gpu--take-back c store))))
+           (nl-webgl-gpu--context-stores c)))
+
+(defun nl-webgl-gpu--take-back (c s)
+  "Make the Lisp vectors of store S of context C current, for the CPU to use."
+  (let ((gl (nl-webgl-gpu--context-gl c)))
+    (nl-webgl-gpu--read-color c s)
+    (setf (nl-webgl-gpu--store-color s) 'cpu)
+    (when (nl-webgl-gpu--store-dimage s)
+      ;; Multisampled depth came back with the samples above.
+      (unless (= (nl-webgl-gpu--store-samples s) 4)
+        (let* ((drawing (eq (nl-webgl-gpu--store-object s) 'drawing-buffer))
+               (rb (and (not drawing) (nl-webgl-gpu--store-object s)))
+               (depth (if drawing (nl-webgl--context-depth gl)
+                        (nl-webgl--renderbuffer-depth rb)))
+               (stencil (if drawing (nl-webgl--context-stencil gl)
+                          (nl-webgl--renderbuffer-stencil rb))))
+          (when (and depth (eq (nl-webgl-gpu--store-depth s) 'gpu))
+            (nl-webgl-gpu--read-depth
+             c s 'depth depth
+             (if drawing #xffffff
+               (nl-webgl-gpu--depth-max gl rb))))
+          (when (and stencil (eq (nl-webgl-gpu--store-stencil s) 'gpu))
+            (nl-webgl-gpu--read-depth c s 'stencil stencil 255))))
+      (setf (nl-webgl-gpu--store-depth s) 'cpu
+            (nl-webgl-gpu--store-stencil s) 'cpu))))
+
 (defun nl-webgl-gpu--fall-back (c reason)
   "Prepare context C for the CPU to do what the GPU cannot, for REASON.
 Return nil."
@@ -802,33 +847,16 @@ Return nil."
   (let* ((gl (nl-webgl-gpu--context-gl c))
          (fb (nl-webgl--context-framebuffer gl))
          (stores nil))
-    (if (not fb)
-        (when (nl-webgl-gpu--context-drawing c)
-          (push (nl-webgl-gpu--context-drawing c) stores))
-      (dolist (object (nl-webgl--target-objects gl))
-        (let ((s (gethash object (nl-webgl-gpu--context-stores c))))
-          (when s (push s stores)))))
-    (dolist (s stores)
-      (nl-webgl-gpu--read-color c s)
-      (setf (nl-webgl-gpu--store-color s) 'cpu)
-      (when (nl-webgl-gpu--store-dimage s)
-        ;; Multisampled depth came back with the samples above.
-        (unless (= (nl-webgl-gpu--store-samples s) 4)
-          (let* ((drawing (eq (nl-webgl-gpu--store-object s) 'drawing-buffer))
-                 (rb (and (not drawing) (nl-webgl-gpu--store-object s)))
-                 (depth (if drawing (nl-webgl--context-depth gl)
-                          (nl-webgl--renderbuffer-depth rb)))
-                 (stencil (if drawing (nl-webgl--context-stencil gl)
-                            (nl-webgl--renderbuffer-stencil rb))))
-            (when depth
-              (nl-webgl-gpu--read-depth
-               c s 'depth depth
-               (if (or drawing (eql (nl-webgl--renderbuffer-format rb)
-                                    nl-webgl-DEPTH_STENCIL))
-                   #xffffff #xffff)))
-            (when stencil (nl-webgl-gpu--read-depth c s 'stencil stencil 255))))
-        (setf (nl-webgl-gpu--store-depth s) 'cpu
-              (nl-webgl-gpu--store-stencil s) 'cpu))))
+    (if (nl-webgl--context-es3 gl)
+        (nl-webgl-gpu--take-all c)
+      (if (not fb)
+          (when (nl-webgl-gpu--context-drawing c)
+            (push (nl-webgl-gpu--context-drawing c) stores))
+        (dolist (object (nl-webgl--target-objects gl))
+          (let ((s (gethash object (nl-webgl-gpu--context-stores c))))
+            (when s (push s stores)))))
+      (dolist (s stores)
+        (nl-webgl-gpu--take-back c s))))
   nil)
 
 ;;;; Programs.
@@ -836,7 +864,8 @@ Return nil."
 (defconst nl-webgl-gpu--shapes
   '((float 1 1) (vec2 1 2) (vec3 1 3) (vec4 1 4) (mat2 2 2) (mat3 3 3) (mat4 4 4)
     (int 1 1 t) (ivec2 1 2 t) (ivec3 1 3 t) (ivec4 1 4 t)
-    (bool 1 1 t) (bvec2 1 2 t) (bvec3 1 3 t) (bvec4 1 4 t))
+    (bool 1 1 t) (bvec2 1 2 t) (bvec3 1 3 t) (bvec4 1 4 t)
+    (uint 1 1 t) (uvec2 1 2 t) (uvec3 1 3 t) (uvec4 1 4 t))
   "Columns, rows and integer flag of the uniform types.")
 
 (cl-defstruct (nl-webgl-gpu--program (:constructor nl-webgl-gpu--program-make)
@@ -845,13 +874,14 @@ Return nil."
   id                        ; number of the program, for pipeline keys
   members                   ; list of (BLOCK-OFFSET FLOAT-OFFSET INTEGER-P)
   push
+  integer                   ; non-nil with an integer attribute
   last-values last-block)
 
 (defvar nl-webgl-gpu--programs 0 "Programs translated so far.")
 
 (defun nl-webgl-gpu--translate (ir)
   "Return the program entry of the linked program IR."
-  (let* ((spirv (nl-glsl-spirv ir))
+  (let* ((spirv (or (nl-glsl-spirv ir) (error "no SPIR-V for this 3.00 program")))
          (members nil))
     (dolist (u (plist-get spirv :uniforms))
       (let* ((shape (or (cdr (assq (plist-get u :type) nl-webgl-gpu--shapes))
@@ -874,7 +904,10 @@ Return nil."
      :vertex (plist-get spirv :vertex) :fragment (plist-get spirv :fragment)
      :size (plist-get spirv :uniform-block-size)
      :members (sort members (lambda (a b) (< (car a) (car b))))
-     :push (> (plist-get spirv :push-constant-size) 0))))
+     :push (> (plist-get spirv :push-constant-size) 0)
+     :integer (cl-loop for a in (plist-get spirv :attributes)
+                       thereis (memq (nth 1 a) '(int ivec2 ivec3 ivec4
+                                                 uint uvec2 uvec3 uvec4))))))
 
 (defun nl-webgl-gpu--program (c ir)
   "Return the program entry of IR in context C, or a reason string."
@@ -1140,7 +1173,9 @@ Return nil when the GPU cannot read it."
                      (store (nl-webgl-gpu--texture-store
                              c texture (max (1+ (aref d 6))
                                             (if old (nl-webgl-gpu--store-levels old) 1))
-                             (if (eql (aref first 3) nl-webgl-FLOAT) 'rgba32f 'rgba8)))
+                             (cond ((eql (aref first 3) nl-webgl-FLOAT) 'rgba32f)
+                                   ((nl-webgl-gpu--srgb-p first) 'srgba8)
+                                   (t 'rgba8))))
                      (wrap (lambda (w) (cond ((eql w nl-webgl-REPEAT) 'repeat)
                                              ((eql w nl-webgl-CLAMP_TO_EDGE) 'clamp)
                                              (t 'mirror))))
@@ -1158,6 +1193,97 @@ Return nil when the GPU cannot read it."
                       out)))))))
     (or reason (nreverse out))))
 
+;;;; WebGL 2.
+
+;; The GPU draws into the drawing buffer of a WebGL 2 context and into single
+;; sampled RGBA8 or RGBA32F textures, sampling 2D and cube textures of 8 bit,
+;; sRGB and float formats.  Before the CPU does anything, every image the GPU
+;; wrote is read back.
+
+(defun nl-webgl-gpu--es3-target-reason (gl)
+  "Return why the GPU cannot write the current target of WebGL 2 context GL."
+  (let ((fb (nl-webgl--context-framebuffer gl)))
+    (cond
+     ((not fb)
+      (and (not (eql (nl-webgl2--state-draw-buffer (nl-webgl--context-es3 gl))
+                     nl-webgl-BACK))
+           "WebGL 2 draw buffer not BACK"))
+     ((not (equal (nl-webgl2--pass-list gl) '(0))) "several or other draw buffers")
+     ((nl-webgl2--multisampled-p fb) "multisampled framebuffer")
+     (t
+      (let* ((color (nl-webgl2--color fb 0))
+             (object (and color (aref color 0)))
+             (level (and (nl-webgl--texture-p object)
+                         (memql (aref color 1) (list nl-webgl-TEXTURE_2D))
+                         (nl-webgl-gpu--level object 0 (aref color 2)))))
+        (cond
+         ((not level) "colour attachment that is no 2D texture")
+         ((and (> (length level) 7)
+               (not (memql (aref level 7)
+                           (list nl-webgl-RGBA nl-webgl-RGBA8 nl-webgl-RGBA32F))))
+          (format "WebGL 2 render target format #x%X" (aref level 7)))))))))
+
+(declare-function nl-webgl2--multisampled-p "nl-webgl2-fbo")
+(declare-function nl-webgl2--pass-list "nl-webgl2-fbo")
+(declare-function nl-webgl2--color "nl-webgl2-fbo")
+
+(defconst nl-webgl-gpu--es3-sampled
+  '(#x1908 #x1907 #x8058 #x8051 #x8229 #x822B #x8D62 #x8056 #x8057 ; 8 bit
+    #x8C43 #x8C41                                                  ; sRGB
+    #x822D #x822F #x881B #x881A #x822E #x8230 #x8815 #x8814)       ; float
+  "Internal formats of the textures the GPU samples.")
+
+(defun nl-webgl-gpu--srgb-p (level)
+  (and (> (length level) 7) (memql (aref level 7) '(#x8C43 #x8C41)) t))
+
+(defun nl-webgl-gpu--es3-texture-reason (gl entry)
+  "Return why the GPU cannot sample ENTRY, [UNIT TEXTURE CUBE], in GL."
+  (let ((texture (aref entry 1)))
+    (cond
+     ((aref (nl-webgl2--state-samplers (nl-webgl--context-es3 gl)) (aref entry 0))
+      "sampler object")
+     (texture
+      (let ((p (nl-webgl--texture-es3 texture))
+            (level (nl-webgl-gpu--level texture 0 0)))
+        (cond
+         ((not (and (eql (or (plist-get p :base-level) 0) 0)
+                    (>= (or (plist-get p :max-level) 1000) 1000)
+                    (<= (or (plist-get p :min-lod) -1000) -1000)
+                    (>= (or (plist-get p :max-lod) 1000) 1000)
+                    (memql (or (plist-get p :compare-mode) nl-webgl-NONE)
+                           (list nl-webgl-NONE))))
+          "texture with level, LOD or compare parameters")
+         ((and level (> (length level) 7)
+               (not (memql (aref level 7) nl-webgl-gpu--es3-sampled)))
+          (format "WebGL 2 texture format #x%X" (aref level 7)))))))))
+
+(defun nl-webgl-gpu--es3-reason (gl call)
+  "Return why the GPU cannot do CALL of the WebGL 2 context GL, or nil."
+  (let* ((state (nl-webgl--context-es3 gl))
+         (data (nl-webgl--program-es3 (nl-webgl--call-program call)))
+         (feedback (nl-webgl2--feedback-of gl)))
+    (or (nl-webgl-gpu--es3-target-reason gl)
+        (and (nl-webgl2--state-queries state) "active query")
+        (and (nl-webgl2--feedback-active feedback)
+             (not (nl-webgl2--feedback-paused feedback))
+             "transform feedback")
+        (and data (nl-webgl2--link-flat data) "flat varyings")
+        ;; Unsupported sampler types also leave `textures' out of step.
+        (cl-loop for u across (nl-webgl--program-uniforms (nl-webgl--call-program call))
+                 for type = (aref u 1)
+                 when (memql type (list #x8B5F #x8B62 #x8DC1 #x8DC4 #x8DC5 #x8DCA
+                                        #x8DCB #x8DCC #x8DCF #x8DD2 #x8DD3 #x8DD4
+                                        #x8DD7))
+                 return "3D, array, shadow or integer sampler")
+        (cl-loop for a in (nl-webgl--call-attributes call)
+                 unless (memql (aref a 4)
+                               (list nl-webgl-BYTE nl-webgl-UNSIGNED_BYTE
+                                     nl-webgl-SHORT nl-webgl-UNSIGNED_SHORT
+                                     nl-webgl-FLOAT))
+                 return "WebGL 2 attribute type")
+        (cl-loop for entry across (nl-webgl--call-textures call)
+                 thereis (nl-webgl-gpu--es3-texture-reason gl entry)))))
+
 (defun nl-webgl-gpu--draw (c call)
   "Add CALL to the batch of context C.  Return non-nil when it is done."
   (let* ((ir (nl-webgl--call-ir call))
@@ -1170,6 +1296,12 @@ Return nil when the GPU cannot read it."
      ((nl-webgl-gpu--multisampled-depth-p c)
       (nl-webgl-gpu--fall-back c "antialiased canvas with depth or stencil"))
      ((stringp program) (nl-webgl-gpu--fall-back c program))
+     ((nl-webgl-gpu--program-integer program)
+      (nl-webgl-gpu--fall-back c "integer attribute"))
+     ((and (nl-webgl--context-es3 (nl-webgl-gpu--context-gl c))
+           (nl-webgl-gpu--es3-reason (nl-webgl-gpu--context-gl c) call))
+      (nl-webgl-gpu--fall-back
+       c (nl-webgl-gpu--es3-reason (nl-webgl-gpu--context-gl c) call)))
      ((> (plist-get state :line-width) 1) (nl-webgl-gpu--fall-back c "wide lines"))
      ((and (= (plist-get plist :samples) 4)
            (or (plist-get state :sample-coverage)
@@ -1302,9 +1434,13 @@ Return nil when the GPU cannot read it."
 
 (defun nl-webgl-gpu--clear (c plist mask color depth stencil)
   "Clear on the GPU in context C.  Return non-nil when done."
-  (let ((target (if (nl-webgl-gpu--multisampled-depth-p c)
-                    "antialiased canvas with depth or stencil"
-                  (nl-webgl-gpu--target-of c plist))))
+  (let* ((gl (nl-webgl-gpu--context-gl c))
+         (target (cond
+                  ((nl-webgl-gpu--multisampled-depth-p c)
+                   "antialiased canvas with depth or stencil")
+                  ((and (nl-webgl--context-es3 gl)
+                        (nl-webgl-gpu--es3-target-reason gl)))
+                  (t (nl-webgl-gpu--target-of c plist)))))
     (if (stringp target)
         (nl-webgl-gpu--fall-back c target)
       (let* ((place (nl-webgl-gpu--place c target))
@@ -1379,8 +1515,13 @@ Return nil when the GPU cannot read it."
     (gethash object (nl-webgl-gpu--context-stores c))))
 
 (defun nl-webgl-gpu--sync (c object write)
-  "Bring the Lisp colour of OBJECT up to date; WRITE if it will change."
-  (let ((store (nl-webgl-gpu--store-for c object)))
+  "Bring the Lisp colour of OBJECT up to date; WRITE if it will change.
+In a WebGL 2 context a write also takes back depth and stencil, and marks the
+texture copies stale: the CPU writes textures there in ways not reported."
+  (let ((store (nl-webgl-gpu--store-for c object))
+        (es3 (and write (nl-webgl--context-es3 (nl-webgl-gpu--context-gl c)))))
+    (when es3
+      (nl-webgl-gpu--guard c (nl-webgl-gpu--take-all c)))
     (when (and store (nl-webgl-gpu--store-image store))
       (nl-webgl-gpu--guard c
         (nl-webgl-gpu--read-color c store (not write))

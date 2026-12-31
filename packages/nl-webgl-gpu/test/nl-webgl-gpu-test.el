@@ -10,6 +10,7 @@
 
 (require 'ert)
 (require 'nl-webgl)
+(require 'nl-webgl2)
 
 (let ((dir (getenv "NELISP_GPU_LISP")))
   (when dir (add-to-list 'load-path dir)))
@@ -208,3 +209,156 @@
       (should (= (aref px (+ (* 1 32) 30)) #x0000ffff)))))
 
 ;;; nl-webgl-gpu-test.el ends here
+;; WebGL 2: a uniform block, a depth test and instances on the GPU, then a
+;; blit and a flat varying on the CPU, and a GPU draw over the result.
+(defun nwgt-es3 (gpu flat)
+  (let* ((gl (nl-webgl2-create-context 16 16 '(:antialias nil)))
+         (p (nl-webgl-create-program gl))
+         (q (if flat "flat " "")))
+    (when gpu
+      (unless (and nwgt-available (nl-webgl-gpu-attach gl))
+        (ert-skip "no GPU")))
+    (dolist (part (list (cons nl-webgl-VERTEX_SHADER
+                              (concat "#version 300 es\nin vec2 p; " q "out vec4 v; "
+                                      "layout(std140) uniform B { vec4 c; };\n"
+                                      "void main(){v=c; gl_Position=vec4(p*0.5+"
+                                      "vec2(float(gl_InstanceID)*0.5),0.,1.);}"))
+                        (cons nl-webgl-FRAGMENT_SHADER
+                              (concat "#version 300 es\nprecision mediump float; " q
+                                      "in vec4 v; out vec4 o; void main(){o=v;}"))))
+      (let ((s (nl-webgl-create-shader gl (car part))))
+        (nl-webgl-shader-source gl s (cdr part))
+        (nl-webgl-compile-shader gl s)
+        (nl-webgl-attach-shader gl p s)))
+    (nl-webgl-link-program gl p)
+    (nl-webgl-use-program gl p)
+    (nl-webgl-bind-buffer gl nl-webgl-ARRAY_BUFFER (nl-webgl-create-buffer gl))
+    (nl-webgl-buffer-data gl nl-webgl-ARRAY_BUFFER
+                          (nl-webgl-float32-array [-1 -1 1 -1 -1 1])
+                          nl-webgl-STATIC_DRAW)
+    (nl-webgl-enable-vertex-attrib-array gl 0)
+    (nl-webgl-vertex-attrib-pointer gl 0 2 nl-webgl-FLOAT nil 0 0)
+    (nl-webgl-bind-buffer gl #x8A11 (nl-webgl-create-buffer gl))
+    (nl-webgl-buffer-data gl #x8A11 (nl-webgl-float32-array [1 0 0 1])
+                          nl-webgl-STATIC_DRAW)
+    (nl-webgl2-bind-buffer-base
+     gl #x8A11 0 (nl-webgl-get-parameter gl #x8A28))
+    (nl-webgl-enable gl nl-webgl-DEPTH_TEST)
+    (nl-webgl-clear-color gl 0.0 0.0 1.0 1.0)
+    (nl-webgl-clear gl (logior nl-webgl-COLOR_BUFFER_BIT nl-webgl-DEPTH_BUFFER_BIT))
+    (nl-webgl-draw-arrays-instanced gl nl-webgl-TRIANGLES 0 3 2)
+    ;; Moves a part of the drawing buffer through the CPU.
+    (let ((fb (nl-webgl-create-framebuffer gl))
+          (rb (nl-webgl-create-renderbuffer gl)))
+      (nl-webgl-bind-renderbuffer gl nl-webgl-RENDERBUFFER rb)
+      (nl-webgl-renderbuffer-storage gl nl-webgl-RENDERBUFFER #x8058 16 16)
+      (nl-webgl-bind-framebuffer gl #x8CA9 fb)
+      (nl-webgl-framebuffer-renderbuffer gl #x8CA9 nl-webgl-COLOR_ATTACHMENT0
+                                         nl-webgl-RENDERBUFFER rb)
+      (nl-webgl2-blit-framebuffer gl 0 0 16 16 0 0 16 16
+                                  nl-webgl-COLOR_BUFFER_BIT nl-webgl-NEAREST)
+      (nl-webgl-bind-framebuffer gl #x8D40 nil))
+    (nl-webgl-draw-arrays-instanced gl nl-webgl-TRIANGLES 0 3 2)
+    (cons (nl-webgl-pixels gl) gl)))
+
+(ert-deftest nl-webgl-gpu-test-webgl2 ()
+  (dolist (flat '(nil t))
+    (let ((gpu (nwgt-es3 t flat))
+          (cpu (nwgt-es3 nil flat)))
+      (should (equal (car gpu) (car cpu)))
+      (should (= (nl-webgl-get-error (cdr gpu)) 0))
+      (let ((statistics (nl-webgl-gpu-statistics (cdr gpu))))
+        (if flat
+            (should (assoc "flat varyings" (plist-get statistics :fallbacks)))
+          (should (= (plist-get statistics :draws) 2)))))))
+
+;; WebGL 2: render into a texture with a depth renderbuffer, then sample it
+;; and an sRGB texture, then blit on the CPU and sample again on the GPU.
+(defun nwgt-es3-program (gl vertex fragment)
+  (let ((p (nl-webgl-create-program gl)))
+    (dolist (part (list (cons nl-webgl-VERTEX_SHADER vertex)
+                        (cons nl-webgl-FRAGMENT_SHADER fragment)))
+      (let ((s (nl-webgl-create-shader gl (car part))))
+        (nl-webgl-shader-source gl s (concat "#version 300 es\n" (cdr part)))
+        (nl-webgl-compile-shader gl s)
+        (nl-webgl-attach-shader gl p s)))
+    (nl-webgl-link-program gl p)
+    (nl-webgl-use-program gl p)
+    p))
+
+(defun nwgt-es3-texture (gl internal size type data)
+  (let ((texture (nl-webgl-create-texture gl)))
+    (nl-webgl-bind-texture gl nl-webgl-TEXTURE_2D texture)
+    (nl-webgl-tex-image-2d gl nl-webgl-TEXTURE_2D 0 internal size size 0
+                           nl-webgl-RGBA type data)
+    (dolist (name (list nl-webgl-TEXTURE_MIN_FILTER nl-webgl-TEXTURE_MAG_FILTER))
+      (nl-webgl-tex-parameteri gl nl-webgl-TEXTURE_2D name nl-webgl-NEAREST))
+    texture))
+
+(defun nwgt-es3-render (gpu)
+  (let* ((gl (nl-webgl2-create-context 16 16 '(:antialias nil)))
+         (fb (nl-webgl-create-framebuffer gl))
+         (rb (nl-webgl-create-renderbuffer gl))
+         target srgb)
+    (when gpu
+      (unless (and nwgt-available (nl-webgl-gpu-attach gl))
+        (ert-skip "no GPU")))
+    (setq target (nwgt-es3-texture gl #x8058 8 nl-webgl-UNSIGNED_BYTE nil))
+    (setq srgb (nwgt-es3-texture
+                gl #x8C43 2 nl-webgl-UNSIGNED_BYTE
+                (nl-webgl-uint8-array
+                 [128 64 200 255 10 250 90 255 255 0 33 128 77 77 77 255])))
+    (nl-webgl-bind-renderbuffer gl nl-webgl-RENDERBUFFER rb)
+    (nl-webgl-renderbuffer-storage gl nl-webgl-RENDERBUFFER #x81A6 8 8)
+    (nl-webgl-bind-framebuffer gl nl-webgl-FRAMEBUFFER fb)
+    (nl-webgl-framebuffer-texture-2d gl nl-webgl-FRAMEBUFFER
+                                     nl-webgl-COLOR_ATTACHMENT0
+                                     nl-webgl-TEXTURE_2D target 0)
+    (nl-webgl-framebuffer-renderbuffer gl nl-webgl-FRAMEBUFFER
+                                       nl-webgl-DEPTH_ATTACHMENT
+                                       nl-webgl-RENDERBUFFER rb)
+    (nl-webgl-bind-buffer gl nl-webgl-ARRAY_BUFFER (nl-webgl-create-buffer gl))
+    (nl-webgl-buffer-data gl nl-webgl-ARRAY_BUFFER
+                          (nl-webgl-float32-array [-1 -1 1 -1 -1 1])
+                          nl-webgl-STATIC_DRAW)
+    (nl-webgl-enable-vertex-attrib-array gl 0)
+    (nl-webgl-vertex-attrib-pointer gl 0 2 nl-webgl-FLOAT nil 0 0)
+    (nwgt-es3-program
+     gl "in vec2 p; void main(){gl_Position=vec4(p,0.,1.);}"
+     "precision mediump float; out vec4 o; void main(){o=vec4(0.,1.,0.,1.);}")
+    (nl-webgl-enable gl nl-webgl-DEPTH_TEST)
+    (nl-webgl-viewport gl 0 0 8 8)
+    (nl-webgl-clear-color gl 1.0 0.0 0.0 1.0)
+    (nl-webgl-clear gl (logior nl-webgl-COLOR_BUFFER_BIT nl-webgl-DEPTH_BUFFER_BIT))
+    (nl-webgl-draw-arrays gl nl-webgl-TRIANGLES 0 3)
+    (nl-webgl-bind-framebuffer gl nl-webgl-FRAMEBUFFER nil)
+    (nl-webgl-viewport gl 0 0 16 16)
+    (nwgt-es3-program
+     gl "in vec2 p; out vec2 t; void main(){t=p; gl_Position=vec4(p,0.,1.);}"
+     (concat "precision mediump float; in vec2 t; uniform sampler2D s; "
+             "out vec4 o; void main(){o=texture(s,t+1.);}"))
+    (let (pictures)
+      (dolist (texture (list target srgb))
+        (nl-webgl-bind-texture gl nl-webgl-TEXTURE_2D texture)
+        (nl-webgl-clear gl (logior nl-webgl-COLOR_BUFFER_BIT
+                                   nl-webgl-DEPTH_BUFFER_BIT))
+        (nl-webgl-draw-arrays gl nl-webgl-TRIANGLES 0 3)
+        (push (nl-webgl-pixels gl) pictures))
+      ;; Read one framebuffer while drawing into another, then out of it on
+      ;; the CPU.
+      (nl-webgl-bind-framebuffer gl #x8CA8 fb)
+      (let ((out (nl-webgl-uint8-array 256)))
+        (nl-webgl-read-pixels gl 0 0 8 8 nl-webgl-RGBA nl-webgl-UNSIGNED_BYTE out)
+        (push (copy-sequence out) pictures))
+      (nl-webgl2-blit-framebuffer gl 0 0 8 8 0 0 16 16
+                                  nl-webgl-COLOR_BUFFER_BIT nl-webgl-NEAREST)
+      (push (nl-webgl-pixels gl) pictures)
+      (cons pictures gl))))
+
+(ert-deftest nl-webgl-gpu-test-webgl2-textures ()
+  (let ((gpu (nwgt-es3-render t))
+        (cpu (nwgt-es3-render nil)))
+    (should (equal (car gpu) (car cpu)))
+    (should (= (nl-webgl-get-error (cdr gpu)) 0))
+    (should (= (plist-get (nl-webgl-gpu-statistics (cdr gpu)) :draws) 3))))
+

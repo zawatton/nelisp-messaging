@@ -101,9 +101,7 @@ Return nil when nl-webgl cannot be loaded or the canvas is too large."
                    (and (nl-canvas-host-node-p source)
                         (nl-canvas-host-webgl-source source))))
                nl-canvas-host-webgl-kind)))
-        ;; The GPU draws nothing of WebGL 2.
-        (unless (equal nl-canvas-host-webgl-kind "webgl2")
-          (nl-canvas-host-webgl--attach handle))
+        (nl-canvas-host-webgl--attach handle)
         (setf (nl-canvas-host-webgl-classes host) (nl-webgl-js-prototypes handle)
               (nl-canvas-host-webgl--state-handle state) handle
               (nl-canvas-host-node-context-data node) state)

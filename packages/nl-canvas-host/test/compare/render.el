@@ -63,8 +63,15 @@
           (render--event host (cdr point)))))
     (render--report name host)))
 
+(defvar nl-webgl-gpu-total-draws)
+(defvar nl-webgl-gpu-fallbacks)
+
 (defun render--report (name host)
-  "Say where the 2d canvases of the program NAME were drawn."
+  "Say where the canvases of the program NAME were drawn."
+  (when (fboundp 'nl-webgl-gpu-report)
+    (princ (format "webgl %s: %s\n" name (nl-webgl-gpu-report)))
+    (setq nl-webgl-gpu-total-draws 0)
+    (clrhash nl-webgl-gpu-fallbacks))
   (let* ((r (nl-canvas-host-report host))
          (where (mapcar (lambda (c) (nth 2 c)) (plist-get r :canvases))))
     (when where

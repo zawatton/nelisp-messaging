@@ -27,6 +27,36 @@ one-sample images need a D24S8 device too.
 Pages of nl-canvas-host, those of nl-canvas-view too, use the GPU when
 =nl-canvas-host-gpu= is non-nil (the default).
 
+* WebGL 2
+
+The GPU draws a WebGL 2 context's drawing buffer and single sampled RGBA8 or
+RGBA32F textures with a depth renderbuffer, with GLSL ES 3.00 modules,
+instancing, uniform blocks, and 2D and cube textures of 8 bit, sRGB and float
+formats.  The rest goes to the CPU with a counted reason (=nl-webgl-gpu-report=),
+after every image the GPU wrote has been read back: multisampled or several
+render targets, colour renderbuffers, depth texture targets, 3D, array, shadow
+and integer samplers, sampler objects, level, LOD and compare parameters, flat
+varyings, integer and packed attributes, transform feedback, active queries.
+sRGB textures need a =nelisp-gpu= server with image format 2; with an older one
+the context draws on the CPU.
+
+Of the three.js 0.188 pages used, cube, instanced and lit are drawn wholly by
+the GPU.  The render-to-texture page falls back for its 4 sample target, the
+shadow page for its depth texture, and is then slower than without a GPU.
+
+=nl-webgl-enable-webgl2= is still off by default, with or without a GPU.  A page
+host opts in by setting it non-nil.
+
+Milliseconds per frame on Emacs (GeForce GTX 1060, load average about 18 to 24,
+median of the frames after the first).  The CPU numbers come from one frame.
+NeLisp and the CPU at 1280x960 were not measured.
+
+| three.js 0.188 page | GPU 320x240 | CPU 320x240 | GPU 1280x960 |
+|---------------------+-------------+-------------+--------------|
+| lit                 |         671 |        2480 |         3407 |
+| instanced           |         218 |         520 |         1604 |
+| shadow (falls back) |       16095 |       12302 |            - |
+
 * Comparison with Chrome
 
 =NL_GPU=1 NL_GPU_LISP=<nelisp-gpu>/lisp tools/webgl-compare.sh=.  A channel
