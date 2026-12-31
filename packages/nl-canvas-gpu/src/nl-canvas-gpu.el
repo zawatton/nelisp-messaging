@@ -4,8 +4,9 @@
 
 ;; A canvas made by `nl-canvas-gpu-create' is an nl-canvas canvas whose
 ;; lowest level of drawing is replaced.  Paths, strokes, text, clipping and
-;; state stay in nl-canvas.  Coverage is computed there and uploaded once per
-;; batch; blending, gradients, pictures, compositing and blur run on the GPU,
+;; state stay in nl-canvas.  Large shapes use GPU coverage with exact
+;; fixed-point edge setup in Lisp; small shapes use the Lisp rasterizer.
+;; Blending, gradients, pictures, compositing and blur run on the GPU,
 ;; with the integer arithmetic of the CPU code.  The pixel vector of the
 ;; canvas is filled only when something needs it on the CPU.
 
@@ -136,8 +137,140 @@ Colours are ARGB words; a factor is 0 zero, 1 one, 2 other, 3 inverse."
                            (/ (+ (+ (* (& d 255) kd) (* (& r 255) kr)) kh) kw)))))
       (set r out))))
 
+(defcustom nl-canvas-gpu-coverage-min-pixels 4096
+  "Minimum bounding-box area for computing coverage on the GPU."
+  :type 'integer :group 'nl-canvas-gpu)
+
+(defcustom nl-canvas-gpu-coverage-uncached-mask-min-edges
+  (if (boundp 'nelisp-version) nil 128)
+  "Minimum vertex count for GPU coverage with an unshared clip mask.
+Nil chooses the Lisp rasterizer for such masks.  Mask packing has a
+substantial cost when none of its rows can be reused."
+  :type '(choice (const :tag "Use Lisp" nil) integer)
+  :group 'nl-canvas-gpu)
+
+(defconst nl-canvas-gpu--coverage-edge-limit 256)
+(defconst nl-canvas-gpu--coverage-scratch-limit (* 4 1024 1024))
+
+;; One invocation per sample row.  Sort the clamped crossings using the
+;; same (x * 4 + direction) key as the rasterizer, then compact the
+;; inside intervals in place.  X is biased by 2^31 so that unsigned
+;; comparisons implement signed fixed-point comparisons.
+(defconst nl-canvas-gpu--crossing-kernel
+  '(:buffers (M S) :push (edges n w h samples rule) :local-size 64
+    :body
+    ((declare row :uint (gid-x))
+     (when (< row (* h samples))
+       (declare base :uint (* row (+ n 1)))
+       (declare count :uint 0)
+       (for (e 0 n)
+         (declare at :uint (+ edges (* e 5)))
+         (declare first :uint (bitcast-u (aref M at)))
+         (when (>= row first)
+           (when (< row (bitcast-u (aref M (+ at 1))))
+             (declare fixed :uint
+                      (+ (bitcast-u (aref M (+ at 2)))
+                         (* (- row first) (bitcast-u (aref M (+ at 3))))))
+             (declare x :uint 0)
+             (when (> fixed 2147483648)
+               (set x (>> (- fixed 2147483648) 8)))
+             (when (> x (* w 256)) (set x (* w 256)))
+             (declare key :uint (+ (* x 4) (bitcast-u (aref M (+ at 4)))))
+             (declare pos :uint count)
+             (for (k 0 count)
+               (declare prev :uint (bitcast-u (aref S (+ base pos))))
+               (when (<= prev key) (set k count))
+               (when (> prev key)
+                 (store (aref S (+ (+ base pos) 1)) (bitcast-f prev))
+                 (set pos (- pos 1))))
+             (store (aref S (+ (+ base pos) 1)) (bitcast-f key))
+             (set count (+ count 1)))))
+       (declare wind :uint 0)
+       (declare inside :uint 0)
+       (declare from :uint 0)
+       (declare used :uint 0)
+       (for (k 0 count)
+         (declare key :uint (bitcast-u (aref S (+ (+ base k) 1))))
+         (set wind (+ wind (- (* (& key 1) 2) 1)))
+         (declare next :uint wind)
+         (when (= rule 1) (set next (& wind 1)))
+         (when (= inside 0)
+           (when (> next 0) (set from (>> key 2))))
+         (when (> inside 0)
+           (when (= next 0)
+             (declare to :uint (>> key 2))
+             (when (> to from)
+               (store (aref S (+ (+ base used) 1)) (bitcast-f from))
+               (store (aref S (+ (+ base used) 2)) (bitcast-f to))
+               (set used (+ used 2)))))
+         (set inside next))
+       (store (aref S base) (bitcast-f used))))))
+
+;; One invocation owns a packed output word, including words spanning
+;; two pixel rows.  Intersect each sample's disjoint intervals with
+;; the pixel; only then quantize to bytes and multiply by the clip.
+(defconst nl-canvas-gpu--raster-kernel
+  (list :buffers '(M S) :push '(out mask n w h samples) :local-size 64
+        :body
+        `((declare word :uint (gid-x))
+          (when (< (* word 4) (* w h))
+            (declare packed :uint 0)
+            (declare p :uint (* word 4))
+            (declare lane :uint 0)
+            ;; Usually a word occupies a single row.  Split at row
+            ;; boundaries without rereading the intervals for each byte.
+            (for (segment 0 4)
+              (when (< lane 4)
+                (when (< p (* w h))
+                  (declare col :uint (% p w))
+                  (declare lanes :uint (- 4 lane))
+                  (when (> lanes (- w col)) (set lanes (- w col)))
+                  (declare lo :uint (* col 256))
+                  (declare hi :uint (+ lo (* lanes 256)))
+                  ,@(cl-loop for a in '(a0 a1 a2 a3) collect
+                             `(declare ,a :uint 0))
+                  (for (k 0 samples)
+                    (declare base :uint (* (+ (* (/ p w) samples) k) (+ n 1)))
+                    (declare count :uint (bitcast-u (aref S base)))
+                    (for (j 0 (/ count 2))
+                      (declare from :uint (bitcast-u (aref S (+ (+ base (* j 2)) 1))))
+                      (declare to :uint (bitcast-u (aref S (+ (+ base (* j 2)) 2))))
+                      (when (>= from hi) (set j (/ count 2)))
+                      (when (< from hi)
+                        (when (> to lo)
+                          ,@(cl-loop
+                             for a in '(a0 a1 a2 a3) for i from 0
+                             collect
+                             `(when (> lanes ,i)
+                                (declare l :uint (+ lo ,(* i 256)))
+                                (declare r :uint (+ l 256))
+                                (when (< from r)
+                                  (when (> to l)
+                                    (declare f :uint from)
+                                    (declare t1 :uint to)
+                                    (when (< f l) (set f l))
+                                    (when (> t1 r) (set t1 r))
+                                    (set ,a (+ ,a (- t1 f)))))))))))
+                  ,@(cl-loop
+                     for a in '(a0 a1 a2 a3) for i from 0
+                     collect
+                     `(when (> lanes ,i)
+                        (declare c :uint (/ (* ,a 255) (* samples 256)))
+                        (when (< mask 4294967295)
+                          (declare q :uint (+ p ,i))
+                          (declare m :uint
+                                   (& (>> (bitcast-u (aref M (+ mask (>> q 2))))
+                                          (<< (& q 3) 3)) 255))
+                          (set c (/ (+ (* c m) 127) 255)))
+                        (set packed (bor packed (<< c (* (+ lane ,i) 8))))))
+                  (set lane (+ lane lanes))
+                  (set p (+ p lanes)))))
+            (store (aref M (+ out word)) (bitcast-f packed))))))
+
 (defconst nl-canvas-gpu--kernels
   (list
+   (cons 'cv-crossings nl-canvas-gpu--crossing-kernel)
+   (cons 'cv-coverage nl-canvas-gpu--raster-kernel)
    (cons 'cv-fill
          (list :buffers '(D) :push '(x y w h color W) :local-size 64
                :body (apply #'nelisp-gpu-frame--area
@@ -393,6 +526,8 @@ Colours are ARGB words; a factor is 0 zero, 1 one, 2 other, 3 inverse."
 (defvar nl-canvas-gpu--pending nil "Dispatches to submit, newest first.")
 (defvar nl-canvas-gpu--count 0)
 (defvar nl-canvas-gpu--data nil "Strings of the upload buffer, newest first.")
+(defvar nl-canvas-gpu--coverage-scratch 0 "Words of reusable batch scratch.")
+(defvar nl-canvas-gpu--coverage-kernels nil "Whether the coverage kernels compiled.")
 (defvar nl-canvas-gpu--words 0 "Length of the upload buffer in words.")
 (defvar nl-canvas-gpu--temps nil "Handles to free after the next submission.")
 (defvar nl-canvas-gpu--temp-count 0)
@@ -440,6 +575,7 @@ Colours are ARGB words; a factor is 0 zero, 1 one, 2 other, 3 inverse."
         nl-canvas-gpu--temps nil
         nl-canvas-gpu--count 0
         nl-canvas-gpu--words 0
+        nl-canvas-gpu--coverage-scratch 0
         nl-canvas-gpu--temp-count 0
         nl-canvas-gpu--process nil
         nl-canvas-gpu--usable 'unknown)
@@ -481,7 +617,11 @@ Colours are ARGB words; a factor is 0 zero, 1 one, 2 other, 3 inverse."
              (push (list (nth 0 d) (nreverse indices) (nth 2 d) (nth 3 d))
                    disps)))
          (nelisp-gpu-server-batch
-          (mapcar (lambda (s) (list 'res (car s) 0)) (nreverse slots))
+          (mapcar (lambda (s)
+                    (if (eq (car s) :coverage-scratch)
+                        (cons 'tmp nl-canvas-gpu--coverage-scratch)
+                      (list 'res (car s) 0)))
+                  (nreverse slots))
           (nreverse disps))
          (when data (nelisp-gpu-server-free data))
          (setq nl-canvas-gpu--submissions (1+ nl-canvas-gpu--submissions))))
@@ -491,6 +631,7 @@ Colours are ARGB words; a factor is 0 zero, 1 one, 2 other, 3 inverse."
           nl-canvas-gpu--temps nil
           nl-canvas-gpu--count 0
           nl-canvas-gpu--words 0
+          nl-canvas-gpu--coverage-scratch 0
           nl-canvas-gpu--temp-count 0)))
 
 (defun nl-canvas-gpu--queue (kernel handles push items &optional local)
@@ -713,6 +854,112 @@ The canvases KEEP must stay on the GPU."
                   (round (max (aref v 0) (aref v 4)))
                   (round (max (aref v 1) (aref v 5)))))))))
 
+(defun nl-canvas-gpu--edge-data (polygons bounds x y h)
+  "Pack edges with the rasterizer's double-precision setup.
+Return (COUNT . BYTES), or nil when a fixed-point crossing cannot fit.
+The initial and final active crossings bound the entire integer
+progression, so modular uint32 arithmetic on the device is exact."
+  (let* ((top (aref bounds 1))
+         (bottom (min (aref bounds 3) (+ y h)))
+         (samples nl-canvas--samples)
+         (buckets (make-vector (- bottom top) nil))
+         (first (* y samples))
+         (origin (* x 65536))
+         (count 0)
+         (words nil))
+    (catch 'unsupported
+      (dolist (poly polygons)
+        (nl-canvas--add-edges buckets poly top bottom))
+      (dotimes (r (length buckets))
+        (dolist (e (aref buckets r))
+          (let ((s0 (max first (aref e 0)))
+                (s1 (aref e 1))
+                (dx (aref e 3)))
+            (when (< s0 s1)
+              (let* ((start (+ (- (aref e 2) origin)
+                               (* (- s0 (aref e 0)) dx)))
+                     (end (+ start (* (- s1 s0 1) dx))))
+                (unless (and (<= -2147483648 start 2147483647)
+                             (<= -2147483648 end 2147483647)
+                             (< count nl-canvas-gpu--coverage-edge-limit))
+                  (throw 'unsupported nil))
+                (setq count (1+ count))
+                (push (nelisp-gpu--u32-bytes (- s0 first)) words)
+                (push (nelisp-gpu--u32-bytes (- s1 first)) words)
+                (push (nelisp-gpu--u32-bytes (+ start 2147483648)) words)
+                (push (nelisp-gpu--u32-bytes dx) words)
+                (push (nelisp-gpu--u32-bytes (if (> (aref e 4) 0) 1 0)) words))))))
+      (cons count (apply #'concat (nreverse words))))))
+
+(defun nl-canvas-gpu--mask-bytes (mask width x y w h)
+  "Copy only the portion of MASK consumed by the coverage kernel."
+  (let ((rows nil)
+        (shape (car (gethash mask nl-canvas--mask-shapes)))
+        (cache (make-hash-table :test 'eq)))
+    (dotimes (row h)
+      (let* ((source (and shape (aref shape (+ row y))))
+             (p (if source x (+ (* (+ row y) width) x)))
+             (bytes (and source (gethash source cache))))
+        (unless bytes
+          (setq bytes (apply #'unibyte-string
+                             (append (substring (or source mask) p (+ p w)) nil)))
+          (when source (puthash source bytes cache)))
+        (push bytes rows)))
+    (apply #'concat (nreverse rows))))
+
+(defun nl-canvas-gpu--gpu-cover (polygons evenodd bounds width mask x y w h)
+  "Queue byte-exact coverage; return the upload word offset, or nil."
+  (let* ((pixels (* w h))
+         (samples nl-canvas--samples)
+         (shape (and mask (gethash mask nl-canvas--mask-shapes)))
+         (solid (and shape (cdr shape))))
+    (when (and solid (<= (aref solid 0) x) (<= (aref solid 1) y)
+               (>= (aref solid 2) (+ x w)) (>= (aref solid 3) (+ y h)))
+      (setq mask nil))
+    (cond
+     ((< pixels nl-canvas-gpu-coverage-min-pixels)
+      (nl-canvas-gpu--fallback 'coverage-small))
+     ((not nl-canvas-gpu--coverage-kernels)
+      (nl-canvas-gpu--fallback 'coverage-kernel))
+     ((and mask (not shape)
+           (or (not nl-canvas-gpu-coverage-uncached-mask-min-edges)
+               (< (cl-loop for poly in polygons sum (/ (length poly) 2))
+                  nl-canvas-gpu-coverage-uncached-mask-min-edges)))
+      (nl-canvas-gpu--fallback 'coverage-mask-cost))
+     ((or (<= w 0) (<= h 0) (> w 32767) (> pixels (* 4 64 65535))
+          (> (* h samples) (* 64 65535))
+          (< x (aref bounds 0)) (< y (aref bounds 1))
+          (> (+ x w) (aref bounds 2)) (> (+ y h) (aref bounds 3)))
+      (nl-canvas-gpu--fallback 'coverage-size))
+     (t
+      (let* ((data (nl-canvas-gpu--edge-data polygons bounds x y h))
+             (n (car data))
+             (scratch (and n (* h samples (1+ n))))
+             (bytes (and n (+ (length (cdr data)) (* 4 (/ (+ pixels 3) 4))
+                              (if mask (* 4 (/ (+ pixels 3) 4)) 0)))))
+        (cond
+         ((not data) (nl-canvas-gpu--fallback 'coverage-edges))
+         ((or (> scratch nl-canvas-gpu--coverage-scratch-limit)
+              (> (+ (* 4 nl-canvas-gpu--words) bytes)
+                 nl-canvas-gpu--upload-limit)
+              (> (+ nl-canvas-gpu--count 3) nl-canvas-gpu-batch-limit))
+          (nl-canvas-gpu--fallback 'coverage-buffer))
+         (t
+          (let* ((edges (nl-canvas-gpu--append (cdr data)))
+                 (clip (if mask (nl-canvas-gpu--append
+                                 (nl-canvas-gpu--mask-bytes mask width x y w h))
+                         nl-canvas-gpu--none))
+                 (out (nl-canvas-gpu--append (make-string pixels 0))))
+            (setq nl-canvas-gpu--coverage-scratch
+                  (max scratch nl-canvas-gpu--coverage-scratch))
+            (nl-canvas-gpu--queue
+             'cv-crossings '(:data :coverage-scratch)
+             (list edges n w h samples (if evenodd 1 0)) (* h samples))
+            (nl-canvas-gpu--queue
+             'cv-coverage '(:data :coverage-scratch)
+             (list out clip n w h samples) (/ (+ pixels 3) 4))
+            out))))))))
+
 (defun nl-canvas-gpu--cover (canvas polygons evenodd)
   "Return (X Y W H OFFSET) covering POLYGONS inside the clip of CANVAS, or nil."
   (let* ((bounds (nl-canvas--clip-bounds canvas))
@@ -729,16 +976,20 @@ The canvases KEEP must stay on the GPU."
           (if rect
               (list x y w h nl-canvas-gpu--none)
             (list x y w h
-                  (nl-canvas-gpu--append
-                   (nl-canvas-gpu--coverage-of
-                    polygons evenodd bounds width mask x y w h)))))))))
+                  (or (nl-canvas-gpu--gpu-cover
+                       polygons evenodd bounds width mask x y w h)
+                      (nl-canvas-gpu--append
+                       (nl-canvas-gpu--coverage-of
+                        polygons evenodd bounds width mask x y w h))))))))))
 
 (defun nl-canvas-gpu--coverage-of (polygons evenodd bounds width mask x y w h)
   "The coverage bytes of POLYGONS in the rectangle X Y W H, times MASK."
   (let* ((cover (make-string (* w h) 0))
          (shape (and mask (gethash mask nl-canvas--mask-shapes)))
          (solid (and shape (cdr shape)))
-         (lines (make-vector 256 nil))
+         ;; Narrow spans rarely contain a run longer than eight cells.
+         ;; In those cases the dense rasterizer avoids sorting the cells.
+         (lines (and (> w 16) (make-vector 256 nil)))
          (put (lambda (row from to cov value)
                 ;; The pixels FROM below TO, of COV or else all VALUE.
                 (let ((at (+ (* (- row y) w) (- from x)))
@@ -754,22 +1005,23 @@ The canvases KEEP must stay on the GPU."
      (lambda (row from to cov)
        (when (and (>= row y) (< row (+ y h)))
          (funcall put row (max from x) (min to (+ x w)) cov nil)))
-     (lambda (row from to value)
-       (when (and (>= row y) (< row (+ y h)))
-         (setq from (max from x) to (min to (+ x w)))
-         ;; The part which the mask leaves alone is copied as a whole.
-         (let ((a from) (b from))
-           (cond ((not mask) (setq b to))
-                 ((and solid (>= row (aref solid 1)) (< row (aref solid 3)))
-                  (setq a (max from (min to (aref solid 0)))
-                        b (max a (min to (aref solid 2))))))
-           (funcall put row from a nil value)
-           (when (< a b)
-             (let ((line (or (aref lines value)
-                             (aset lines value (fillarray (make-string w 0) value)))))
-               (store-substring cover (+ (* (- row y) w) (- a x))
-                                (substring line 0 (- b a)))))
-           (funcall put row (max a b) to nil value)))))
+     (and lines
+          (lambda (row from to value)
+            (when (and (>= row y) (< row (+ y h)))
+              (setq from (max from x) to (min to (+ x w)))
+              ;; The part which the mask leaves alone is copied as a whole.
+              (let ((a from) (b from))
+                (cond ((not mask) (setq b to))
+                      ((and solid (>= row (aref solid 1)) (< row (aref solid 3)))
+                       (setq a (max from (min to (aref solid 0)))
+                             b (max a (min to (aref solid 2))))))
+                (funcall put row from a nil value)
+                (when (< a b)
+                  (let ((line (or (aref lines value)
+                                  (aset lines value (fillarray (make-string w 0) value)))))
+                    (store-substring cover (+ (* (- row y) w) (- a x))
+                                     (substring line 0 (- b a)))))
+                (funcall put row (max a b) to nil value))))))
     cover))
 
 (defun nl-canvas-gpu--lut (lut)
@@ -1030,7 +1282,8 @@ The canvases KEEP must stay on the GPU."
 
 (defconst nl-canvas-gpu--hot-functions
   '(nl-canvas-gpu--bytes nl-canvas-gpu--unbytes nl-canvas-gpu--cover
-    nl-canvas-gpu--coverage-of
+    nl-canvas-gpu--coverage-of nl-canvas-gpu--gpu-cover
+    nl-canvas-gpu--edge-data nl-canvas-gpu--mask-bytes
     nl-canvas-gpu--queue nl-canvas-gpu--append nl-canvas-gpu--paint
     nl-canvas-gpu--fill nl-canvas-gpu--handle nl-canvas-gpu--image-data
     nl-canvas-gpu-flush nl-canvas-gpu--picture nl-canvas-gpu--composite))
@@ -1060,6 +1313,13 @@ The canvases KEEP must stay on the GPU."
                          (unibyte-string 4 3 2 1))
             (error "the device returns wrong pixels"))
           (nelisp-gpu-server-free h))
+        (setq nl-canvas-gpu--coverage-kernels
+              (condition-case nil
+                  (progn
+                    (nelisp-gpu-server-ensure-kernel 'cv-crossings)
+                    (nelisp-gpu-server-ensure-kernel 'cv-coverage)
+                    t)
+                (error nil)))
         nil)
     (error (ignore-errors (nelisp-gpu-server-stop))
            (error-message-string err))))
