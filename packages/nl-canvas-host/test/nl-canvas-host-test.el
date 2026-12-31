@@ -244,9 +244,10 @@ var bad=new Image(); bad.onerror=function(){console.log('error')}; bad.src='data
     (should-not (equal a c))))
 
 (ert-deftest nl-canvas-host-stand-ins-and-webgl ()
-  (should (equal (nl-canvas-host-test--run
-                  "console.log(canvas.getContext('webgl'), canvas.getContext('nothing'));
-new Audio('a.mp3').play(); new Audio('b.mp3').play(); console.log('ok')")
+  (should (equal (let ((nl-canvas-host-webgl-function nil))
+                   (nl-canvas-host-test--run
+                    "console.log(canvas.getContext('webgl'), canvas.getContext('nothing'));
+new Audio('a.mp3').play(); new Audio('b.mp3').play(); console.log('ok')"))
                  ;; One warning for WebGL and one for each missing object.
                  '("WebGL is not available; it does nothing" "null null"
                    "Audio is not available; it does nothing" "ok")))
@@ -254,6 +255,39 @@ new Audio('a.mp3').play(); new Audio('b.mp3').play(); console.log('ok')")
                         (lambda (&rest _) (nl-js-to-utf16 "gl"))))
                    (nl-canvas-host-test--run "console.log(canvas.getContext('webgl'))"))
                  '("gl"))))
+
+(ert-deftest nl-canvas-host-webgl ()
+  "The context of nl-webgl: the element, its size and its drawing buffer."
+  (let ((host (nl-canvas-host-test--open
+               "<canvas id=\"c\" width=\"4\" height=\"4\"></canvas><script>
+var gl = c.getContext('webgl');
+console.log(gl.canvas === c, c.getContext('webgl') === gl, c.getContext('2d'),
+  c.getContext('webgl2'), gl instanceof WebGLRenderingContext, String(gl));
+function red() { gl.clearColor(1, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT); }
+var o = document.createElement('canvas'), g = o.getContext('2d');
+function at() { g.clearRect(0, 0, 1, 1); g.drawImage(c, 0, 0); return g.getImageData(0, 0, 1, 1).data.join(); }
+red(); console.log(at(), c.toDataURL().slice(0, 22));
+requestAnimationFrame(function () { requestAnimationFrame(function () {
+  console.log(at());
+  c.width = 6; c.height = 2;
+  console.log(gl.drawingBufferWidth, gl.drawingBufferHeight, at());
+  red(); console.log(at());
+}); });
+var big = document.createElement('canvas'); big.width = 4096; big.height = 4096;
+console.log(big.getContext('webgl'));
+</script>")))
+    (nl-canvas-host-frame host 40)
+    (should-not nl-canvas-host-test--errors)
+    (should (equal (nl-canvas-host-test--lines)
+                   '("webgl2 is not available; it does nothing"
+                     "true true null null true [object WebGLRenderingContext]"
+                     "255,0,0,255 data:image/png;base64," "null"
+                     ;; Shown, so cleared; a new size clears too.
+                     "0,0,0,0" "6 2 0,0,0,0" "255,0,0,255")))
+    (let ((picture (nl-canvas-host-canvas host)))
+      (should (= (plist-get picture :width) 6))
+      (should (= (nl-canvas-host-test--pixel host 5 1) #xff0000ff)))))
+
 
 (ert-deftest nl-canvas-host-hostile-input ()
   (dolist (call (list (lambda () (nl-canvas-host-open 5))

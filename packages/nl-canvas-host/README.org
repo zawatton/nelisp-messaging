@@ -37,5 +37,9 @@ globals that scripts declare or assign.
 
 * Missing
 CSS layout, HTML other than what canvas pages use, audio, video, network,
-workers.  =getContext('webgl')= returns null unless
-=nl-canvas-host-webgl-function= supplies a context ([[file:../nl-webgl/README.org][nl-webgl]] is not joined yet).
+workers, WebGL 2.
+
+=getContext('webgl')= is [[file:../nl-webgl/README.org][nl-webgl]] when it can be loaded, else null: =gl.canvas= is
+the element, a new width or height is followed, and =toDataURL=, =drawImage=
+and =texImage2D= pass pictures both ways.  As in a browser, only a canvas of
+the document loses its drawing buffer after a frame.

@@ -194,7 +194,7 @@ function compare(a, b, edge) {
     .map(f => f.slice(0, -5)).filter(n => !wanted.length || wanted.includes(n));
   if (!names.length) { console.log('no such program'); process.exit(1); }
   const browser = await chromium.launch({ args: ['--font-render-hinting=none', '--disable-gpu',
-    '--disable-accelerated-2d-canvas'] });
+    '--disable-accelerated-2d-canvas', '--enable-unsafe-swiftshader', '--use-angle=swiftshader'] });
   const jobs = [];
   for (const name of names) {
     const file = path.join(pkg, 'test', 'programs', name + '.html'), p = plan(file);
@@ -207,7 +207,7 @@ function compare(a, b, edge) {
     `(${q(name)} ${q(file)} (${p.times.join(' ')}) (${p.events.map(e =>
       `(${e[0]} ${e[1]} ${e.slice(2).map(x => typeof x === 'string' ? q(x) : x).join(' ')})`).join(' ')}))`).join('\n') + ')';
   fs.writeFileSync(path.join(tmp, 'plan.eld'), lisp);
-  const src = ['nl-js', 'nl-canvas', 'nl-image', 'nl-canvas-host'].flatMap(n => ['-L', path.join(root, 'packages', n, 'src')]);
+  const src = ['nl-js', 'nl-canvas', 'nl-image', 'nl-glsl', 'nl-webgl', 'nl-canvas-host'].flatMap(n => ['-L', path.join(root, 'packages', n, 'src')]);
   const nelisp = impl === 'nelisp';
   const extra = nelisp && process.env.NELISP_COMPAT ? ['-L', process.env.NELISP_COMPAT] : [];
   const env = Object.assign({}, process.env, { NL_SEED: String(SEED), NL_EPOCH: String(EPOCH), NL_FONT: font });

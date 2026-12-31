@@ -179,7 +179,7 @@ Return (SIZE BOLD ITALIC FAMILIES CANONICAL), or nil when it is not valid."
 (defun nl-canvas-host-css--variant (file bold italic)
   "The file next to FILE holding its BOLD or ITALIC face, else FILE."
   (let ((dir (file-name-directory file))
-        (base (file-name-base file))
+        (base (file-name-sans-extension (file-name-nondirectory file)))
         (ext (file-name-extension file t))
         found)
     (when (string-match "\\`\\(.*?\\)\\(-Regular\\)?\\'" base)

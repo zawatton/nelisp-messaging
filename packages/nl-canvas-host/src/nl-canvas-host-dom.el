@@ -519,19 +519,20 @@ prevented the default action."
      nl-canvas-host--current node
      (if width (nl-canvas-host-dom--size width 300) (nl-canvas-host-node-width node))
      (if height (nl-canvas-host-dom--size height 150) (nl-canvas-host-node-height node)))
-    (nl-canvas-host-2d-resized node)))
+    (nl-canvas-host-2d-resized node)
+    (nl-canvas-host-webgl-resized node)))
 
 (defun nl-canvas-host-dom--data-url (node)
   "The data: address of the PNG of the canvas NODE."
   (if (or (= (nl-canvas-host-node-width node) 0) (= (nl-canvas-host-node-height node) 0))
       "data:,"
-    (nl-canvas-host--guard (nl-canvas-to-data-url (nl-canvas-host-node-pic node)))))
+    (nl-canvas-host--guard (nl-canvas-to-data-url (nl-canvas-host-webgl-source node)))))
 
 (defun nl-canvas-host-dom--blob (node)
   "A Blob object for the PNG of the canvas NODE, or null when it is empty."
   (if (or (= (nl-canvas-host-node-width node) 0) (= (nl-canvas-host-node-height node) 0))
       :null
-    (let ((png (nl-canvas-host--guard (nl-canvas-to-png (nl-canvas-host-node-pic node)))))
+    (let ((png (nl-canvas-host--guard (nl-canvas-to-png (nl-canvas-host-webgl-source node)))))
       (nl-canvas-host--plain "size" (length png) "type" "image/png"))))
 
 (defun nl-canvas-host-dom--size-accessors (proto)
@@ -630,7 +631,7 @@ prevented the default action."
                     p)
                 (let ((node (nl-canvas-host-2d-source source)))
                   (unless node (nl-canvas-host--state-error "The image has not loaded"))
-                  (nl-canvas-host-node-pic node))))
+                  (nl-canvas-host-webgl-source node))))
          (crop (and (nl-canvas-host--given a)
                     (mapcar #'nl-canvas-host-objects--long (list a b c d))))
          (w (if crop (abs (nth 2 crop)) (nl-canvas-width pic)))

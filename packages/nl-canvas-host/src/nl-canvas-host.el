@@ -347,12 +347,14 @@ Animation frames come 60 times a second.  Return HOST."
             (setf (nl-canvas-host-time host) next)
             (nl-canvas-host--tasks host)
             (nl-canvas-host--animate host next)
+            (nl-canvas-host-webgl-composite host)
             (setf (nl-canvas-host-vsync host) (1+ (nl-canvas-host-vsync host)))
             (setq next (* (1+ (nl-canvas-host-vsync host)) nl-canvas-host--frame-ms)))))
       (when (> time (nl-canvas-host-time host))
         (nl-canvas-host--timers host time)
         (setf (nl-canvas-host-time host) (float time)))
-      (nl-canvas-host--tasks host))
+      (nl-canvas-host--tasks host)
+      (nl-canvas-host-webgl-composite host))
     host))
 
 ;;;; Pictures
@@ -374,6 +376,7 @@ itself; :width and :height; :changed, non-nil when pixels may have changed
 since the last call for this canvas; :rect, (X Y WIDTH HEIGHT) that holds all
 such pixels, or nil."
   (nl-canvas-host--public
+    (nl-canvas-host-webgl-composite host)
     (let ((node (nl-canvas-host--canvas-node host id)))
       (when node
         (let* ((w (nl-canvas-host-node-width node))
