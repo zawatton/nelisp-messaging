@@ -26,6 +26,8 @@
 
 ;;; Code:
 
+(require 'cl-lib)
+
 (define-error 'nl-glsl-error "GLSL error")
 
 (defconst nl-glsl--max-source (* 256 1024) "Largest accepted source, in characters.")
@@ -116,16 +118,16 @@
 
 (defun nl-glsl--leaves (type)
   "Return the scalar kind of every scalar of TYPE, in order, as a list."
-  (pcase type
-    (`(array ,elt ,n)
-     (let ((one (nl-glsl--leaves elt)) (all nil))
-       (dotimes (_ n) (setq all (nconc all (copy-sequence one))))
-       all))
-    (`(struct ,_ ,fields ,_)
-     (let ((all nil))
-       (dolist (f fields all) (setq all (nconc all (nl-glsl--leaves (cdr f)))))))
-    ('void nil)
-    (_ (make-list (nl-glsl--size type) (nl-glsl--base type)))))
+  (let ((out nil))
+    (cl-labels ((walk (type)
+                  (pcase type
+                    (`(array ,elt ,n) (dotimes (_ n) (walk elt)))
+                    (`(struct ,_ ,fields ,_) (dolist (f fields) (walk (cdr f))))
+                    ('void nil)
+                    (_ (dotimes (_ (nl-glsl--size type))
+                         (push (nl-glsl--base type) out))))))
+      (walk type))
+    (nreverse out)))
 
 (defun nl-glsl--type-name (type)
   "Return the GLSL name of TYPE for messages."

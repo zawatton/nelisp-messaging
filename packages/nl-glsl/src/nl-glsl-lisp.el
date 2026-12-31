@@ -31,6 +31,8 @@
 (require 'cl-lib)
 (require 'nl-glsl-types)
 (require 'nl-glsl-ir)
+;; Loaded before `byte-compile-warnings' is bound, which must be dynamic.
+(require 'bytecomp nil t)
 
 (defconst nl-glsl--max-locals 160 "Slots kept in local variables.")
 (defconst nl-glsl--max-slots 4096 "Largest number of slots.")
@@ -41,6 +43,7 @@
 (defvar nl-glsl--forms 0 "Statements emitted in all.")
 (defvar nl-glsl--sp 0 "First free slot.")
 (defvar nl-glsl--high 0 "Number of slots used.")
+(defvar nl-glsl--peak 0 "Highest slot in use since a capture began.")
 (defvar nl-glsl--mems nil "List of (SYMBOL . SIZE) for the vectors.")
 (defvar nl-glsl--memory 0 "Scalars in vectors.")
 (defvar nl-glsl--store nil "Hash table: variable to its storage.")
@@ -59,9 +62,17 @@
   (push form nl-glsl--code))
 
 (defmacro nl-glsl--capture (&rest body)
-  "Run BODY; return (VALUE . STATEMENTS) without emitting them."
-  `(let* ((nl-glsl--code nil)
-          (value (progn ,@body)))
+  "Run BODY; return (VALUE . STATEMENTS) without emitting them.
+The slots BODY used are not reused by the current statement, so that
+statements emitted before the captured ones cannot be overwritten."
+  `(let ((nl-glsl--code nil)
+         (value nil)
+         (top nl-glsl--sp))
+     (let ((nl-glsl--peak nl-glsl--sp))
+       (setq value (progn ,@body)
+             top nl-glsl--peak))
+     (setq nl-glsl--sp (max nl-glsl--sp top)
+           nl-glsl--peak (max nl-glsl--peak top))
      (cons value (nreverse nl-glsl--code))))
 
 (defun nl-glsl--splice (forms)
@@ -78,6 +89,7 @@
   "Allocate a slot."
   (let ((i nl-glsl--sp))
     (setq nl-glsl--sp (1+ i))
+    (when (> nl-glsl--sp nl-glsl--peak) (setq nl-glsl--peak nl-glsl--sp))
     (when (> nl-glsl--sp nl-glsl--high)
       (setq nl-glsl--high nl-glsl--sp)
       (when (> nl-glsl--high nl-glsl--max-slots)
@@ -799,6 +811,22 @@ The index expressions of NODE are evaluated."
   "Return the form testing whether one of FLAGS is set."
   (if (cdr flags) (cons 'or flags) (car flags)))
 
+(defun nl-glsl--declare-var (var init)
+  "Allocate VAR and give it the value of INIT, or zero."
+  (nl-glsl--new-storage var)
+  (let* ((mark nl-glsl--sp)
+         (leaves (nl-glsl--leaves (nl-glsl-var-type var)))
+         (storage (gethash var nl-glsl--store)))
+    (if (and (not init) (eq (car storage) 'mem) (> (length leaves) 24)
+             (cl-every (lambda (k) (eq k (car leaves))) leaves))
+        ;; A large array of one kind is cleared in one statement.
+        (nl-glsl--emit (list 'fillarray (nth 1 storage) (nl-glsl--zero (car leaves))))
+      (let ((values (if init (nl-glsl--expr init) (mapcar #'nl-glsl--zero leaves))))
+        (cl-mapc (lambda (p v) (nl-glsl--emit (nl-glsl--set p v)))
+                 (nl-glsl--places (list 'var (nl-glsl-var-type var) var))
+                 values)))
+    (setq nl-glsl--sp mark)))
+
 (defun nl-glsl--statement (s)
   "Compile the statement S, releasing its temporary slots."
   (if (eq (car s) 'decl)
@@ -824,15 +852,7 @@ The index expressions of NODE are evaluated."
     (`(block . ,stmts) (nl-glsl--sequence stmts))
     (`(splice . ,stmts) (nl-glsl--sequence stmts))
     (`(expr ,e) (nl-glsl--expr e))
-    (`(decl ,var ,init)
-     (nl-glsl--new-storage var)
-     (let* ((mark nl-glsl--sp)
-            (values (if init (nl-glsl--expr init)
-                      (mapcar #'nl-glsl--zero (nl-glsl--leaves (nl-glsl-var-type var))))))
-       (cl-mapc (lambda (p v) (nl-glsl--emit (nl-glsl--set p v)))
-                (nl-glsl--places (list 'var (nl-glsl-var-type var) var))
-                values)
-       (setq nl-glsl--sp mark)))
+    (`(decl ,var ,init) (nl-glsl--declare-var var init))
     (`(if ,c ,a ,b)
      (let* ((test (car (nl-glsl--expr c)))
             (x (nl-glsl--block a))
