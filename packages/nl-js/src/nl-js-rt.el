@@ -816,8 +816,13 @@
   "The value of a variable that may hold a rope."
   (if (and (recordp v) (eq (aref v 0) 'nl-js-rope)) (nl-js--flatten-rope v) v))
 
-(defun nl-js--append (a b)
+(defsubst nl-js--append (a b)
   "A += B for a variable; A may be a rope and so may the result."
+  (if (and (numberp a) (numberp b))
+      (let ((r (+ a b))) (if (integerp r) (nl-js--int r) r))
+    (nl-js--append-slow a b)))
+
+(defun nl-js--append-slow (a b)
   (cond
    ((and (recordp a) (eq (aref a 0) 'nl-js-rope))
     (let ((s (nl-js--to-string (nl-js--to-primitive b))))
