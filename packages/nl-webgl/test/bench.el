@@ -17,6 +17,8 @@
 
 (require 'nl-webgl)
 
+(defvar nlb-antialias nil)
+
 (defun nlb-cube-vertex (u a o _e)
   "Multiply the position by the matrix in U and pass the texture coordinate."
   (let ((x (aref a 0)) (y (aref a 1)) (z (aref a 2)))
@@ -69,7 +71,7 @@
 
 (defun nlb-cube ()
   "Return a function drawing frame N of the spinning cube."
-  (let* ((gl (nl-webgl-create-context 400 300))
+  (let* ((gl (nl-webgl-create-context 400 300 (list :antialias nlb-antialias)))
          (p (nl-webgl-program gl :attributes (list (list "p" nl-webgl-FLOAT_VEC3)
                                                    (list "uv" nl-webgl-FLOAT_VEC2))
                               :uniforms (list (list "m" nl-webgl-FLOAT_MAT4)
@@ -121,7 +123,7 @@
 
 (defun nlb-triangles ()
   "Return a function drawing 5,000 triangles of about 25 pixels each."
-  (let* ((gl (nl-webgl-create-context 400 300))
+  (let* ((gl (nl-webgl-create-context 400 300 (list :antialias nlb-antialias)))
          (p (nl-webgl-program gl :attributes (list (list "p" nl-webgl-FLOAT_VEC2)
                                                    (list "c" nl-webgl-FLOAT_VEC3))
                               :varyings 4 :vertex #'nlb-color-vertex
@@ -159,4 +161,7 @@
     (byte-compile f)))
 (nlb-time "cube 400x300" (nlb-cube) 5)
 (nlb-time "5000 triangles 400x300" (nlb-triangles) 3)
+(setq nlb-antialias t)
+(nlb-time "cube 400x300 antialiased" (nlb-cube) 3)
+(nlb-time "5000 triangles 400x300 antialiased" (nlb-triangles) 2)
 ;;; bench.el ends here
