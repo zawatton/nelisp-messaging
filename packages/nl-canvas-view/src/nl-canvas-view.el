@@ -40,7 +40,7 @@ default is `vector'."
   :type '(choice (const vector) (const string)))
 
 (defcustom nl-canvas-view-gc-threshold (* 64 1024 1024)
-  "`gc-cons-threshold' while a page is playing in a window, or nil.
+  "`gc-cons-threshold' while a page is opened or playing in a window, or nil.
 Every frame is a new string (2 MB at 800x600, 8 MB at 1920x1080), so the usual
 threshold collects garbage at each frame.  The value in force before comes back
 when no page plays: paused, stopped, not shown or killed.  A larger value of the
@@ -475,15 +475,18 @@ nemacs makes no double click events, so they are timed here."
     (with-current-buffer log
       (let ((inhibit-read-only t)) (erase-buffer)))
     (setf (nl-canvas-view--state-host state)
-          (apply #'nl-canvas-host-open source
-                 :console (lambda (level text)
-                            (nl-canvas-view--log log (format "[%s] %s" level text)))
-                 :error (lambda (text)
-                          (setf (nl-canvas-view--state-errored state) text)
-                          (nl-canvas-view--log log (concat "Error: " text)))
-                 :time-limit nl-canvas-view-load-time-limit
-                 :compile nl-canvas-view-compile
-                 options))
+          ;; Translating a library makes much garbage: collecting it at the usual
+          ;; threshold took four fifths of the time to open a three.js page.
+          (let ((gc-cons-threshold (max gc-cons-threshold (or nl-canvas-view-gc-threshold 0))))
+            (apply #'nl-canvas-host-open source
+                   :console (lambda (level text)
+                              (nl-canvas-view--log log (format "[%s] %s" level text)))
+                   :error (lambda (text)
+                            (setf (nl-canvas-view--state-errored state) text)
+                            (nl-canvas-view--log log (concat "Error: " text)))
+                   :time-limit nl-canvas-view-load-time-limit
+                   :compile nl-canvas-view-compile
+                   options)))
     (setf (nl-js-realm-time-limit
            (nl-canvas-host-realm (nl-canvas-view--state-host state)))
           nl-canvas-view-frame-time-limit)
