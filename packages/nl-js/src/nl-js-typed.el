@@ -201,7 +201,7 @@
   (setq nl-js--buffer-proto (nl-js--new-object)
         nl-js--typed-protos nil)
   (let ((bp nl-js--buffer-proto)
-        (base (nl-js--new-object)))
+        (base (nl-js--make nl-js--object-proto 'TypedProto)))
     (let ((ab (nl-js--constructor
                g "ArrayBuffer" 1 bp
                (lambda (&rest _) (nl-js--type-error "Constructor ArrayBuffer requires 'new'"))
@@ -218,7 +218,10 @@
                (b (nl-js--new-buffer (max 0 (- j i)))))
           (dotimes (k (max 0 (- j i))) (aset (aref (aref b 6) 1) k (aref bytes (+ i k))))
           b)))
-    (nl-js--define-accessor base "length" (nl-js--closure 'nl-js--typed-length-getter "" 0) nil nil)
+    ;; The engine's own getter does not count as a definition by a script.
+    (let ((patched nl-js--length-patched))
+      (nl-js--define-accessor base "length" (nl-js--closure 'nl-js--typed-length-getter "" 0) nil nil)
+      (setq nl-js--length-patched patched))
     (nl-js--getter base "byteLength" (lambda (this) (let ((d (nl-js--typed-data this))) (* (aref d 3) (aref d 4)))))
     (nl-js--getter base "byteOffset" (lambda (this) (aref (nl-js--typed-data this) 2)))
     (nl-js--getter base "buffer" (lambda (this) (aref (nl-js--typed-data this) 1)))
@@ -271,7 +274,7 @@
         this))
     (dolist (spec nl-js--typed-kinds)
       (let* ((kind (car spec)) (size (cdr spec)) (name (symbol-name kind))
-             (proto (nl-js--make base 'Object))
+             (proto (nl-js--make base 'TypedProto))
              (c (nl-js--constructor
                  g name 3 proto
                  (lambda (&rest _) (nl-js--type-error "Constructor %s requires 'new'" name))

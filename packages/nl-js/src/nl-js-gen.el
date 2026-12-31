@@ -555,6 +555,16 @@ SETTER is a function from a value form to a form."
     (`(import-call . ,_) (nl-js--syntax-error "dynamic import is not supported"))
     (_ (nl-js--syntax-error "Unsupported expression %S" (car-safe node)))))
 
+(defun nl-js--effect (node)
+  "Compile expression NODE, whose value nobody reads."
+  (pcase node
+    (`(update ,op ,_ ,target)
+     (pcase-let ((`(,binds ,get ,set) (nl-js--ref target)))
+       (let ((form (funcall set `(,(if (equal op "++") 'nl-js--inc 'nl-js--dec) ,get))))
+         (if binds `(let* ,binds ,form) form))))
+    (`(seq ,list) (macroexp-progn (mapcar #'nl-js--effect list)))
+    (_ (nl-js--expr node))))
+
 ;;;; Statements
 
 (defun nl-js--stmts (list)
@@ -623,7 +633,7 @@ SETTER is a function from a value form to a form."
                 (lambda (wrap)
                   (let ((test-form (if test (nl-js--test test) t))
                         (body-form (funcall wrap body))
-                        (update-form (and update (nl-js--expr update))))
+                        (update-form (and update (nl-js--effect update))))
                     (if fresh
                         ;; A new set of loop variables for every iteration.
                         (let ((outer (mapcar (lambda (v) (make-symbol (symbol-name v))) vars))
@@ -727,7 +737,7 @@ SETTER is a function from a value form to a form."
 (defun nl-js--stmt (s)
   (pcase s
     ('nil nil)
-    (`(expr ,e) (nl-js--expr e))
+    (`(expr ,e) (nl-js--effect e))
     (`(tmpset ,sym ,e) `(setq ,sym ,(nl-js--expr e)))
     (`(lisp-stmt ,form) form)
     (`(tmpif ,c ,then ,else)

@@ -445,42 +445,43 @@
   ;; A float with an integral value is the same index as the integer.
   (when (and (floatp key) (>= key 0) (< key 4294967295) (= key (ftruncate key)))
     (setq key (truncate key)))
-  (cond ((and (recordp o) (integerp key) (>= key 0) (eq (aref o 3) 'TypedArray))
+  (cond ((and (floatp key) (nl-js--objectp o) (eq (aref o 3) 'TypedArray)) :undefined)
+        ((and (recordp o) (integerp key) (>= key 0) (eq (aref o 3) 'TypedArray))
          (let ((v (funcall nl-js--typed-get o key)))
            (if (eq v nl-js--absent) :undefined v)))
         ((or (nl-js--objectp o) (stringp o))
          (nl-js--get o (if (and (integerp key) (>= key 0)) key (nl-js--to-key key))))
         (t (nl-js--get o (nl-js--to-key key)))))
 
-(defsubst nl-js--len (o)
-  (if (and (recordp o) (eq (aref o 3) 'Array)) (aref o 8)
-    (if (stringp o) (length o) (nl-js--len-slow o))))
+(defvar nl-js--length-patched nil
+  "Non-nil once a script has defined `length' on a typed array or its prototype.")
 
-(defun nl-js--len-slow (o)
-  "The `length' of O, without a getter call for a plain typed array."
-  (let (proto base own)
-    (if (and (recordp o) (eq (aref o 3) 'TypedArray)
-             (not (gethash "length" (aref o 1)))
-             (setq proto (aref o 2))
-             (not (gethash "length" (aref proto 1)))
-             (setq base (aref proto 2))
-             (vectorp (setq own (gethash "length" (aref base 1))))
-             (eq (aref own 2) t)
-             (nl-js--objectp (aref own 0))
-             (eq (aref (aref own 0) 4) 'nl-js--typed-length-getter))
-        (aref (aref o 6) 3)
-      (nl-js--get o "length"))))
+(defsubst nl-js--len (o)
+  (if (recordp o)
+      (let ((class (aref o 3)) proto)
+        (cond ((eq class 'Array) (aref o 8))
+              ((and (eq class 'TypedArray) (not nl-js--length-patched)
+                    (setq proto (aref o 2)) (eq (aref proto 3) 'TypedProto))
+               (aref (aref o 6) 3))
+              (t (nl-js--get o "length"))))
+    (if (stringp o) (length o) (nl-js--get o "length"))))
+
+(defsubst nl-js--note-length (o key)
+  (when (and (memq (aref o 3) '(TypedArray TypedProto)) (equal key "length"))
+    (setq nl-js--length-patched t)))
 
 (defun nl-js--add-key (o key) (aset o 5 (cons key (aref o 5))))
 
 (defun nl-js--define (o key value writable enumerable configurable)
   "Define data property KEY of O with the given attributes."
+  (nl-js--note-length o key)
   (unless (gethash key (aref o 1)) (when (eq (gethash key (aref o 1) nl-js--absent) nl-js--absent) (nl-js--add-key o key)))
   (puthash key (if (and writable enumerable configurable) value
                  (vector value nil nil writable enumerable configurable))
            (aref o 1)))
 
 (defun nl-js--define-accessor (o key getter setter enumerable)
+  (nl-js--note-length o key)
   (let ((old (gethash key (aref o 1) nl-js--absent)))
     (if (and (vectorp old) (aref old 2))
         (progn (when getter (aset old 0 getter)) (when setter (aset old 1 setter)))
@@ -603,9 +604,10 @@
 (defun nl-js--set-elt-slow (o key value strict)
   (when (and (floatp key) (>= key 0) (< key 4294967295) (= key (ftruncate key)))
     (setq key (truncate key)))
-  (if (and (recordp o) (integerp key) (>= key 0) (eq (aref o 3) 'TypedArray))
-      (progn (funcall nl-js--typed-set o key value) value)
-    (nl-js--put o (if (and (integerp key) (>= key 0)) key (nl-js--to-key key)) value strict)))
+  (cond ((and (floatp key) (nl-js--objectp o) (eq (aref o 3) 'TypedArray)) value)
+        ((and (recordp o) (integerp key) (>= key 0) (eq (aref o 3) 'TypedArray))
+         (funcall nl-js--typed-set o key value) value)
+        (t (nl-js--put o (if (and (integerp key) (>= key 0)) key (nl-js--to-key key)) value strict))))
 
 (defun nl-js--delete (o key &optional strict)
   (cond
