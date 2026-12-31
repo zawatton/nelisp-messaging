@@ -1,0 +1,78 @@
+#+title: nl-image
+
+JPEG, GIF, WebP and SVG pictures in Lisp, for NeLisp and GNU Emacs.  Only SVG needs nl-canvas.
+
+* Use
+#+begin_src emacs-lisp
+(require 'nl-image)
+(nl-image-type bytes)          ; jpeg, gif, webp, png, svg or nil
+(nl-image-size bytes)          ; (WIDTH . HEIGHT) without decoding
+(nl-image-decode bytes)        ; a picture; the first frame of an animation
+(nl-image-frames bytes)        ; a list of frames, each the whole picture
+(nl-image-loop-count bytes)    ; times the animation plays, 0 = for ever
+(nl-image-orientation bytes)   ; EXIF orientation 1..8, not applied
+(require 'nl-image-canvas)
+(nl-canvas-draw-image canvas (nl-image-canvas (nl-image-decode bytes)) 0 0)
+#+end_src
+=bytes= is a unibyte string.  PNG is recognised and sized only: nl-canvas reads it.
+
+- Picture: =nl-image-picture-width=, =-height=, =-data=, a vector of R G B A bytes, row by row, not premultiplied
+  (the layout of Canvas 2D image data).
+- Frame: =nl-image-frame-picture=, =nl-image-frame-delay= (milliseconds as stored; browsers show delays of 10 ms
+  or less as 100 ms, which is left to the caller).
+- Errors: =nl-image-error= with =(CODE MESSAGE)=, CODE being =bad-data=, =unsupported= or =limit=.
+- Limits, after =bytes= in =decode= and =frames=: =:max-pixels= (16 M), =:max-total-pixels= (all frames, 32 M),
+  =:max-frames= (1000), =:max-work= (512 M units, about one per pixel or symbol).  Sizes are checked before
+  anything is allocated.  An error of another kind inside a decoder is reported as =bad-data= "internal: ...".
+- Speed: =(nl-image-compile)= byte compiles the decoders loaded so far (decode once, or require them, first).
+
+* Formats
+| format | read                                                         | not read                                     |
+|--------+--------------------------------------------------------------+----------------------------------------------|
+| JPEG   | 8 bit baseline, extended, progressive; grey, YCbCr, RGB,     | arithmetic, lossless, 12 bit, height in DNL, |
+|        | CMYK, YCCK; restart markers; sampling factors 1 to 4         | factors that do not divide the largest       |
+| GIF    | 87a, 89a, animation, interlace, transparency, disposal       |                                              |
+| WebP   | lossless, lossy, alpha, animation                            |                                              |
+| SVG    | see below                                                    |                                              |
+
+JPEG uses libjpeg's integer IDCT, fancy upsampling and colour tables; CMYK is taken as inverted (Adobe) and
+turned into RGB as Pillow does.  A file cut short is filled as far as libjpeg would.  GIF is composed as browsers
+do: the screen starts transparent and a first frame larger than the screen enlarges it.  WebP animation is composed
+as libwebp's animation decoder does.
+
+* SVG
+Drawn: =svg=, =g=, =a=, =switch= (first child), =defs=, =symbol=, =use=, =path=, =rect=, =circle=, =ellipse=,
+=line=, =polyline=, =polygon=, =text= and =tspan=, =linearGradient=, =radialGradient=, =clipPath=; transforms,
+=viewBox= with =preserveAspectRatio=, fill and stroke (width, caps, joins, miter limit, dashes), fill and clip
+rules, opacity, =currentColor=, and =<style>= sheets with element, =.class= and =#id= selectors.
+
+Refused (=unsupported=): scripts and event attributes, references that leave the document, =@import=, =<image>=,
+document types with an internal subset, entities other than XML's five.  Documents are limited to 2 MB,
+30000 elements and depth 64.
+
+Not drawn: masks, filters, patterns, markers, =foreignObject=, CSS selectors of other forms.  Gradients are always
+padded.  Gradient strokes of text are not drawn.  =font-family= is ignored: set =nl-image-svg-fonts= to font files,
+else nl-canvas's default fonts are used; without any font, text is skipped.
+
+* Checks
+- ERT on both runtimes (=tools/test.sh=).  Expected values are from Pillow (libjpeg-turbo, libwebp) and
+  rsvg-convert, written into =test/nl-image-data.el= by =test/make-data.py=.
+- =tools/image-compare.sh compare= makes files from a seed (Pillow, cjpeg, cwebp, webpmux, ImageMagick) and
+  compares with libjpeg-turbo, ImageMagick (GIF), dwebp and libwebp: all pixels equal.  SVG is compared with
+  rsvg-convert within a tolerance (mean difference at most 2.5 of 255, at most 1.2% of pixels off by more than 48),
+  since the two anti-alias differently; =NL_TAMPER=1= must fail.
+- =tools/image-compare.sh fuzz= decodes 2000 damaged files per format on each runtime.
+- One difference seen: librsvg joins overlapping children of a =clipPath= into one path; SVG, browsers and
+  nl-image take their union.
+
+* Speed
+1000x750 JPEG, quality 85 or 90, one run each on a 4 core Linux machine:
+| file                 | NeLisp | NeLisp compiled | Emacs 31.1 | Emacs compiled |
+|----------------------+--------+-----------------+------------+----------------|
+| baseline 4:2:0       | 2.9 s  | 1.0 s           | 3.9 s      | 0.34 s         |
+| progressive 4:2:0    | 3.5 s  | 0.73 s          | 4.9 s      | 0.46 s         |
+| baseline 4:4:4       | 3.6 s  | 0.82 s          | 5.1 s      | 0.46 s         |
+
+The VP8 constants in =nl-image-vp8-tables.el= are those of RFC 6386; the colour names are Pillow's table.
+
+Licence: GPL-3.0-or-later.

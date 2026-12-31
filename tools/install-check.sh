@@ -10,7 +10,7 @@ nelisp=${NELISP:-nelisp}
 emacs=$(command -v "${EMACS:-emacs}") || exit 1
 nelisp=$(command -v "$nelisp") || exit 1
 [ -f "$nelix/nelix-builder.el" ] || { echo "no nelix in $nelix; set NL_NELIX" >&2; exit 1; }
-names="nl-thrift nl-crypto nl-qr nl-mime nl-maildir nl-schedule nl-outbox nl-canvas"
+names="nl-thrift nl-crypto nl-qr nl-mime nl-maildir nl-schedule nl-outbox nl-canvas nl-js nl-image nl-jsregexp nl-glsl nl-webgl"
 tmp=$(mktemp -d) || exit 1
 trap 'rm -rf -- "$tmp"' EXIT
 status=0

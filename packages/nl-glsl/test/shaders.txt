@@ -1,0 +1,551 @@
+=== ok frag empty-main
+void main(){}
+=== ok vert empty-vertex
+void main(){}
+=== ok vert position
+attribute vec4 p; void main(){ gl_Position = p; gl_PointSize = 1.0; }
+=== ok frag color
+void main(){ gl_FragColor = vec4(1.0, 0.0, 0.5, 1.0); }
+=== ok frag fragdata
+void main(){ gl_FragData[0] = vec4(1); }
+=== bad frag fragdata-and-color
+void main(){ gl_FragData[0] = vec4(1); gl_FragColor = vec4(1); }
+=== bad frag fragdata-range
+void main(){ gl_FragData[-1] = vec4(1); }
+=== ok frag rawhigh
+#ifdef GL_FRAGMENT_PRECISION_HIGH
+precision highp float;
+#else
+precision mediump float;
+#endif
+void main(){ float a = 1.0; }
+=== bad frag rawnoprecision
+void main(){ float a = 1.0; }
+=== bad frag rawnoprecision-vec
+uniform vec3 u; void main(){}
+=== ok frag rawqualified
+void main(){ mediump float a = 1.0; lowp vec2 b = vec2(a); }
+=== ok frag rawint-default
+void main(){ int a = 1; bool b = true; }
+=== bad frag precision-on-bool
+precision mediump bool; void main(){}
+=== bad frag precision-on-vec
+precision mediump vec2; void main(){}
+=== bad frag bool-qualified
+void main(){ mediump bool b = true; }
+=== ok vert vertex-no-precision
+uniform mat4 m; attribute vec3 p; varying vec2 v; void main(){ v = p.xy; gl_Position = m*vec4(p,1.0); }
+=== ok frag define-object
+#define N 3
+void main(){ float a[N]; a[N-1] = 1.0; }
+=== ok frag define-function
+#define SQ(x) ((x)*(x))
+#define ADD(a,b) (a + b)
+void main(){ float f = SQ(ADD(1.0, 2.0)); gl_FragColor = vec4(f); }
+=== ok frag define-nested
+#define A B
+#define B 2.0
+void main(){ float f = A; }
+=== ok frag define-recursive-name
+#define f f
+void main(){ float f = 1.0; }
+=== ok frag define-multiline-comment
+#define A 1.0 /* one
+two */ + 2.0
+void main(){ float f = A; }
+=== bad frag define-args-count
+#define F(a,b) a
+void main(){ float f = F(1.0); }
+=== bad frag define-redefined
+#define A 1
+#define A 2
+void main(){}
+=== ok frag define-same
+#define A 1
+#define A 1
+void main(){}
+=== bad frag define-gl-prefix
+#define GL_X 1
+void main(){}
+=== bad frag define-underscores
+#define A__B 1
+void main(){}
+=== bad frag token-paste
+#define C(a,b) a##b
+void main(){ float C(x,y) = 1.0; }
+=== ok frag undef
+#define A 1
+#undef A
+#ifdef A
+syntax error here
+#endif
+void main(){}
+=== ok frag if-arith
+#if (3*4 - 2) / 5 == 2 && !defined(FOO) && (1 << 3) > 7
+float ok_;
+#else
+bad
+#endif
+void main(){ ok_ = 1.0; }
+=== ok frag if-elif
+#define V 2
+#if V == 1
+x
+#elif V == 2
+float y;
+#elif V == 3
+z
+#else
+w
+#endif
+void main(){ y = 1.0; }
+=== bad frag if-undefined
+#if UNDEFINED_NAME
+#endif
+void main(){}
+=== ok frag if-undefined-skipped
+#if defined(Q) && Q > 1
+bad
+#endif
+void main(){}
+=== bad frag if-divzero
+#if 1/0
+#endif
+void main(){}
+=== bad frag if-unterminated
+#if 1
+void main(){}
+=== bad frag else-without-if
+#else
+void main(){}
+=== bad frag endif-without-if
+#endif
+void main(){}
+=== bad frag else-twice
+#if 1
+#else
+#else
+#endif
+void main(){}
+=== bad frag hash-error
+#ifdef GL_ES
+#error stop here
+#endif
+void main(){}
+=== ok frag hash-error-skipped
+#ifndef GL_ES
+#error no
+#endif
+#pragma optimize(off)
+#
+void main(){}
+=== bad frag bad-directive
+#foo
+void main(){}
+=== ok frag version100
+void main(){ int v = __VERSION__; int l = __LINE__; }
+=== ok frag version-es-macro
+#if __VERSION__ != 100
+#error version
+#endif
+void main(){}
+=== bad frag version-late
+float x;
+#version 100
+void main(){}
+=== bad frag rawversion-unknown
+#version 200 es
+void main(){}
+=== ok frag line-directive
+#line 100
+#if __LINE__ < 100
+#error line
+#endif
+void main(){}
+=== ok frag rawextension-derivatives
+#extension GL_OES_standard_derivatives : enable
+precision mediump float;
+void main(){ float x = 1.0; float d = dFdx(x) + dFdy(x) + fwidth(x); }
+=== bad frag derivatives-no-extension
+void main(){ float d = dFdx(1.0); }
+=== ok frag rawextension-unknown-enable
+#extension GL_FOO_bar : enable
+precision mediump float;
+void main(){}
+=== bad frag extension-unknown-require
+#extension GL_FOO_bar : require
+void main(){}
+=== bad frag extension-all-enable
+#extension all : enable
+void main(){}
+=== bad frag extension-bad-behavior
+#extension GL_OES_standard_derivatives : on
+void main(){}
+=== ok frag standard-derivatives-macro
+#ifndef GL_OES_standard_derivatives
+#error missing
+#endif
+void main(){}
+=== bad frag line-continuation
+void main(){ float a = 1.0 + \
+2.0; }
+=== bad frag unterminated-comment
+void main(){} /* abc
+=== bad frag bad-character
+void main(){ float a = `; }
+=== bad frag missing-semicolon
+void main(){ float a = 1.0 }
+=== bad frag missing-brace
+void main(){ float a = 1.0;
+=== bad frag missing-paren
+void main(){ float a = (1.0; }
+=== bad frag no-main
+float f(){ return 1.0; }
+=== bad frag main-with-args
+void main(int a){}
+=== bad frag main-returns
+int main(){ return 1; }
+=== bad frag reserved-word
+void main(){ float switch = 1.0; }
+=== bad frag reserved-word-2
+void main(){ float double = 1.0; }
+=== bad frag keyword-name
+void main(){ float uniform = 1.0; }
+=== bad frag gl-prefix-name
+void main(){ float gl_x = 1.0; }
+=== bad frag double-underscore-name
+void main(){ float a__b = 1.0; }
+=== bad frag undeclared
+void main(){ float a = b; }
+=== bad frag redefinition
+void main(){ float a; float a; }
+=== ok frag shadowing
+float a; void main(){ float a = 1.0; { float a = 2.0; } for(int a=0;a<2;a++){} }
+=== bad frag int-to-float
+void main(){ float a = 1; }
+=== bad frag float-to-int
+void main(){ int a = 1.0; }
+=== bad frag mix-add
+void main(){ float a = 1.0 + 1; }
+=== bad frag bool-add
+void main(){ bool a = true + false; }
+=== bad frag vec-size-mismatch
+void main(){ vec2 a = vec2(1) + vec3(1); }
+=== ok frag vec-scalar
+void main(){ vec3 a = 2.0 * vec3(1) + 1.0; a /= 2.0; a -= vec3(1); }
+=== ok frag mat-ops
+void main(){ mat3 m = mat3(1.0); vec3 v = m * vec3(1); v = v * m; m = m * m; m *= 2.0; v *= m; m += m; m = m / m; }
+=== bad frag mat-vec-size
+void main(){ vec2 v = mat3(1.0) * vec2(1); }
+=== bad frag mat-add-vec
+void main(){ mat2 m = mat2(1.0) + vec2(1.0); }
+=== ok frag int-ops
+void main(){ int a = 7 / 2; ivec3 b = ivec3(a) * 3; b += 1; a++; --a; }
+=== bad frag modulus
+void main(){ int a = 7 % 2; }
+=== bad frag bitand
+void main(){ int a = 7 & 2; }
+=== bad frag shift
+void main(){ int a = 1 << 2; }
+=== ok frag compare
+void main(){ bool a = 1 < 2 && 2.0 >= 1.0 || !(3 == 4) ^^ true; }
+=== bad frag compare-vec
+void main(){ bool a = vec2(1) < vec2(2); }
+=== bad frag compare-mixed
+void main(){ bool a = 1 == 1.0; }
+=== bad frag not-int
+void main(){ bool a = !1; }
+=== bad frag and-int
+void main(){ bool a = 1 && 2; }
+=== ok frag ternary
+void main(){ float a = 1.0 > 0.0 ? 2.0 : 3.0; vec2 b = true ? vec2(a) : vec2(0); }
+=== bad frag ternary-types
+void main(){ float a = true ? 1.0 : 2; }
+=== bad frag ternary-cond
+void main(){ float a = 1 ? 1.0 : 2.0; }
+=== ok frag swizzle
+void main(){ vec4 v = vec4(1,2,3,4); vec3 a = v.xyz; vec2 b = v.rg + v.st; float c = v.q; v.zw = v.xy; v.abgr = v; vec4 d = a.xxyy; }
+=== bad frag swizzle-mixed-set
+void main(){ vec4 v; vec2 a = v.xg; }
+=== bad frag swizzle-out-of-range
+void main(){ vec2 v; float a = v.z; }
+=== bad frag swizzle-too-long
+void main(){ vec4 v; vec4 a = v.xyzwx; }
+=== bad frag swizzle-on-scalar
+void main(){ float v; float a = v.x; }
+=== bad frag swizzle-duplicate-write
+void main(){ vec3 v; v.xx = vec2(1); }
+=== bad frag assign-to-rvalue
+void main(){ float a; (a + 1.0) = 2.0; }
+=== bad frag assign-to-const
+void main(){ const float a = 1.0; a = 2.0; }
+=== bad frag assign-to-uniform
+uniform float u; void main(){ u = 2.0; }
+=== bad vert assign-to-attribute
+attribute float a; void main(){ a = 2.0; }
+=== bad frag assign-to-varying
+varying float v; void main(){ v = 2.0; }
+=== bad frag assign-to-fragcoord
+void main(){ gl_FragCoord.x = 1.0; }
+=== bad frag increment-bool
+void main(){ bool b; b++; }
+=== ok frag constructors
+void main(){ float f = float(3); int i = int(2.5); bool b = bool(1.0); vec3 v = vec3(i, b, f); vec4 w = vec4(v.xy, v.xy); mat2 m = mat2(w); mat2 n = mat2(1.0, 2.0, 3.0, 4.0); float g = float(w); vec2 t = vec2(w); ivec2 q = ivec2(1.5, -2.5); }
+=== ok frag mat-from-mat
+void main(){ mat3 a = mat3(2.0); mat2 b = mat2(a); mat4 c = mat4(b); }
+=== bad frag constructor-short
+void main(){ vec3 v = vec3(1.0, 2.0); }
+=== bad frag constructor-long
+void main(){ vec2 v = vec2(1.0, 2.0, 3.0); }
+=== bad frag constructor-empty
+void main(){ float v = float(); }
+=== bad frag constructor-sampler
+uniform sampler2D s; void main(){ float v = float(s); }
+=== ok frag struct
+struct S { float a; vec2 b; }; uniform S u; void main(){ S s = S(1.0, vec2(2)); s.a = u.a; s.b.x += 1.0; S t = s; bool e = s == t; }
+=== ok frag struct-nested-array
+struct A { float x[3]; }; struct B { A a; A b[2]; }; uniform B u; void main(){ float f = u.b[1].x[2] + u.a.x[0]; }
+=== bad frag struct-bad-field
+struct S { float a; }; void main(){ S s; float f = s.b; }
+=== bad frag struct-constructor-args
+struct S { float a; float b; }; void main(){ S s = S(1.0); }
+=== bad frag struct-empty
+struct S { }; void main(){}
+=== bad frag struct-embedded
+struct S { struct T { float a; } t; }; void main(){}
+=== bad frag struct-mismatch
+struct S { float a; }; struct T { float a; }; void main(){ S s; T t = s; }
+=== bad frag struct-array-assign
+struct S { float a[2]; }; void main(){ S s; S t; t = s; }
+=== ok frag arrays
+void main(){ float a[4]; int i = 1; a[i] = 1.0; a[0] += a[i]; vec2 b[2]; b[1].x = a[3]; mat2 m; m[1][0] = 1.0; vec3 v; v[2] = v[i]; }
+=== bad frag array-size-zero
+void main(){ float a[0]; }
+=== bad frag array-size-variable
+void main(){ int n = 2; float a[n]; }
+=== bad frag array-size-float
+void main(){ float a[2.0]; }
+=== bad frag array-index-float
+void main(){ float a[2]; float b = a[1.0]; }
+=== bad frag array-index-constant-range
+void main(){ float a[2]; float b = a[2]; }
+=== bad frag array-index-negative
+void main(){ vec3 a; float b = a[-1]; }
+=== bad frag array-assign
+void main(){ float a[2]; float b[2]; a = b; }
+=== bad frag array-init
+void main(){ float a[2] = float[2](1.0, 2.0); }
+=== bad frag index-scalar
+void main(){ float a; float b = a[0]; }
+=== ok frag const-expr
+const int N = 2 * 3; const float P = sin(1.0) + float(N); const vec3 V = normalize(vec3(1, 2, 2)); void main(){ float a[N]; float b[int(V.x * 3.0) + 1]; }
+=== bad frag const-not-constant
+uniform float u; void main(){ const float a = u; }
+=== bad frag const-uninitialized
+void main(){ const float a; }
+=== bad frag global-init-nonconstant
+uniform float u; float g = u; void main(){}
+=== ok frag global-init
+float g = 2.0; const float h = 3.0; float k = h * 2.0; void main(){ gl_FragColor = vec4(g + k); }
+=== ok frag functions
+float sq(float x){ return x*x; } vec2 sq(vec2 x){ return x*x; } float two(); void main(){ float a = sq(2.0) + sq(vec2(1)).x + two(); } float two(){ return 2.0; }
+=== ok frag out-params
+void f(in float a, out float b, inout vec2 c){ b = a; c += a; a = 1.0; } void main(){ float x; vec2 y = vec2(0); f(1.0, x, y); vec3 v; f(x, v.z, v.xy); }
+=== bad frag out-param-literal
+void f(out float b){ b = 1.0; } void main(){ f(1.0); }
+=== bad frag out-param-uniform
+uniform float u; void f(inout float b){ b = 1.0; } void main(){ f(u); }
+=== bad frag const-param-write
+void f(const float a){ a = 1.0; } void main(){ f(1.0); }
+=== bad frag const-out-param
+void f(const out float a){} void main(){}
+=== bad frag call-undeclared
+void main(){ float a = f(1.0); } float f(float x){ return x; }
+=== bad frag call-wrong-type
+float f(float x){ return x; } void main(){ float a = f(1); }
+=== bad frag call-no-body
+float f(float x); void main(){ float a = f(1.0); }
+=== bad frag recursion
+float f(float x){ return x > 0.0 ? f(x - 1.0) : 0.0; } void main(){ f(1.0); }
+=== bad frag mutual-recursion
+float g(float x); float f(float x){ return g(x); } float g(float x){ return f(x); } void main(){ f(1.0); }
+=== bad frag overload-return
+float f(float x){ return x; } int f(float x){ return 1; } void main(){}
+=== bad frag redefine-function
+float f(){ return 1.0; } float f(){ return 2.0; } void main(){}
+=== bad frag redefine-builtin
+float sin(float x){ return x; } void main(){}
+=== bad frag missing-return
+float f(){ } void main(){}
+=== ok frag partial-return
+float f(bool b){ if (b) return 1.0; } void main(){ float a = f(true); }
+=== bad frag void-return-value
+void main(){ return 1.0; }
+=== bad frag return-type
+float f(){ return 1; } void main(){}
+=== bad frag return-nothing
+float f(){ return; } void main(){}
+=== bad frag return-array
+struct S { float a[2]; }; S f(){ S s; return s; } void main(){}
+=== bad frag void-variable
+void main(){ void x; }
+=== ok frag loops
+void main(){ float s = 0.0; for (int i = 0; i < 10; i++) { if (i == 2) continue; if (i > 5) break; s += 1.0; } int j = 0; while (j < 3) j++; do { j--; } while (j > 0); for (;;) { break; } }
+=== bad frag break-outside
+void main(){ break; }
+=== bad frag continue-outside
+void main(){ if (true) continue; }
+=== bad frag if-condition
+void main(){ if (1) {} }
+=== bad frag while-condition
+void main(){ while (1.0) {} }
+=== ok frag discard
+void main(){ if (gl_FragCoord.x > 1.0) discard; }
+=== bad vert discard-in-vertex
+void main(){ discard; }
+=== bad frag attribute-in-fragment
+attribute float a; void main(){}
+=== bad vert attribute-int
+attribute int a; void main(){}
+=== bad vert attribute-array
+attribute float a[2]; void main(){}
+=== bad vert attribute-local
+void main(){ attribute float a; }
+=== bad frag uniform-initialized
+uniform float u = 1.0; void main(){}
+=== bad frag varying-int
+varying int v; void main(){}
+=== bad frag varying-struct
+struct S { float a; }; varying S v; void main(){}
+=== ok vert varying-array
+varying vec2 v[3]; void main(){ for (int i = 0; i < 3; i++) v[i] = vec2(i); }
+=== ok frag invariant
+invariant varying vec2 v; void main(){ gl_FragColor = vec4(v, 0, 1); }
+=== ok vert invariant-position
+invariant gl_Position; void main(){ gl_Position = vec4(1); }
+=== bad frag invariant-uniform
+invariant uniform float u; void main(){}
+=== bad frag sampler-local
+void main(){ sampler2D s; }
+=== bad frag sampler-global
+sampler2D s; void main(){}
+=== bad frag sampler-assign
+uniform sampler2D a; uniform sampler2D b; void main(){ a = b; }
+=== bad frag sampler-compare
+uniform sampler2D a; void main(){ bool c = a == a; }
+=== bad frag sampler-out-param
+void f(out sampler2D s){} void main(){}
+=== ok frag sampler-param
+uniform sampler2D a; uniform samplerCube c; vec4 f(sampler2D s){ return texture2D(s, vec2(0)); } void main(){ gl_FragColor = f(a) + textureCube(c, vec3(1)) + texture2D(a, vec2(0), 1.0) + texture2DProj(a, vec3(1)) + texture2DProj(a, vec4(1)); }
+=== ok vert vertex-texture
+uniform sampler2D s; void main(){ gl_Position = texture2DLod(s, vec2(0), 1.0) + texture2D(s, vec2(0)); }
+=== bad frag texture-lod-in-fragment
+uniform sampler2D s; void main(){ gl_FragColor = texture2DLod(s, vec2(0), 1.0); }
+=== bad vert texture-bias-in-vertex
+uniform sampler2D s; void main(){ gl_Position = texture2D(s, vec2(0), 1.0); }
+=== bad frag texture-in-es1
+uniform sampler2D s; void main(){ gl_FragColor = texture(s, vec2(0)); }
+=== ok frag builtins
+void main(){ float f = radians(1.0) + degrees(1.0) + sin(1.0) + cos(1.0) + tan(1.0) + asin(0.5) + acos(0.5) + atan(1.0) + atan(1.0, 2.0) + pow(2.0, 3.0) + exp(1.0) + log(2.0) + exp2(1.0) + log2(2.0) + sqrt(2.0) + inversesqrt(2.0) + abs(-1.0) + sign(1.0) + floor(1.5) + ceil(1.5) + fract(1.5) + mod(3.0, 2.0) + min(1.0, 2.0) + max(1.0, 2.0) + clamp(1.0, 0.0, 1.0) + mix(1.0, 2.0, 0.5) + step(1.0, 2.0) + smoothstep(0.0, 1.0, 0.5); vec3 v = vec3(f); float g = length(v) + distance(v, v) + dot(v, v); v = cross(v, v) + normalize(v) + faceforward(v, v, v) + reflect(v, v) + refract(v, v, 1.0) + mod(v, 1.0) + min(v, 1.0) + mix(v, v, v) + step(0.5, v) + smoothstep(0.0, 1.0, v) + clamp(v, 0.0, 1.0); mat2 m = matrixCompMult(mat2(1), mat2(2)); bvec3 b = lessThan(v, v); b = lessThanEqual(v, v); b = greaterThan(v, v); b = greaterThanEqual(v, v); b = equal(v, v); b = notEqual(ivec3(1), ivec3(2)); b = not(b); bool a = any(b) && all(b); }
+=== bad frag builtin-int-arg
+void main(){ float a = sin(1); }
+=== bad frag builtin-abs-int
+void main(){ int a = abs(1); }
+=== bad frag builtin-wrong-count
+void main(){ float a = pow(1.0); }
+=== bad frag builtin-cross-vec2
+void main(){ vec2 a = cross(vec2(1), vec2(1)); }
+=== bad frag builtin-outer
+void main(){ mat2 a = outerProduct(vec2(1), vec2(1)); }
+=== bad frag builtin-transpose
+void main(){ mat2 a = transpose(mat2(1)); }
+=== bad frag float-suffix
+void main(){ float a = 1.0f; }
+=== bad frag unsigned
+void main(){ int a = 1u; }
+=== ok frag literals
+void main(){ float a = .5 + 1. + 1e3 + 1.5E-2; int b = 0x1F + 017 + 0; }
+=== bad frag bad-octal
+void main(){ int b = 09; }
+=== bad frag huge-int
+void main(){ int b = 99999999999; }
+=== bad frag in-qualifier
+in float a; void main(){}
+=== bad frag layout
+layout(location = 0) uniform float a; void main(){}
+=== ok vert es3-basic
+#version 300 es
+layout(location = 2) in vec3 p; in uint id; out vec2 v; flat out int k;
+void main(){ v = p.xy; k = int(id) % 3 << 1; gl_Position = vec4(p, 1.0); }
+=== ok frag rawes3-basic
+#version 300 es
+precision mediump float;
+uniform sampler2D s; in vec2 v; flat in int k; out vec4 color;
+void main(){ uint u = 3u; u &= 1u; u |= 4u; int i = k ^ 5; float f = 0.5; color = texture(s, v) + textureLod(s, v, 0.0) * f; }
+=== ok frag rawes3-plain
+#version 300 es
+precision mediump float;
+uniform sampler2D s; in vec2 v; out vec4 color;
+const float T = 1.0;
+void main(){ color = texture(s, v) * T; }
+=== ok frag rawes3-int
+#version 300 es
+precision mediump float;
+in vec2 v; flat in int k; out vec4 color;
+void main(){ uint u = 3u; u &= 1u; u |= 4u; int i = k ^ 5 % 2; color = vec4(v, float(i), float(u)); }
+=== bad frag rawes3-fragcolor
+#version 300 es
+precision mediump float;
+void main(){ gl_FragColor = vec4(1); }
+=== bad frag rawes3-attribute
+#version 300 es
+precision mediump float;
+attribute float a;
+void main(){}
+=== bad frag rawes3-texture2d
+#version 300 es
+precision mediump float;
+uniform sampler2D s; out vec4 c;
+void main(){ c = texture2D(s, vec2(0)); }
+=== bad frag rawes3-int-varying
+#version 300 es
+precision mediump float;
+in int k; out vec4 c;
+void main(){ c = vec4(k); }
+=== bad frag rawes3-mixed-int
+#version 300 es
+precision mediump float;
+out vec4 c;
+void main(){ uint a = 1u + 1; c = vec4(a); }
+=== ok link plain
+attribute vec4 p; varying vec2 v; uniform float k; void main(){ v = p.xy*k; gl_Position = p; }
+---
+varying vec2 v; uniform mediump float u; void main(){ gl_FragColor = vec4(v, u, 1); }
+=== ok link unused-input
+void main(){ gl_Position = vec4(0); }
+---
+varying vec2 v; void main(){ gl_FragColor = vec4(1); }
+=== ok link shared-uniform
+uniform mediump vec3 c; varying vec3 v; void main(){ v = c; }
+---
+varying vec3 v; uniform vec3 c; void main(){ gl_FragColor = vec4(v + c, 1); }
+=== bad link missing-main
+void main(){}
+---
+float f(){ return 1.0; }
+=== bad link varying-type
+varying vec3 v; void main(){ v = vec3(1); }
+---
+varying vec2 v; void main(){ gl_FragColor = vec4(v, 0, 1); }
+=== bad link varying-array-size
+varying float v[2]; void main(){ v[0] = 1.0; }
+---
+varying float v[3]; void main(){ gl_FragColor = vec4(v[0]); }
+=== bad link uniform-type
+uniform mediump vec3 c; void main(){ gl_Position = vec4(c,1); }
+---
+uniform vec2 c; void main(){ gl_FragColor = vec4(c, 0, 1); }
+=== bad link uniform-struct
+struct S { float a; }; uniform S c; void main(){ gl_Position = vec4(c.a); }
+---
+struct S { vec2 a; }; uniform S c; void main(){ gl_FragColor = vec4(c.a.x); }
