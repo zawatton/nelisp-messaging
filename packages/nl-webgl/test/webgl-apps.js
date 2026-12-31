@@ -9,7 +9,9 @@ const read = 'var __px = new Uint8Array(canvas.width * canvas.height * 4);' +
   'gl.readPixels(0, 0, canvas.width, canvas.height, gl.RGBA, gl.UNSIGNED_BYTE, __px);' +
   'var __out = Array.prototype.join.call(__px, ",");';
 (async () => {
-  const browser = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
+  // Chrome draws the edges of a 2D canvas differently on the GPU: always use the CPU.
+  const browser = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader',
+    '--disable-accelerated-2d-canvas'] });
   const common = fs.readFileSync(path.join(shared || dir, 'common.js'), 'utf8');
   for (const name of fs.readdirSync(dir).sort()) {
     if (name === 'common.js' || !name.endsWith('.js')) continue;

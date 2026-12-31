@@ -8,9 +8,13 @@ only; drawing and input come from host objects the caller defines.
 Source, tokens, syntax tree, scope analysis, Lisp.  Each JavaScript binding
 becomes a Lisp lexical variable, the result is byte-compiled, and nothing
 walks the tree at run time (a NeLisp started without its byte compiler
-evaluates the generated code instead).  Generator and async bodies are rewritten into
+evaluates the generated code instead, after rewriting it to make fewer
+calls, since there a call costs less than the same work written out).  Generator and async bodies are rewritten into
 continuation closures.  The functions of the engine are byte-compiled when
-the first realm is made.  A loop of two million steps took 2.10 s as an
+the first realm is made.  On NeLisp nothing is byte-compiled unless
+=nl-js-byte-compile= is t: compiling the engine takes about 15 s there and a
+program often longer to compile than to run; long programs gain up to four times.
+A loop of two million steps took 2.10 s as an
 evaluated closure and 0.10 s byte-compiled on NeLisp (0.85 s and 0.30 s on
 Emacs), so byte compilation is used.
 
@@ -70,6 +74,12 @@ with JavaScript.  Convert at the boundary with =nl-js-to-utf16= and
 They need the separate package =nl-jsregexp=, loaded on first use.  Without it
 any regular expression throws =SyntaxError=, and literals are only checked
 when evaluated.
+
+* Starting on a plain NeLisp
+The first realm and the first program of a process take longer than later
+ones: NeLisp compiles each runtime function natively when it is first used.
+Measured with =NELISP_NO_RUNTIME_DUMP=1= on a 4-core x86-64 machine: loading
+0.3 s, first realm 0.3 s, a second realm 0.012 s.
 
 * Modules and the rest of the language
 =import= and =export= (all forms, live bindings, =import.meta=) work between

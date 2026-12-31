@@ -25,6 +25,7 @@
 ;;; Code:
 
 (require 'nl-js-parse)
+(declare-function nl-js--re-compile "nl-js-regexp" (source flags))
 
 (defvar nl-js--e-strict nil)
 (defvar nl-js--e-labels nil "Labels around the statement being checked.")
@@ -277,7 +278,11 @@ EXTRA are names (parameters) the lexical declarations may not repeat."
       (`(id ,name ,_)
        (when (and nl-js--e-field (equal name "arguments"))
          (nl-js--syntax-error "'arguments' is not allowed in class field initializer or static block")))
-      (`(,(or 'num 'str 'bool 'null 'this 'regex 'tmp 'lisp) . ,_) nil)
+      ;; A bad literal refuses the program; without the matcher it can only
+      ;; fail when it runs.
+      (`(regex ,body ,flags)
+       (when (require 'nl-jsregexp nil t) (nl-js--re-compile body flags)))
+      (`(,(or 'num 'str 'bool 'null 'this 'tmp 'lisp) . ,_) nil)
       (`(newtarget)
        (unless nl-js--e-new-target (nl-js--syntax-error "new.target expression is not allowed here")))
       (`(super) (nl-js--syntax-error "'super' keyword unexpected here"))
