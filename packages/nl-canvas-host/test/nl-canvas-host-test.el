@@ -619,7 +619,8 @@ for (var i = 0; i < 6; i++) console.log(a.getImageData(50, 50, 1, 1).data[0]);
   "Small and often read canvases are on the CPU, and the report says so."
   (dolist (dir (list (getenv "NL_GPU_LISP")))
     (when dir (add-to-list 'load-path dir)))
-  (unless (require 'nl-canvas-gpu nil t) (ert-skip "no nelisp-gpu"))
+  (unless (condition-case nil (require 'nl-canvas-gpu nil t) (file-missing nil))
+    (ert-skip "no nelisp-gpu"))
   (when (getenv "NL_GPU_SERVER")
     (setq nelisp-gpu-server-bin (getenv "NL_GPU_SERVER")))
   (unless (nl-canvas-gpu-available-p) (ert-skip "no usable GPU"))
