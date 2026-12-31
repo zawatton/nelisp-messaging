@@ -1,0 +1,56 @@
+;;; render.el --- Draw the frames of a comparison plan  -*- lexical-binding: t; -*-
+
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
+;;; Commentary:
+
+;; Arguments: PLAN-FILE OUTPUT-DIRECTORY.  Each entry of the plan is
+;; (NAME FILE TIMES EVENTS); the events are (TIME TYPE ARGUMENT...).
+
+;;; Code:
+
+(require 'nl-canvas-host)
+
+(defun render--event (host event)
+  "Send EVENT to HOST."
+  (pcase event
+    (`(,_ ,(and type (or 'keydown 'keyup)) ,key)
+     (nl-canvas-host-key host (if (eq type 'keydown) 'down 'up) key))
+    (`(,_ ,type ,x ,y)
+     (unless (eq type 'mousemove) (nl-canvas-host-mouse host 'move x y))
+     (nl-canvas-host-mouse host (pcase type ('mousemove 'move) ('mousedown 'down) (_ 'up)) x y))))
+
+(defun render--one (job out)
+  "Draw the frames of JOB into the directory OUT."
+  (pcase-let* ((`(,name ,file ,times ,events) job)
+               (font (getenv "NL_FONT"))
+               (host (nl-canvas-host-open
+                      file
+                      :width 320 :height 240
+                      :seed (string-to-number (getenv "NL_SEED"))
+                      :epoch (string-to-number (getenv "NL_EPOCH"))
+                      :fonts (list (cons "default" font) (cons "NL" font))
+                      :console (lambda (level text) (princ (format "%s %s: %s\n" level name text)))
+                      :error (lambda (text) (princ (format "ERR %s: %s\n" name text))))))
+    (let ((points nil) (i 0))
+      (dolist (e events) (push (cons (car e) e) points))
+      (dolist (at times) (push (cons at i) points) (setq i (1+ i)))
+      (setq points (sort (nreverse points) (lambda (a b) (< (car a) (car b)))))
+      (dolist (point points)
+        (nl-canvas-host-frame host (car point))
+        (if (integerp (cdr point))
+            (nl-canvas-write-png (plist-get (nl-canvas-host-canvas host) :picture)
+                                 (format "%s/%s-%d-nl.png" out name (cdr point)))
+          (render--event host (cdr point)))))))
+
+(let* ((plan (car command-line-args-left))
+       (out (cadr command-line-args-left))
+       (jobs (with-temp-buffer (insert-file-contents plan) (read (current-buffer)))))
+  (setq command-line-args-left nil)
+  (nl-canvas-compile)
+  (dolist (job jobs)
+    (condition-case err
+        (render--one job out)
+      (error (princ (format "ERR %s: %S\n" (car job) err))))))
+
+;;; render.el ends here

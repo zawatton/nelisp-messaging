@@ -1,0 +1,13 @@
+<!DOCTYPE html>
+<!-- plan {"times":[500,1400],"events":[[350,"keydown","ArrowDown"],[800,"keydown","ArrowLeft"],[1100,"keydown","ArrowUp"]]} -->
+<body style="margin:0"><canvas id="c" width="200" height="160"></canvas>
+<script>
+const c=document.getElementById('c'),g=c.getContext('2d');
+let dir=[1,0],body=[[4,3],[3,3],[2,3]],food=[9,3];
+document.addEventListener('keydown',e=>{e.preventDefault();dir={ArrowUp:[0,-1],ArrowDown:[0,1],ArrowLeft:[-1,0],ArrowRight:[1,0]}[e.key]||dir});
+function draw(){g.fillStyle='#1b1b1b';g.fillRect(0,0,200,160);g.fillStyle='#f33';g.fillRect(food[0]*10+1,food[1]*10+1,8,8);
+body.forEach(([x,y],i)=>{g.fillStyle=i?'#3c3':'#9f9';g.fillRect(x*10+1,y*10+1,8,8)})}
+function tick(){const h=[(body[0][0]+dir[0]+20)%20,(body[0][1]+dir[1]+16)%16];body.unshift(h);
+if(h[0]===food[0]&&h[1]===food[1])food=[Math.floor(Math.random()*20),Math.floor(Math.random()*16)];else body.pop();draw();setTimeout(tick,100)}
+draw();setTimeout(tick,100);
+</script></body>

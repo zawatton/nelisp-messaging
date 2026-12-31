@@ -1,0 +1,11 @@
+<!DOCTYPE html>
+<!-- plan {"times":[0],"tol":"text"} -->
+<body style="margin:0"><canvas id="c" width="300" height="200"></canvas>
+<script>
+const c=document.getElementById('c'),g=c.getContext('2d');
+const data=[34,71,52,90,18,63],names=['Jan','Feb','Mar','Apr','May','Jun'];
+g.fillStyle='white';g.fillRect(0,0,300,200);g.font='11px NL';g.strokeStyle='#ccc';
+for(let v=0;v<=100;v+=25){const y=170-v*1.5;g.beginPath();g.moveTo(30,y+0.5);g.lineTo(295,y+0.5);g.stroke();g.fillStyle='#333';g.textAlign='right';g.textBaseline='middle';g.fillText(v,26,y)}
+data.forEach((v,i)=>{const x=40+i*43;const gr=g.createLinearGradient(0,170-v*1.5,0,170);gr.addColorStop(0,'#4361ee');gr.addColorStop(1,'#a2d2ff');
+ g.fillStyle=gr;g.fillRect(x,170-v*1.5,30,v*1.5);g.fillStyle='#222';g.textAlign='center';g.textBaseline='top';g.fillText(names[i],x+15,176);g.fillText(String(v),x+15,156-v*1.5)});
+</script></body>

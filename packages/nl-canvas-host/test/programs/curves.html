@@ -1,0 +1,10 @@
+<!DOCTYPE html>
+<!-- plan {"times":[0]} -->
+<body style="margin:0"><canvas id="c" width="200" height="150"></canvas>
+<script>
+const c=document.getElementById('c'),g=c.getContext('2d');
+g.lineWidth=3;g.strokeStyle='#6a4c93';g.beginPath();g.moveTo(10,80);g.bezierCurveTo(50,0,100,150,150,40);g.quadraticCurveTo(180,0,190,80);g.stroke();
+g.strokeStyle='#1982c4';g.beginPath();g.moveTo(20,100);g.arcTo(100,100,100,140,25);g.lineTo(100,140);g.stroke();
+g.fillStyle='#8ac926';g.beginPath();g.ellipse(150,110,40,20,0.5,0,Math.PI*1.5);g.fill();
+g.fillStyle='#ff595e';g.beginPath();g.arc(50,35,22,0,Math.PI*2);g.arc(50,35,10,0,Math.PI*2,true);g.fill();
+</script></body>

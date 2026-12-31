@@ -855,7 +855,8 @@ SETTER is a function from a value form to a form."
          (name (or name (plist-get plist :name) "")))
     (cond
      (gen `(nl-js--generator-function ,lambda-form ,name ,length ,(and async t)))
-     ((or arrow async (eq kind 'method)) `(nl-js--closure ,lambda-form ,name ,length))
+     (async `(nl-js--async-function (nl-js--closure ,lambda-form ,name ,length)))
+     ((or arrow (eq kind 'method)) `(nl-js--closure ,lambda-form ,name ,length))
      ((and (plist-get plist :name) (eq kind 'expr) (equal name (plist-get plist :name)))
       ;; A named function expression sees its own name.
       lambda-form

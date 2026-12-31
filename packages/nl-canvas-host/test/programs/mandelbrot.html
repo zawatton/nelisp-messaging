@@ -1,0 +1,8 @@
+<!DOCTYPE html>
+<!-- plan {"times":[0]} -->
+<body style="margin:0"><canvas id="c" width="96" height="72"></canvas>
+<script>
+const c=document.getElementById('c'),g=c.getContext('2d');
+const im=g.createImageData(96,72);for(let y=0;y<72;y++)for(let x=0;x<96;x++){let a=0,b=0,n=0;const cr=x/36-2,ci=y/36-1;while(n<30&&a*a+b*b<4){const t=a*a-b*b+cr;b=2*a*b+ci;a=t;n++}
+const i=(y*96+x)*4;im.data[i]=n*8;im.data[i+1]=n===30?0:n*5;im.data[i+2]=(n*13)%256;im.data[i+3]=255}g.putImageData(im,0,0);
+</script></body>

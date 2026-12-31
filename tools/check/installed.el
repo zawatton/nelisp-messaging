@@ -14,10 +14,13 @@
 (require 'nl-jsregexp)
 (require 'nl-glsl)
 (require 'nl-webgl)
+(require 'nl-canvas-host)
+(require 'nl-canvas-view)
 
 (let ((store (getenv "NL_SCRATCH")))
   (dolist (name '("nl-thrift" "nl-crypto" "nl-qr" "qrencode" "nl-mime" "nl-maildir"
-                  "nl-schedule" "nl-outbox" "nl-canvas" "nl-js" "nl-image" "nl-jsregexp" "nl-glsl" "nl-webgl"))
+                  "nl-schedule" "nl-outbox" "nl-canvas" "nl-js" "nl-image" "nl-jsregexp" "nl-glsl" "nl-webgl"
+                  "nl-canvas-host" "nl-canvas-view"))
     (let ((file (locate-library name)))
       (unless (and file (string-prefix-p (file-truename store) (file-truename file)))
         (error "%s loaded from %s, not from the store" name file)))))

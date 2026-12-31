@@ -54,6 +54,18 @@
 (defvar nl-js--sym-to-primitive (nl-js--new-symbol "Symbol.toPrimitive"))
 (defvar nl-js--sym-to-string-tag (nl-js--new-symbol "Symbol.toStringTag"))
 (defvar nl-js--sym-async-iterator (nl-js--new-symbol "Symbol.asyncIterator"))
+(defvar nl-js--sym-species (nl-js--new-symbol "Symbol.species"))
+(defvar nl-js--sym-match (nl-js--new-symbol "Symbol.match"))
+(defvar nl-js--sym-match-all (nl-js--new-symbol "Symbol.matchAll"))
+(defvar nl-js--sym-replace (nl-js--new-symbol "Symbol.replace"))
+(defvar nl-js--sym-search (nl-js--new-symbol "Symbol.search"))
+(defvar nl-js--sym-split (nl-js--new-symbol "Symbol.split"))
+(defvar nl-js--function-kinds nil
+  "Prototypes of generator, async and async generator functions.")
+(defvar nl-js--eval-forbidden nil
+  "Non-nil in a realm that makes no functions from strings.")
+(defvar nl-js--registered-symbols (make-hash-table :test 'eq :weakness 'key)
+  "The symbols that `Symbol.for' made.")
 
 ;;;; Limits
 
