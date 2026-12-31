@@ -668,9 +668,9 @@ Return (NODE . QUANTIFIABLE)."
          (nl-jsregexp--path (cons step nl-jsregexp--path))
          (alternatives (list (nl-jsregexp--alternative))))
     (while (nl-jsregexp--eat ?|)
-      ;; A fresh cell, as recorded names keep the old one.
-      (setq step (cons (car step) (1+ (cdr step))))
-      (setcar nl-jsregexp--path step)
+      ;; A fresh list, as recorded names keep the old one.
+      (setq step (cons (car step) (1+ (cdr step)))
+            nl-jsregexp--path (cons step (cdr nl-jsregexp--path)))
       (push (nl-jsregexp--alternative) alternatives))
     (if (cdr alternatives)
         (cons 'alt (nreverse alternatives))
