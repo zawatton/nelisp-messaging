@@ -19,8 +19,8 @@ function.  Runs on NeLisp and GNU Emacs.
   vectors, see below.  =nl-glsl-program-attribute-size=, =-uniform-size=,
   =-varying-size=: lengths of the float vectors.
 - =(nl-glsl-spirv PROGRAM &rest OPTIONS)= (=require 'nl-glsl-spirv=): the
-  two SPIR-V 1.0 modules of a GLSL ES 1.00 program for Vulkan, with the
-  layout of their inputs.  The commentary of =nl-glsl-spirv.el= states it.
+  two SPIR-V 1.0 modules of a GLSL ES 1.00 or 3.00 program for Vulkan, with
+  the layout of their inputs.  The commentary of =nl-glsl-spirv.el= states it.
 
 * The function of a stage
 =(funcall FN INPUT UNIFORMS VARYINGS OUTPUT)= returns =t=, or =nil= when
@@ -91,7 +91,12 @@ evaluated instead: the results are equal, only the speed differs.
   =determinant=, =inverse=, =isnan=, =isinf= and the float bit casts.
   *Not* implemented: the =Offset= texture functions, the =pack=/=unpack=
   functions, =modf=, interface blocks between stages (ES 3.00 has none),
-  =precise=.  The SPIR-V back end takes 1.00 only.
+  =precise=.
+- The SPIR-V back end takes 3.00 too and answers nil for what it cannot
+  translate (block arrays with an instance name, structure varyings, a
+  sampler chosen while running).  Its 3.00 modules pass =spirv-val=; they
+  have not been run on a device and compared with the Lisp back end, and
+  nl-webgl-gpu draws no WebGL 2.
 
 * Choices
 - Floats are computed in double precision (GLSL only demands a minimum).
