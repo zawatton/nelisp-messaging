@@ -33,6 +33,7 @@
 (require 'nl-webgl-fbo)
 (require 'nl-webgl-raster)
 (require 'nl-webgl-draw)
+(require 'nl-webgl-shader)
 
 (defun nl-webgl--stencil-value (gl index back)
   "Return slot INDEX of the front or BACK stencil state of GL."
@@ -97,8 +98,8 @@ Vectors are fresh copies; objects are returned as they are, or nil."
      ((eql pname nl-webgl-ALIASED_POINT_SIZE_RANGE) (vector 1 1024))
      ((eql pname nl-webgl-ALIASED_LINE_WIDTH_RANGE) (vector 1 1))
      ((eql pname nl-webgl-SUBPIXEL_BITS) nl-webgl-subpixel-bits)
-     ((eql pname nl-webgl-SAMPLES) 0)
-     ((eql pname nl-webgl-SAMPLE_BUFFERS) 0)
+     ((eql pname nl-webgl-SAMPLES) (if (nl-webgl--multisample-p gl) 4 0))
+     ((eql pname nl-webgl-SAMPLE_BUFFERS) (if (nl-webgl--multisample-p gl) 1 0))
      ((eql pname nl-webgl-COMPRESSED_TEXTURE_FORMATS) (vector))
      ((eql pname nl-webgl-IMPLEMENTATION_COLOR_READ_FORMAT) nl-webgl-RGBA)
      ((eql pname nl-webgl-IMPLEMENTATION_COLOR_READ_TYPE) nl-webgl-UNSIGNED_BYTE)

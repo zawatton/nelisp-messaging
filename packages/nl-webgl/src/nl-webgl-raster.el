@@ -399,10 +399,14 @@ clockwise is the front, OFFSET nil or (FACTOR . UNITS)."
          (persp (not (and (= aw bw) (= aw cw))))
          (env (aref st 15))
          (k 0)
+         ;; The point of each pixel that decides coverage.
+         (sx (if nl-webgl--sample (aref nl-webgl--sample-x nl-webgl--sample) 0))
+         (sy (if nl-webgl--sample (aref nl-webgl--sample-y nl-webgl--sample) 0))
+         (at-x (+ 128 sx)) (at-y (+ 128 sy))
          (ymin (max (nth 1 bounds)
-                    (- (floor (- 128 (min fy0 fy1 fy2)) 256))))
+                    (- (floor (- at-y (min fy0 fy1 fy2)) 256))))
          (ymax (min (1- (nth 3 bounds))
-                    (floor (- (max fy0 fy1 fy2) 128) 256)))
+                    (floor (- (max fy0 fy1 fy2) at-y) 256)))
          (xmin (nth 0 bounds))
          (xmax (1- (nth 2 bounds))))
     (when (and (<= ymin ymax) (<= xmin xmax))
@@ -435,6 +439,11 @@ clockwise is the front, OFFSET nil or (FACTOR . UNITS)."
         (when offset
           (setq z0 (+ z0 (* (car offset) (max (abs zx) (abs zy))) (cdr offset)))
           (unless (< (abs z0) 1.0e9) (setq z0 (if (> z0 0) 1.0e9 -1.0e9))))
+        ;; Depth is that of the sample; the rest is shaded at the centre.
+        (when nl-webgl--sample
+          (setq z0 (+ z0 (/ (+ (* zx (if nl-webgl-mirror-sample-depth (- sx) sx))
+                               (* zy sy))
+                            256.0))))
         (aset st 29 z0)
         (aset st 30 zx)
         (aset st 31 zy)
@@ -448,13 +457,13 @@ clockwise is the front, OFFSET nil or (FACTOR . UNITS)."
       (let* ((a0 (- fy0 fy1)) (b0 (- fx1 fx0))
              (a1 (- fy1 fy2)) (b1 (- fx2 fx1))
              (a2 (- fy2 fy0)) (b2 (- fx0 fx2))
-             (py (+ (* ymin 256) 128))
+             (py (+ (* ymin 256) at-y))
              ;; Value at the centre of pixel x = 0 of the current row.
-             (c0 (+ (* a0 (- 128 fx0)) (* b0 (- py fy0))
+             (c0 (+ (* a0 (- at-x fx0)) (* b0 (- py fy0))
                     (if (or (> a0 0) (and (= a0 0) (> b0 0))) 0 -1)))
-             (c1 (+ (* a1 (- 128 fx1)) (* b1 (- py fy1))
+             (c1 (+ (* a1 (- at-x fx1)) (* b1 (- py fy1))
                     (if (or (> a1 0) (and (= a1 0) (> b1 0))) 0 -1)))
-             (c2 (+ (* a2 (- 128 fx2)) (* b2 (- py fy2))
+             (c2 (+ (* a2 (- at-x fx2)) (* b2 (- py fy2))
                     (if (or (> a2 0) (and (= a2 0) (> b2 0))) 0 -1)))
              (s0 (* a0 256)) (s1 (* a1 256)) (s2 (* a2 256))
              (t0 (* b0 256)) (t1 (* b1 256)) (t2 (* b2 256))
@@ -502,6 +511,11 @@ clockwise is the front, OFFSET nil or (FACTOR . UNITS)."
   "Rasterize the width 1 line from A to B (window coordinates) with ST.
 The pixel of a column (or row) is covered when its centre lies on the half
 open segment, so the last pixel of a strip segment is the first of the next."
+  (when nl-webgl--sample
+    ;; Cover the sample by moving the line the other way.
+    (let ((sx (/ (aref nl-webgl--sample-x nl-webgl--sample) 256.0))
+          (sy (/ (aref nl-webgl--sample-y nl-webgl--sample) 256.0)))
+      (setq ax (- ax sx) bx (- bx sx) ay (- ay sy) by (- by sy))))
   (let* ((dx (- bx ax))
          (dy (- by ay))
          (major-x (>= (abs dx) (abs dy)))
@@ -538,11 +552,21 @@ open segment, so the last pixel of a strip segment is the first of the next."
 
 (defun nl-webgl--point (st x y z w v size bounds)
   "Rasterize a point of SIZE pixels centred on X Y with the state ST."
+  ;; The centre is on the grid of the triangle vertices.
+  (let ((grid (float (ash 1 nl-webgl-subpixel-bits))))
+    (setq x (/ (round (* x grid)) grid)
+          y (/ (round (* y grid)) grid)))
   (let* ((half (/ size 2.0))
-         (x0 (max (nth 0 bounds) (ceiling (- x half 0.5))))
-         (x1 (min (nth 2 bounds) (ceiling (- (+ x half) 0.5))))
-         (y0 (max (nth 1 bounds) (ceiling (- y half 0.5))))
-         (y1 (min (nth 3 bounds) (ceiling (- (+ y half) 0.5))))
+         (cx (if nl-webgl--sample
+                 (+ 0.5 (/ (aref nl-webgl--sample-x nl-webgl--sample) 256.0))
+               0.5))
+         (cy (if nl-webgl--sample
+                 (+ 0.5 (/ (aref nl-webgl--sample-y nl-webgl--sample) 256.0))
+               0.5))
+         (x0 (max (nth 0 bounds) (ceiling (- x half cx))))
+         (x1 (min (nth 2 bounds) (ceiling (- (+ x half) cx))))
+         (y0 (max (nth 1 bounds) (ceiling (- y half cy))))
+         (y1 (min (nth 3 bounds) (ceiling (- (+ y half) cy))))
          (nv (aref st 16))
          (values (make-vector nv 0.0))
          (env (aref st 15)))
