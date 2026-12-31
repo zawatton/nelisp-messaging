@@ -261,6 +261,34 @@
     (nl-webgl-draw-arrays-instanced gl nl-webgl-TRIANGLES 0 3 2)
     (cons (nl-webgl-pixels gl) gl)))
 
+;; New data in a buffer of indices frees the GPU copy of the old.
+(ert-deftest nl-webgl-gpu-test-index-buffer-replaced ()
+  (let ((gl (nwgt-context t)))
+    (nl-webgl-bind-buffer gl nl-webgl-ELEMENT_ARRAY_BUFFER
+                          (nl-webgl-create-buffer gl))
+    (dotimes (_ 2)
+      (nl-webgl-buffer-data gl nl-webgl-ELEMENT_ARRAY_BUFFER
+                            (nl-webgl-uint16-array [0 1 2]) nl-webgl-STATIC_DRAW)
+      (nl-webgl-draw-elements gl nl-webgl-TRIANGLES 3 nl-webgl-UNSIGNED_SHORT 0))
+    (nl-webgl-pixels gl)
+    (should (nl-webgl-gpu-attached-p gl))
+    (should-not (plist-get (nl-webgl-gpu-statistics gl) :fallbacks))))
+
+;; A page that goes back and forth is left to the CPU, and draws the same.
+(ert-deftest nl-webgl-gpu-test-retires ()
+  (let* ((nl-webgl-gpu-retire-after 3)
+         (gpu (nwgt-context t))
+         (cpu (nwgt-context nil)))
+    (dotimes (_ 5)
+      (dolist (gl (list gpu cpu))
+        (nl-webgl-clear gl nl-webgl-COLOR_BUFFER_BIT)
+        (nl-webgl-draw-arrays gl nl-webgl-TRIANGLES 0 3)
+        (nl-webgl-line-width gl 2.0)
+        (nl-webgl-draw-arrays gl nl-webgl-LINES 0 2)
+        (nl-webgl-line-width gl 1.0)))
+    (should-not (nl-webgl-gpu-attached-p gpu))
+    (should (equal (nl-webgl-pixels gpu) (nl-webgl-pixels cpu)))))
+
 (ert-deftest nl-webgl-gpu-test-webgl2 ()
   (dolist (flat '(nil t))
     (let ((gpu (nwgt-es3 t flat))

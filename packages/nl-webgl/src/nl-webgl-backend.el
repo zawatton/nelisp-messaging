@@ -76,7 +76,8 @@
     (dotimes (i (length uniforms))
       (let* ((u (aref uniforms i))
              (cube (= (aref u 1) nl-webgl-SAMPLER_CUBE)))
-        (when (or cube (= (aref u 1) nl-webgl-SAMPLER_2D))
+        (when (or cube (= (aref u 1) nl-webgl-SAMPLER_2D)
+                  (= (aref u 1) #x8B62))        ; sampler2DShadow
           (dotimes (k (aref u 2))
             (let* ((unit (aref values (+ (aref u 4) k)))
                    (texture (and (< -1 unit nl-webgl-max-units)

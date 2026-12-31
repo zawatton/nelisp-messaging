@@ -146,14 +146,6 @@ Return non-nil when this has dealt with the call."
         ((eql type nl-webgl-UNSIGNED_SHORT) 65535)
         (t 4294967295)))
 
-(defun nl-webgl2--restart-p (indices first count type)
-  "Non-nil when the COUNT INDICES of TYPE from FIRST hold the restart index."
-  (let ((restart (nl-webgl2--restart-index type))
-        (i 0))
-    (while (and (< i count) (/= (aref indices (+ first i)) restart))
-      (setq i (1+ i)))
-    (< i count)))
-
 (defun nl-webgl2--draw-restarted (gl mode indices first count type)
   "Draw as MODE each run of the COUNT INDICES from FIRST between restarts."
   (let ((restart (nl-webgl2--restart-index type))
