@@ -133,9 +133,7 @@ Return non-nil when this has dealt with the call."
                (not (memql target (list nl-webgl-COPY_READ_BUFFER
                                         nl-webgl-COPY_WRITE_BUFFER))))
           (nl-webgl--error gl nl-webgl-INVALID_OPERATION)
-        (when (and buffer (not (nl-webgl--buffer-target buffer))
-                   (not (memql target (list nl-webgl-COPY_READ_BUFFER
-                                            nl-webgl-COPY_WRITE_BUFFER))))
+        (when (and buffer (not (nl-webgl--buffer-target buffer)))
           (setf (nl-webgl--buffer-target buffer) nl-webgl-ARRAY_BUFFER))
         (nl-webgl2--set-buffer gl target buffer)))
     t))
@@ -250,7 +248,12 @@ SIZE nil means the whole buffer, whatever it becomes."
         size (nl-webgl--int size))
   (let ((from (nl-webgl--bound-buffer gl read))
         (to (nl-webgl--bound-buffer gl write)))
-    (when (and from to)
+    (cond
+     ((not (and from to)))
+     ((not (eq (eql (nl-webgl--buffer-target from) nl-webgl-ELEMENT_ARRAY_BUFFER)
+               (eql (nl-webgl--buffer-target to) nl-webgl-ELEMENT_ARRAY_BUFFER)))
+      (nl-webgl--error gl nl-webgl-INVALID_OPERATION))
+     (t
       (if (or (< size 0) (< read-offset 0) (< write-offset 0)
               (> (+ read-offset size) (nl-webgl--buffer-size from))
               (> (+ write-offset size) (nl-webgl--buffer-size to))
@@ -258,7 +261,7 @@ SIZE nil means the whole buffer, whatever it becomes."
           (nl-webgl--error gl nl-webgl-INVALID_VALUE)
         (nl-webgl2--write-bytes gl to write-offset
                                 (cl-subseq (nl-webgl--buffer-bytes from)
-                                           read-offset (+ read-offset size)))))))
+                                           read-offset (+ read-offset size))))))))
 
 (defun nl-webgl2--write-bytes (gl buffer offset bytes)
   "Store BYTES into BUFFER of GL at OFFSET."

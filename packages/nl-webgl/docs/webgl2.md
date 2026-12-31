@@ -44,3 +44,29 @@ is linked, never by a test per vertex or per pixel.
 - More than 4 colour attachments, more than 4 samples.
 - Anything the comparison of item 5 does not cover is not claimed as supported; the list of what is covered is
   kept at the end of this file.
+
+## Covered by the comparison with Chrome
+
+`tools/webgl-compare.sh` draws the programs of `test/apps2` in Chromium (SwiftShader) and here, each also
+antialiased, 64 by 64 pixels, with no pixel allowed to differ by more than 3; a run with red and blue
+exchanged must fail. Both pass on GNU Emacs and NeLisp. Supported means what is in these lines:
+
+- GLSL ES 3.00: `layout(location)` on attributes and two outputs, `uint` and bit operations, `flat`, `switch`,
+  arrays and `.length()`, `mat2x3` and `mat3x2`, `gl_VertexID`, `gl_InstanceID`, `textureSize`, `texelFetch`,
+  `textureLod`.
+- VAOs, `drawArraysInstanced`, `drawElementsInstanced`, `vertexAttribDivisor`, `vertexAttribIPointer`.
+- Uniform blocks (std140 with arrays, a matrix, a structure), `bindBufferBase`, `bindBufferRange`,
+  `uniformBlockBinding`, `getUniformIndices`, `getActiveUniforms`.
+- Textures: RGBA8, R8, RG8, RGB565, SRGB8_ALPHA8, RGBA16F, RGBA32F, R32F, RGBA8UI, R32I, DEPTH_COMPONENT24
+  (with and without comparison), `texStorage2D/3D`, `texImage3D`, `texSubImage3D`, 3D and 2D array textures,
+  `generateMipmap` of an array texture, sampler objects (filters and wraps).
+- Framebuffers: depth texture and renderbuffer attachments, `drawBuffers` with two colour buffers,
+  `clearBufferfv(COLOR)`, `readBuffer`, `blitFramebuffer` (same size or half the width, NEAREST),
+  4x multisampled renderbuffers and their resolve.
+- Primitive restart, `drawRangeElements`, `copyBufferSubData`, `getBufferSubData`.
+- Transform feedback of two varyings into separate buffers with `RASTERIZER_DISCARD`; `ANY_SAMPLES_PASSED`
+  queries and a fence sync.
+
+Not compared, so not claimed: shadow samplers other than 2D, cube maps in 3.00, the gradient and projective
+texture functions, `gl_FragDepth`, other formats, `INTERLEAVED_ATTRIBS`, `TRANSFORM_FEEDBACK_PRIMITIVES_WRITTEN`,
+`clearBuffer` of depth and integers, `invalidateFramebuffer`, `framebufferTextureLayer`, `copyTexSubImage3D`.

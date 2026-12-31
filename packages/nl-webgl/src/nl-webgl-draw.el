@@ -15,7 +15,8 @@
 ;;
 ;; Triangles are clipped exactly against the near and far planes; against the
 ;; sides only beyond a guard band, the pixels outside the viewport being
-;; dropped by the rasterizer.  Both give the same pixels.
+;; left out by the bounds given to the rasterizer.  Both give the same
+;; pixels.
 
 ;;; Code:
 
@@ -259,7 +260,7 @@ the same point."
       (nl-webgl--triangle st ax ay (* scale (+ near (* half-d (+ 1.0 (* (aref a 2) wa))))) wa a
                           bx by (* scale (+ near (* half-d (+ 1.0 (* (aref b 2) wb))))) wb b
                           cx cy (* scale (+ near (* half-d (+ 1.0 (* (aref c 2) wc))))) wc c
-                          (aref p 1) (aref p 6) (aref p 7) (aref p 8)))))
+                          (aref p 11) (aref p 6) (aref p 7) (aref p 8)))))
 
 (defun nl-webgl--draw-triangle (p a b c)
   "Clip and rasterize the triangle of vertex outputs A B C."
@@ -362,6 +363,16 @@ the same point."
                   (setq found t))))))))
     found))
 
+(defun nl-webgl--within-viewport (gl bounds)
+  "Return BOUNDS cut to the viewport of GL, where triangles end.
+Points and lines keep the whole of BOUNDS."
+  (let ((v (nl-webgl--context-viewport gl)))
+    (let ((x0 (max (nth 0 bounds) (aref v 0)))
+          (y0 (max (nth 1 bounds) (aref v 1))))
+      (list x0 y0
+            (max x0 (min (nth 2 bounds) (+ (aref v 0) (aref v 2))))
+            (max y0 (min (nth 3 bounds) (+ (aref v 1) (aref v 3))))))))
+
 (defun nl-webgl--pipeline (gl program target)
   "Build the pipeline vector for drawing with PROGRAM into TARGET."
   (let* ((nv (nl-webgl--program-nvaryings program))
@@ -410,7 +421,8 @@ the same point."
                  (cons (nl-webgl--context-poly-factor gl)
                        (nl-webgl--context-poly-units gl)))
             (nl-webgl--context-stencil-front gl)
-            (nl-webgl--context-stencil-back gl))))
+            (nl-webgl--context-stencil-back gl)
+            (nl-webgl--within-viewport gl (nl-webgl--bounds gl target)))))
 
 (defun nl-webgl--mode-p (mode)
   "Non-nil when MODE is a primitive type."

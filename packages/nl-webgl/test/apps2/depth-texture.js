@@ -1,0 +1,24 @@
+// Draw into a depth texture, then sample it, with and without comparison.
+var depth = gl.createTexture();
+gl.bindTexture(gl.TEXTURE_2D, depth);
+gl.texImage2D(gl.TEXTURE_2D, 0, gl.DEPTH_COMPONENT24, 32, 32, 0, gl.DEPTH_COMPONENT, gl.UNSIGNED_INT, null);
+nearest(gl.TEXTURE_2D);
+var fb = gl.createFramebuffer();
+gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, depth, 0);
+var p = program('layout(location = 0) in vec3 a; void main(){ gl_Position = vec4(a, 1.0); }', 'out vec4 color; void main(){ color = vec4(1.0); }');
+attribute(0, [-0.8, -0.8, -0.5, 0.8, -0.6, 0.0, -0.2, 0.9, 0.5, -0.7, 0.7, 0.2, 0.9, 0.6, 0.2, 0.2, -0.9, 0.2], 3);
+gl.viewport(0, 0, 32, 32);
+gl.enable(gl.DEPTH_TEST);
+gl.clear(gl.DEPTH_BUFFER_BIT);
+gl.drawArrays(gl.TRIANGLES, 0, 6);
+gl.disable(gl.DEPTH_TEST);
+gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+var q = full('uniform sampler2D s; void main(){ float d = texture(s, v).r; color = vec4(d, d * d, 1.0 - d, 1.0); }');
+gl.viewport(0, 0, canvas.width / 2, canvas.height);
+paint();
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_COMPARE_MODE, gl.COMPARE_REF_TO_TEXTURE);
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_COMPARE_FUNC, gl.LEQUAL);
+var r = full('precision highp sampler2DShadow; uniform sampler2DShadow s; void main(){ float a = texture(s, vec3(v, 0.3)); float b = texture(s, vec3(v, 0.7)); color = vec4(a, b, 0.5, 1.0); }');
+gl.viewport(canvas.width / 2, 0, canvas.width / 2, canvas.height);
+paint();

@@ -210,5 +210,6 @@ In JavaScript, =getContext('webgl2')= makes such a context only when =nl-webgl-e
 (set it before the canvas or the page is made); by default it answers null, so libraries keep to WebGL 1.
 =nl-canvas-host= follows the same variable and draws WebGL 2 on the CPU.
 
-It is not complete and not yet compared with a browser; =docs/webgl2.md= says what is left out.  It draws
+It is not complete.  =docs/webgl2.md= says what is left out and what the comparison with Chrome
+(=tools/webgl-compare.sh=, programs of =test/apps2=) covers; the rest is not claimed.  It draws
 on the CPU only (a back end set with =nl-webgl-set-backend= is not asked to draw).
