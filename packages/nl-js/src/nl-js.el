@@ -23,6 +23,7 @@
 (require 'nl-js-early)
 (require 'nl-js-intl)
 (require 'nl-js-reflect)
+(require 'nl-js-unit)
 
 (defvar nl-js-byte-compile (not (boundp 'nelisp-version))
   "Byte-compile generated code.
@@ -241,6 +242,14 @@ mostly fails on the size of their byte code.")
                                   (byte-compile (copy-tree form))
                                 (error nil))))
                (and (functionp compiled) compiled)))
+        ;; A function made from strings, say: no cache, no waiting.
+        (and (not nl-js-byte-compile)
+             ;; Scripts make such functions in the middle of an
+             ;; animation, so only a threshold of 1 compiles them.
+             nl-js-tier-threshold
+             (<= nl-js-tier-threshold 1)
+             (nl-js--tier-fits-p form)
+             (nl-js--tier-compile form))
         (eval (nl-js--reuse-names (nl-js--plain-form form)) t))))
 
 ;;;; Functions made from strings
@@ -311,7 +320,9 @@ mostly fails on the size of their byte code.")
 
 (defun nl-js-run (realm source)
   "Run SOURCE, a script, in REALM; return the value of its last expression."
-  (nl-js--enter realm (lambda () (funcall (nl-js--compile (nl-js--parse source)) nil))))
+  (unwind-protect
+      (nl-js--enter realm (lambda () (nl-js--load source nil nil)))
+    (nl-js--flush-programs)))
 
 ;;;; Modules
 
@@ -343,7 +354,7 @@ mostly fails on the size of their byte code.")
 
 (defun nl-js--load-module (source ns &optional url)
   (let ((nl-js--module-url url))
-    (funcall (nl-js--compile (nl-js--parse source t) t) ns)))
+    (nl-js--load source t ns)))
 
 (defun nl-js--forward (exports name from key)
   "Export as NAME in EXPORTS the live binding KEY of the namespace FROM."
@@ -364,14 +375,16 @@ mostly fails on the size of their byte code.")
   "Run SOURCE as a module in REALM and return its namespace object.
 URL names the module: its imports are resolved against it, and one that was
 loaded already is not run again."
-  (nl-js--enter realm (lambda ()
-                        (let ((found (and url (assoc url (nl-js-realm-modules realm))))
-                              (ns (nl-js--make nil 'Object)))
-                          (if found (cdr found)
-                            (when url
-                              (push (cons url ns) (nl-js-realm-modules realm)))
-                            (nl-js--load-module source ns url)
-                            ns)))))
+  (unwind-protect
+      (nl-js--enter realm (lambda ()
+                          (let ((found (and url (assoc url (nl-js-realm-modules realm))))
+                                (ns (nl-js--make nil 'Object)))
+                            (if found (cdr found)
+                              (when url
+                                (push (cons url ns) (nl-js-realm-modules realm)))
+                              (nl-js--load-module source ns url)
+                              ns))))
+    (nl-js--flush-programs)))
 
 ;;;; Conversions for the host
 

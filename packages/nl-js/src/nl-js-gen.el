@@ -19,6 +19,7 @@
 (defvar nl-js--targets nil "Jump targets: [LABELS BREAK CONT USED-BREAK USED-CONT LOOPP DEPTH CPSP].")
 (defvar nl-js--module-exports nil)
 (defvar nl-js--accumulated nil "Names the program appends to with +=.")
+(defvar nl-js--declared nil "Nil, or a list holding the globals declared.")
 
 (defun nl-js--find-accumulated (tree out)
   "Add to the list OUT the names that are targets of += in TREE."
@@ -45,6 +46,8 @@
         b))))
 
 (defun nl-js--declare-global (name kind &optional ready)
+  (when nl-js--declared
+    (push (cons name (intern (concat "g" (symbol-name kind)))) (car nl-js--declared)))
   (let ((b (vector name (nl-js--global-cell name)
                    (intern (concat "g" (symbol-name kind))) (or ready 0) nl-js--fnc nil nil)))
     (push (cons name b) (car nl-js--scopes))
@@ -481,9 +484,9 @@ SETTER is a function from a value form to a form."
                            collect s))))
     (`(tagged ,tag (tmpl ,cooked ,raw ,exprs))
      (let ((strings (make-symbol "strings")))
-       ;; One frozen strings object per call site and realm.
-       (set strings nil)
-       (nl-js--gen-call tag (cons `(lisp (or (symbol-value ',strings)
+       ;; One frozen strings object per call site and realm.  The symbol
+       ;; gets no value here: a program read from the cache has none.
+       (nl-js--gen-call tag (cons `(lisp (or (and (boundp ',strings) (symbol-value ',strings))
                                          (set ',strings (nl-js--template-object
                                                          ',(mapcar (lambda (s) (or s :undefined)) cooked) ',raw))))
                               exprs)
