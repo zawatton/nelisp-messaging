@@ -245,7 +245,8 @@ Signal `nl-canvas-host-error' when it cannot be read."
              :console (lambda (level text)
                         (let ((fn (nl-canvas-host-console host)))
                           (when fn (funcall fn level text))))
-             :clock (lambda () (+ epoch (floor (nl-canvas-host-time host))))
+             ;; The realm time is set for each timer, so Date agrees with it.
+             :clock (lambda () (+ epoch (floor (nl-js-realm-time (nl-canvas-host-realm host)))))
              :step-limit (or (plist-get options :step-limit) 100000000)
              :time-limit (or (plist-get options :time-limit) 60)
              :module-loader

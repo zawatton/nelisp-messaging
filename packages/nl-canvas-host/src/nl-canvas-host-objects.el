@@ -350,6 +350,18 @@
                                    (length radii)))
     (and ok radii)))
 
+(defun nl-canvas-host-objects--end-angle (a0 a1 ccw)
+  "End angle for an arc from A0 to A1, counterclockwise when CCW.
+The HTML standard draws the whole circle when the two angles differ by a
+multiple of a full turn against the direction of drawing; nl-canvas draws
+nothing then, so give it one full turn in the right direction."
+  (let* ((turn (* 2 float-pi))
+         (d (if ccw (- a1 a0) (- a0 a1))))
+    (if (and (> d 1e-9)
+             (let ((m (mod d turn))) (or (< m 1e-9) (> m (- turn 1e-9)))))
+        (if ccw (- a0 turn) (+ a0 turn))
+      a1)))
+
 (defun nl-canvas-host-objects-path-methods (proto get move line close quad bezier arc arc-to
                                                   ellipse rect round-rect)
   "Define the path methods on PROTO.
@@ -371,7 +383,9 @@ GET maps `this' to the target of the drawing functions MOVE ... ROUND-RECT."
        (when (and (nl-canvas-host--fin x) (nl-canvas-host--fin y) (nl-canvas-host--fin r)
                   (nl-canvas-host--fin a0) (nl-canvas-host--fin a1))
          (when (< r 0) (nl-canvas-host--index-error "The radius provided (%s) is negative." r))
-         (nl-canvas-host--guard (funcall arc target x y r a0 a1 (nl-js--truthy ccw)))))
+         (setq ccw (nl-js--truthy ccw))
+         (nl-canvas-host--guard
+           (funcall arc target x y r a0 (nl-canvas-host-objects--end-angle a0 a1 ccw) ccw))))
      :undefined))
   (nl-canvas-host--method
    proto "arcTo"
@@ -399,7 +413,10 @@ GET maps `this' to the target of the drawing functions MOVE ... ROUND-RECT."
                   (nl-canvas-host--fin a0) (nl-canvas-host--fin a1))
          (when (or (< rx 0) (< ry 0)) (nl-canvas-host--index-error "A radius provided is negative."))
          (nl-canvas-host--guard
-           (funcall ellipse target x y rx ry rotation a0 a1 (nl-js--truthy ccw)))))
+           (progn
+             (setq ccw (nl-js--truthy ccw))
+             (funcall ellipse target x y rx ry rotation a0
+                      (nl-canvas-host-objects--end-angle a0 a1 ccw) ccw)))))
      :undefined))
   (nl-canvas-host--method
    proto "roundRect"

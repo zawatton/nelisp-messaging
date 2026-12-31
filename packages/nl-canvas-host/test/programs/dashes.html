@@ -1,0 +1,11 @@
+<!DOCTYPE html>
+<!-- plan {"times":[0,160]} -->
+<body style="margin:0"><canvas id="c" width="200" height="160"></canvas>
+<script>
+const c=document.getElementById('c'),g=c.getContext('2d');
+let off=0;function f(){g.clearRect(0,0,200,160);g.setLineDash([12,6]);g.lineDashOffset=off++;g.lineWidth=3;g.strokeRect(10,10,80,50);
+g.setLineDash([2,4,10,4,6]);g.beginPath();g.moveTo(100,20);g.lineTo(190,20);g.lineTo(100,60);g.lineTo(190,60);g.stroke();g.setLineDash([]);
+['miter','round','bevel'].forEach((j,i)=>{g.lineJoin=j;g.lineWidth=10;g.beginPath();g.moveTo(20+i*60,130);g.lineTo(40+i*60,90);g.lineTo(60+i*60,130);g.stroke()});
+['butt','round','square'].forEach((k,i)=>{g.lineCap=k;g.beginPath();g.moveTo(20+i*60,148);g.lineTo(55+i*60,148);g.stroke()});g.lineCap='butt';g.lineJoin='miter';requestAnimationFrame(f)}
+f();
+</script></body>

@@ -1,0 +1,9 @@
+<!DOCTYPE html>
+<!-- plan {"times":[100,500]} -->
+<body style="margin:0"><canvas id="c" width="160" height="160"></canvas>
+<script>
+const c=document.getElementById('c'),g=c.getContext('2d');
+let a=0;function f(){a+=0.05;g.clearRect(0,0,160,160);g.save();g.beginPath();g.arc(80+30*Math.cos(a),80+30*Math.sin(a),45,0,7);g.clip();
+for(let i=0;i<8;i++)for(let j=0;j<8;j++){g.fillStyle=(i+j)%2?'#222':'#fa0';g.fillRect(i*20,j*20,20,20)}g.restore();
+g.strokeStyle='#08f';g.lineWidth=4;g.strokeRect(2,2,156,156);requestAnimationFrame(f)}requestAnimationFrame(f);
+</script></body>

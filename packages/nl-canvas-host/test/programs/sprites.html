@@ -1,0 +1,11 @@
+<!DOCTYPE html>
+<!-- plan {"times":[150,450]} -->
+<body style="margin:0"><canvas id="c" width="180" height="100"></canvas>
+<script>
+const c=document.getElementById('c'),g=c.getContext('2d');
+const s=document.createElement('canvas');s.width=96;s.height=24;const q=s.getContext('2d');
+for(let i=0;i<4;i++){q.fillStyle='#f77f00';q.beginPath();q.arc(12+i*24,10,7,0,7);q.fill();q.fillStyle='#003049';q.fillRect(6+i*24+i,17,4,6);q.fillRect(15+i*24-i,17,4,6)}
+const img=new Image();let n=0;img.onload=()=>{requestAnimationFrame(f)};img.src=s.toDataURL();
+function f(){n++;const k=Math.floor(n/6)%4;g.fillStyle='#eae2b7';g.fillRect(0,0,180,100);g.drawImage(img,k*24,0,24,24,10+n*2,10,24,24);g.drawImage(img,k*24,0,24,24,20+n,45,48,48);g.drawImage(img,4,70);
+g.save();g.translate(150,50);g.scale(-1,1);g.drawImage(img,0,0,24,24,-12,-12,24,24);g.restore();requestAnimationFrame(f)}
+</script></body>

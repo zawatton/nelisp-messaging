@@ -1,0 +1,10 @@
+<!DOCTYPE html>
+<!-- plan {"times":[250,750]} -->
+<body style="margin:0"><canvas id="c" width="200" height="200"></canvas>
+<script>
+const c=document.getElementById('c'),g=c.getContext('2d');
+function f(t){g.setTransform(1,0,0,1,0,0);g.fillStyle='#fff';g.fillRect(0,0,200,200);g.translate(100,100);g.rotate(t/700);
+for(let i=0;i<8;i++){g.save();g.rotate(i*Math.PI/4);g.translate(55,0);g.rotate(t/300);g.scale(1,0.6);g.fillStyle=`hsl(${i*45},80%,50%)`;g.fillRect(-14,-14,28,28);g.restore()}
+const m=g.getTransform();g.resetTransform();g.fillStyle='#000';g.fillRect(100+m.a*20,100+m.b*20,6,6);g.transform(1,0,0.3,1,0,0);g.fillRect(10,170,40,20);requestAnimationFrame(f)}
+requestAnimationFrame(f);
+</script></body>

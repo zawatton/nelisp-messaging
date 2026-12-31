@@ -1,0 +1,13 @@
+<!DOCTYPE html>
+<!-- plan {"times":[0],"tol":"text"} -->
+<body style="margin:0"><canvas id="c" width="300" height="200"></canvas>
+<script>
+const c=document.getElementById('c'),g=c.getContext('2d');
+g.fillStyle='#fff';g.fillRect(0,0,300,200);g.fillStyle='#222';g.font='14px NL';
+const words='The quick brown fox jumps over the lazy dog and keeps running until the evening comes around again'.split(' ');
+let line='',y=20;for(const w of words){const t=line?line+' '+w:w;if(g.measureText(t).width>200){g.fillText(line,10,y);y+=18;line=w}else line=t}g.fillText(line,10,y);
+g.strokeStyle='#f00';g.beginPath();g.moveTo(150.5,110);g.lineTo(150.5,195);g.stroke();
+['left','center','right'].forEach((a,i)=>{g.textAlign=a;g.fillText(a+' aligned',150,130+i*20)});
+g.textAlign='start';['top','middle','bottom'].forEach((b,i)=>{g.textBaseline=b;g.fillText(b,10+i*55,180)});
+g.textBaseline='alphabetic';g.lineWidth=1;g.strokeStyle='#04a';g.font='30px NL';g.strokeText('Outline',185,185);g.fillText('squeezed text here',215,40,80);
+</script></body>

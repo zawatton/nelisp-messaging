@@ -1,0 +1,10 @@
+<!DOCTYPE html>
+<!-- plan {"times":[100,400]} -->
+<body style="margin:0"><canvas id="c" width="160" height="120"></canvas>
+<script>
+const c=document.getElementById('c'),g=c.getContext('2d');
+const W=32,H=24;let a=new Uint8Array(W*H).map(()=>Math.random()<0.3?1:0);
+function f(){const b=new Uint8Array(W*H);for(let y=0;y<H;y++)for(let x=0;x<W;x++){let n=0;for(let j=-1;j<=1;j++)for(let i=-1;i<=1;i++)if(i||j)n+=a[((y+j+H)%H)*W+(x+i+W)%W];b[y*W+x]=(n===3||(n===2&&a[y*W+x]))?1:0}a=b;
+g.fillStyle='#fff';g.fillRect(0,0,160,120);g.fillStyle='#000';for(let i=0;i<W*H;i++)if(a[i])g.fillRect(i%W*5,Math.floor(i/W)*5,4,4);requestAnimationFrame(f)}
+requestAnimationFrame(f);
+</script></body>

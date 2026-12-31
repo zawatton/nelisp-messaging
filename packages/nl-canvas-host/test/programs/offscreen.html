@@ -1,0 +1,9 @@
+<!DOCTYPE html>
+<!-- plan {"times":[100]} -->
+<body style="margin:0"><canvas id="c" width="160" height="120"></canvas>
+<script>
+const c=document.getElementById('c'),g=c.getContext('2d');
+const o=new OffscreenCanvas(60,60),q=o.getContext('2d');q.fillStyle='#219ebc';q.beginPath();q.moveTo(30,2);q.lineTo(58,58);q.lineTo(2,58);q.fill();
+g.drawImage(o,5,5);g.filter='grayscale(1)';g.drawImage(o,70,5);g.filter='none';
+createImageBitmap(o).then(b=>{g.drawImage(b,0,0,60,60,5,70,45,45);g.drawImage(b,70,70,80,30)});
+</script></body>

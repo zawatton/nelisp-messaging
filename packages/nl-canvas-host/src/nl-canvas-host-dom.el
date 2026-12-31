@@ -242,8 +242,8 @@ prevented the default action."
     (nl-js--call-in
      (nl-canvas-host-realm host)
      (lambda ()
-       (let ((nl-canvas-host--current host)
-             (e (nl-canvas-host-dom--event type class)))
+       (let* ((nl-canvas-host--current host)
+              (e (nl-canvas-host-dom--event type class)))
          (nl-js--define e "timeStamp" (nl-canvas-host-time host) t t t)
          (while properties
            (nl-js--define e (pop properties) (pop properties) t t t))

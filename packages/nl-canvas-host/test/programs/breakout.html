@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<!-- plan {"times":[100,600,1200],"events":[[50,"keydown","ArrowRight"],[400,"keyup","ArrowRight"],[500,"keydown","ArrowLeft"],[900,"keyup","ArrowLeft"]]} -->
+<body style="margin:0"><canvas id="c" width="240" height="180"></canvas>
+<script>
+const c=document.getElementById('c'),g=c.getContext('2d');
+const keys={};addEventListener('keydown',e=>keys[e.key]=true);addEventListener('keyup',e=>keys[e.key]=false);
+const bricks=[];for(let r=0;r<4;r++)for(let i=0;i<8;i++)bricks.push({x:6+i*29,y:14+r*12,on:true,r});
+let bx=120,by=140,vx=2,vy=-2.5,px=100,score=0;
+function frame(){
+ if(keys.ArrowRight)px=Math.min(200,px+4);if(keys.ArrowLeft)px=Math.max(0,px-4);
+ bx+=vx;by+=vy;if(bx<4||bx>236)vx=-vx;if(by<4)vy=-vy;
+ if(by>160&&by<166&&bx>px&&bx<px+40)vy=-Math.abs(vy);
+ for(const b of bricks)if(b.on&&bx>b.x&&bx<b.x+26&&by>b.y&&by<b.y+9){b.on=false;vy=-vy;score++;break}
+ g.fillStyle='#111';g.fillRect(0,0,240,180);
+ const cols=['#e63946','#f4a261','#e9c46a','#2a9d8f'];
+ for(const b of bricks)if(b.on){g.fillStyle=cols[b.r];g.fillRect(b.x,b.y,26,9)}
+ g.fillStyle='#fff';g.fillRect(px,164,40,6);
+ g.beginPath();g.arc(bx,by,4,0,Math.PI*2);g.fill();
+ for(let i=0;i<score;i++)g.fillRect(4+i*5,174,3,4);
+ requestAnimationFrame(frame)}
+requestAnimationFrame(frame);
+</script></body>

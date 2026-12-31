@@ -137,11 +137,14 @@ Return (SIZE BOLD ITALIC FAMILIES CANONICAL), or nil when it is not valid."
                       nl-canvas-host-css--number
                       "\\)\\(px\\|pt\\|em\\|rem\\)\\(?:/[^ \t]+\\)?[ \t]+\\(.+\\)\\'")
               string))
-    (let* ((words (split-string (downcase (match-string 1 string)) "[ \t]+" t))
+    (let* ((prefix (match-string 1 string))
            (number (string-to-number (match-string 2 string)))
-           (unit (downcase (match-string 3 string)))
-           (families (nl-canvas-host-css--families (match-string 4 string)))
-           (size (pcase unit
+           (unit (match-string 3 string))
+           (rest (match-string 4 string))
+           ;; Splitting changes the match data, so it comes after the groups.
+           (words (split-string (downcase prefix) "[ \t]+" t))
+           (families (nl-canvas-host-css--families rest))
+           (size (pcase (downcase unit)
                    ("px" (float number))
                    ("pt" (/ (* number 4.0) 3))
                    ("em" (* number 10.0))

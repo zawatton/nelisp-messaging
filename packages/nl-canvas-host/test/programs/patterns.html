@@ -1,0 +1,11 @@
+<!DOCTYPE html>
+<!-- plan {"times":[0]} -->
+<body style="margin:0"><canvas id="c" width="200" height="150"></canvas>
+<script>
+const c=document.getElementById('c'),g=c.getContext('2d');
+const t=document.createElement('canvas');t.width=t.height=20;const q=t.getContext('2d');q.fillStyle='#ffb703';q.fillRect(0,0,20,20);q.fillStyle='#023047';q.fillRect(0,0,10,10);q.fillRect(10,10,10,10);
+g.fillStyle=g.createPattern(t,'repeat');g.fillRect(5,5,90,70);
+g.fillStyle=g.createPattern(t,'repeat-x');g.fillRect(105,5,90,70);
+const p=g.createPattern(t,'repeat');p.setTransform(new DOMMatrix([0.5,0,0,0.5,3,3]));g.fillStyle=p;g.beginPath();g.arc(50,115,30,0,7);g.fill();
+g.fillStyle=g.createPattern(t,'no-repeat');g.fillRect(0,0,200,150);
+</script></body>

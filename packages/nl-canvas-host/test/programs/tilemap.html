@@ -1,0 +1,13 @@
+<!DOCTYPE html>
+<!-- plan {"times":[0,500],"events":[[100,"keydown","d"],[200,"keydown","d"],[300,"keydown","s"]]} -->
+<body style="margin:0"><canvas id="c" width="192" height="160"></canvas>
+<script>
+const c=document.getElementById('c'),g=c.getContext('2d');
+const tiles=document.createElement('canvas');tiles.width=64;tiles.height=16;const t=tiles.getContext('2d');
+['#4a7c3a','#c2b280','#1d6fa5','#777777'].forEach((col,i)=>{t.fillStyle=col;t.fillRect(i*16,0,16,16);t.fillStyle='rgba(255,255,255,0.3)';t.fillRect(i*16+3,3,4,4);t.fillStyle='#000';t.fillRect(i*16+10,10,3,3)});
+const map=['333333333333','300000111003','300200110003','302220010003','300220010003','300000011103','300000000103','300011111103','300000000003','333333333333'];
+let px=2,py=1;addEventListener('keydown',e=>{if(e.key==='d')px++;if(e.key==='s')py++;draw()});
+function draw(){g.imageSmoothingEnabled=false;for(let y=0;y<10;y++)for(let x=0;x<12;x++)g.drawImage(tiles,+map[y][x]*16,0,16,16,x*16,y*16,16,16);
+ g.fillStyle='#e00';g.fillRect(px*16+4,py*16+2,8,12)}
+draw();
+</script></body>
