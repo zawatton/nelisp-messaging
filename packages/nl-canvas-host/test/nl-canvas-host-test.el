@@ -549,5 +549,16 @@ fetch('data:text/plain,h%C3%A9').then(r => r.text()).then(t => console.log(t, t.
                  '("p box 1 BODY" "p,B,SPAN" "true p,B,w null" "3px true"
                    "true [object Window]" "hé 2"))))
 
+;; PixiJS asks for the global before it asks a canvas for a context, and
+;; else draws in two dimensions without a word.
+(ert-deftest nl-canvas-host-webgl-global-before-any-context ()
+  (should (equal (nl-canvas-host-test--run
+                  "console.log(typeof WebGLRenderingContext, typeof window.WebGLRenderingContext);
+var gl = document.createElement('canvas').getContext('webgl', {stencil: true});
+console.log(gl instanceof WebGLRenderingContext, gl.getContextAttributes().stencil,
+  typeof gl.getExtension('WEBGL_lose_context'), typeof WebGL2RenderingContext)")
+                 '("function function" "true true object undefined"))))
+
 (provide 'nl-canvas-host-test)
+
 ;;; nl-canvas-host-test.el ends here

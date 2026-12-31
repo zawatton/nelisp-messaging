@@ -938,11 +938,14 @@ prevented the default action."
 (defun nl-canvas-host-dom--named (host name)
   "The JavaScript object of the element of the document of HOST with id NAME.
 Return nil when there is none."
+  (declare-function nl-canvas-host-webgl-global "nl-canvas-host-webgl")
   (let* ((node (and (not (equal name "")) (gethash name (nl-canvas-host-by-id host))))
          (p node) (n 0))
     (while (and p (not (eq p (nl-canvas-host-document host))) (< n 200))
       (setq p (nl-canvas-host-node-parent p) n (1+ n)))
-    (and p (equal (nl-canvas-host-node-id node) name) (nl-canvas-host-node-object node))))
+    (if (and p (equal (nl-canvas-host-node-id node) name))
+        (nl-canvas-host-node-object node)
+      (nl-canvas-host-webgl-global host name))))
 
 (defun nl-canvas-host-dom-install (host)
   "Define the DOM of HOST.  Its realm must be current."

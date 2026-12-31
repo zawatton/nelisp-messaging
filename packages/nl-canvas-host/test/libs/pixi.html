@@ -6,6 +6,7 @@
 <script>
 var app = new PIXI.Application({ view: document.getElementById('c'), width: 320, height: 240,
   forceCanvas: true, background: 0xeeeeee, antialias: true });
+if (app.renderer.type !== PIXI.RENDERER_TYPE.CANVAS) throw new Error('PixiJS did not use 2D');
 var g = new PIXI.Graphics();
 g.beginFill(0x2a9d8f); g.drawRect(20, 20, 100, 60); g.endFill();
 g.lineStyle(3, 0x000000); g.beginFill(0xe76f51); g.drawCircle(200, 70, 45); g.endFill();
