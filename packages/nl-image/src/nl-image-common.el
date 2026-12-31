@@ -22,7 +22,7 @@
 (defconst nl-image-default-max-frames 1000
   "Default largest number of frames of an animation.")
 
-(defconst nl-image-default-max-total-pixels (* 64 1024 1024)
+(defconst nl-image-default-max-total-pixels (* 32 1024 1024)
   "Default largest number of pixels of all frames together.")
 
 (defconst nl-image-default-max-work (* 512 1024 1024)

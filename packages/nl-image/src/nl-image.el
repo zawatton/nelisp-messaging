@@ -23,6 +23,7 @@
 (declare-function nl-image-webp-loop-count "nl-image-webp" (data))
 (declare-function nl-image-svg-size "nl-image-svg" (data))
 (declare-function nl-image-svg-decode "nl-image-svg" (data))
+(declare-function nl-canvas-compile "nl-canvas" ())
 
 (defun nl-image--svg-p (bytes)
   "Return non-nil when BYTES looks like an SVG document."
@@ -150,8 +151,11 @@ LIMITS are as for `nl-image-decode'."
 
 (defun nl-image-compile ()
   "Byte compile the decoders that are loaded as source.
-On NeLisp this makes them several times faster."
+Only the decoders already loaded are compiled; on NeLisp this makes them
+several times faster."
   (when (and (fboundp 'byte-compile) (require 'bytecomp nil t))
+    (when (fboundp 'nl-canvas-compile)
+      (nl-canvas-compile))
     (mapatoms
      (lambda (f)
        (when (and (fboundp f)

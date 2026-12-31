@@ -127,6 +127,15 @@
   (should (eq (nl-image-test--svg "<g id='s'><use href='#s'/></g>") 'limit))
   (should (eq (nl-image-test--svg (apply #'concat (make-list 200 "<g>"))) 'limit)))
 
+(ert-deftest nl-image-canvas-holds-the-picture ()
+  (require 'nl-image-canvas)
+  (let* ((p (nl-image-decode (nl-image-test--bytes 'gif-interlaced)))
+         (canvas (nl-image-canvas p))
+         (data (nl-canvas-image-data-data
+                (nl-canvas-get-image-data canvas 0 0 (nl-canvas-width canvas)
+                                          (nl-canvas-height canvas)))))
+    (should (equal data (nl-image-picture-data p)))))
+
 (ert-deftest nl-image-type-of-bytes ()
   (should (eq (nl-image-type (nl-image-test--bytes 'jpeg-420)) 'jpeg))
   (should (eq (nl-image-type "GIF89a......") 'gif))
