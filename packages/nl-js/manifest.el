@@ -1,1 +1,1 @@
-(:name "nl-js" :version "0.2.4" :requires ())
+(:name "nl-js" :version "0.2.5" :requires ())
