@@ -57,14 +57,69 @@
           ((car entry) (aset gs 0 (lambda () (funcall (car entry) value))))
           (t (aset gs 0 (lambda () (funcall (cdr entry) (lambda () (nl-js--gen-raise gs value)))))))))
 
-(defun nl-js--gen-delegate (gs iterator done)
-  "yield* over ITERATOR, then call DONE with its value."
-  (let ((step nil))
-    (setq step (lambda ()
-                 (let ((v (funcall (car iterator))))
-                   (if (eq v nl-js--done) (funcall done :undefined)
-                     (nl-js--gen-yield gs v (lambda () (nl-js--gen-received gs) (aset gs 0 step)) nil)))))
-    (funcall step)))
+(defun nl-js--gen-delegate (gs value async done)
+  "yield* over VALUE, then call DONE with the value the inner iterator returns.
+ASYNC says the delegating generator is asynchronous."
+  (let* ((method (and async (not (memq value '(:undefined :null)))
+                      (nl-js--get value nl-js--sym-async-iterator)))
+         (from-sync (and async (not (nl-js--functionp method))))
+         (plain (and (nl-js--array-iterable-p value) (or (not async) from-sync)))
+         (it nil) (next nil) (step nil) (handle nil) (suspend nil) (await nil))
+    (if plain
+        (setq next (car (nl-js--iterator value)))
+      (when (or (not async) from-sync)
+        (setq method (and (not (memq value '(:undefined :null)))
+                          (nl-js--get value nl-js--sym-iterator))))
+      (unless (nl-js--functionp method) (nl-js--type-error "value is not iterable"))
+      (setq it (funcall (nl-js--fnof method) value))
+      (unless (nl-js--objectp it) (nl-js--type-error "iterator is not an object"))
+      (setq next (nl-js--get it "next")))
+    ;; Suspend for an await inside the delegation, then call K with the value.
+    (setq await (lambda (v k)
+                  (nl-js--gen-yield gs v (lambda () (funcall k (nl-js--gen-received gs))) t)))
+    (setq suspend (lambda (v)
+                    (nl-js--gen-yield
+                     gs v
+                     (lambda ()
+                       (let ((mode (aref gs 2)) (sent (aref gs 1)))
+                         (aset gs 2 'next)
+                         (funcall step mode sent)))
+                     nil)))
+    (setq handle
+          (lambda (mode r)
+            (unless (nl-js--objectp r) (nl-js--type-error "iterator result is not an object"))
+            (let ((finished (nl-js--truthy (nl-js--get r "done")))
+                  (v (nl-js--get r "value")))
+              (let ((go (lambda (v)
+                          (cond ((not finished) (funcall suspend v))
+                                ((eq mode 'return) (nl-js--gen-return gs v))
+                                (t (funcall done v))))))
+                (if from-sync (funcall await v go) (funcall go v))))))
+    (setq step
+          (lambda (mode sent)
+            (cond
+             (plain
+              (cond ((eq mode 'return) (nl-js--gen-return gs sent))
+                    ((eq mode 'throw) (nl-js--type-error "iterator has no throw method"))
+                    (t (let ((v (funcall next)))
+                         (cond ((eq v nl-js--done) (funcall done :undefined))
+                               (from-sync (funcall await v suspend))
+                               (t (funcall suspend v)))))))
+             (t
+              (let ((fn (cond ((eq mode 'next) next)
+                              ((eq mode 'throw) (nl-js--get it "throw"))
+                              (t (nl-js--get it "return")))))
+                (cond
+                 ((nl-js--functionp fn)
+                  (let ((r (funcall (nl-js--fnof fn) it sent)))
+                    (if (and async (not from-sync))
+                        (funcall await r (lambda (r) (funcall handle mode r)))
+                      (funcall handle mode r))))
+                 ((eq mode 'return) (nl-js--gen-return gs sent))
+                 (t (let ((ret (nl-js--get it "return")))
+                      (when (nl-js--functionp ret) (funcall (nl-js--fnof ret) it))
+                      (nl-js--type-error "iterator has no throw method")))))))))
+    (funcall step 'next :undefined)))
 
 (defun nl-js--gen-run (gs mode value)
   "Resume GS until it yields or finishes."
@@ -176,8 +231,8 @@
                                    (funcall (aref then 4) v
                                             (nl-js--closure (nl-js--lambda (_ x) (funcall (car r) x)) "" 1)
                                             (nl-js--closure (nl-js--lambda (_ x) (funcall (cdr r) x)) "" 1))
-                                 ((nl-js-error error) (funcall (cdr r) (nl-js--exception err))))))))))
-                    ((nl-js-error error) (nl-js--settle p 'rejected (nl-js--exception err)))))))
+                                 ((nl-js-error error) (funcall (cdr r) (nl-js--exception err)))))))))
+                    ((nl-js-error error) (nl-js--settle p 'rejected (nl-js--exception err))))))))
           (lambda (v)
             (unless used
               (setq used t)
@@ -259,6 +314,12 @@
                 ((aref gs 6)
                  (nl-js--reaction (nl-js--resolved (aref gs 5))
                                   (lambda (state v) (nl-js--agen-step d (if (eq state 'fulfilled) 'next 'throw) v r))))
+                ((and (nl-js--objectp (aref gs 5)) (nl-js--functionp (nl-js--get (aref gs 5) "then")))
+                 ;; `yield' in an async generator awaits its operand.
+                 (nl-js--reaction (nl-js--resolved (aref gs 5))
+                                  (lambda (state v)
+                                    (if (eq state 'fulfilled) (nl-js--agen-settle d r 'yield v)
+                                      (nl-js--agen-step d 'throw v r)))))
                 (t (nl-js--agen-settle d r 'yield (aref gs 5)))))
       ((nl-js-error error) (aset gs 8 t) (nl-js--agen-settle d r 'throw (nl-js--exception err))))))
 
@@ -324,39 +385,72 @@
     (dolist (kind '("all" "allSettled" "any" "race"))
       (nl-js--builtin ctor kind (nl-js--lambda (_ items) (nl-js--combine kind items)) 1))))
 
+(defun nl-js--combine-one (kind r values left index finish)
+  "The reaction of element INDEX in a promise combinator of KIND."
+  (lambda (state v)
+    (let ((ok (eq state 'fulfilled)) (store :undefined) (count t))
+      (cond ((equal kind "race") (setq count nil) (funcall (if ok (car r) (cdr r)) v))
+            ((equal kind "all") (if ok (setq store v) (setq count nil) (funcall (cdr r) v)))
+            ((equal kind "any") (if ok (progn (setq count nil) (funcall (car r) v)) (setq store v)))
+            (t (setq store (nl-js--obj "status" (symbol-name state) (if ok "value" "reason") v))))
+      (when count
+        (aset values index store)
+        (aset left 0 (1- (aref left 0)))
+        (when (= (aref left 0) 0) (funcall finish))))))
+
+(defun nl-js--combine-finish (kind r values)
+  (lambda ()
+    (cond ((equal kind "any")
+           (let ((e (nl-js--make-error "AggregateError" "All promises were rejected")))
+             (nl-js--define e "errors" (nl-js--array (append values nil)) t nil t)
+             (funcall (cdr r) e)))
+          ((not (equal kind "race")) (funcall (car r) (nl-js--array (append values nil)))))))
+
 (defun nl-js--combine (kind items)
   (let* ((p (nl-js--new-promise))
          (r (nl-js--resolvers p)))
     (condition-case err
         (let* ((list (nl-js--iterate-list items))
-               (left (length list))
-               (values (make-vector left :undefined))
-               (i 0)
-               (finish (lambda ()
-                         (cond ((equal kind "any")
-                                (let ((e (nl-js--make-error "AggregateError" "All promises were rejected")))
-                                  (nl-js--define e "errors" (nl-js--array (append values nil)) t nil t)
-                                  (funcall (cdr r) e)))
-                               ((not (equal kind "race")) (funcall (car r) (nl-js--array (append values nil))))))))
-          (when (= left 0) (funcall finish))
+               (count (length list))
+               ;; Shared with the reactions in cells: the byte compiler of
+               ;; NeLisp loses a captured variable that one of them assigns.
+               (left (vector count))
+               (values (make-vector count :undefined))
+               (finish (nl-js--combine-finish kind r values))
+               (i 0))
+          (when (= count 0) (funcall finish))
           (dolist (item list)
-            (let ((index i))
-              (nl-js--reaction
-               (nl-js--resolved item)
-               (lambda (state v)
-                 (let ((ok (eq state 'fulfilled)) (store :undefined) (count t))
-                   (cond ((equal kind "race") (setq count nil) (funcall (if ok (car r) (cdr r)) v))
-                         ((equal kind "all") (if ok (setq store v) (setq count nil) (funcall (cdr r) v)))
-                         ((equal kind "any") (if ok (progn (setq count nil) (funcall (car r) v)) (setq store v)))
-                         (t (setq store (nl-js--obj "status" state))
-                            (setq store (nl-js--obj "status" (symbol-name state) (if ok "value" "reason") v))))
-                   (when count
-                     (aset values index store)
-                     (setq left (1- left))
-                     (when (= left 0) (funcall finish)))))))
+            (nl-js--reaction (nl-js--resolved item)
+                             (nl-js--combine-one kind r values left i finish))
             (setq i (1+ i))))
       ((nl-js-error error) (funcall (cdr r) (nl-js--exception err))))
     p))
+
+(defun nl-js--iter-done-p (result)
+  (unless (nl-js--objectp result) (nl-js--type-error "iterator result is not an object"))
+  (nl-js--truthy (nl-js--get result "done")))
+
+(defun nl-js--async-iterator (v)
+  "The function returning what `for await' awaits for each step over V."
+  (let ((m (and (not (memq v '(:undefined :null))) (nl-js--get v nl-js--sym-async-iterator))))
+    (if (nl-js--functionp m)
+        (let* ((it (funcall (aref m 4) v))
+               (next (progn (unless (nl-js--objectp it) (nl-js--type-error "iterator is not an object"))
+                            (nl-js--get it "next"))))
+          (lambda () (funcall (nl-js--fnof next) it)))
+      (let ((next (car (nl-js--iterator v))))
+        (lambda ()
+          (let ((value (funcall next)))
+            (if (eq value nl-js--done) (nl-js--iter-result :undefined t)
+              (let* ((p (nl-js--new-promise))
+                     (r (nl-js--resolvers p)))
+                (nl-js--reaction (nl-js--resolved value) (nl-js--async-wrap r))
+                p))))))))
+
+(defun nl-js--async-wrap (r)
+  (lambda (state v)
+    (if (eq state 'fulfilled) (funcall (car r) (nl-js--iter-result v nil))
+      (funcall (cdr r) v))))
 
 (provide 'nl-js-async)
 ;;; nl-js-async.el ends here
