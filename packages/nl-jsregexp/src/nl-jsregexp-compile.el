@@ -388,7 +388,7 @@ Under the i flag they are in canonical case."
           (push (cons 'seq (copy-sequence s)) alternatives)
         (setq empty t)))
     ;; The single characters come after the longer strings.
-    (push (list 'set nil (nl-jsregexp--chars-only (nth 2 node))) alternatives)
+    (push (list 'vset nil (nl-jsregexp--chars-only (nth 2 node))) alternatives)
     (when empty (push (list 'seq) alternatives))
     (cons 'alt (nreverse alternatives))))
 

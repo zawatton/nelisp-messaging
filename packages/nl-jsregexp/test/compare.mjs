@@ -209,6 +209,9 @@ for (let i = 0; i < Number(countText); i++) {
 }
 
 // ---- node ---------------------------------------------------------------
+let quirks = 0;
+const insidePair = (s, i) => i > 0 && i < s.length &&
+  (s.charCodeAt(i) & 0xfc00) === 0xdc00 && (s.charCodeAt(i - 1) & 0xfc00) === 0xd800;
 const units = s => Array.from({ length: s.length }, (_, i) => s.charCodeAt(i));
 const pairs = i => (i ? `${i[0]},${i[1]}` : '-');
 
@@ -225,7 +228,19 @@ function run([pattern, flags, s, start]) {
   if (!/[gy]/.test(all)) all += 'g';
   re = new RegExp(pattern, all);
   re.lastIndex = start;
-  const m = re.exec(s);
+  let m = re.exec(s);
+  if (m && /[uv]/.test(flags) && insidePair(s, m.index) && !(m.index === start)) {
+    // V8 tries positions inside a surrogate pair for patterns such as \B;
+    // ECMA-262 AdvanceStringIndex never does.  Search as the standard says,
+    // with node's matcher held to one position at a time.
+    quirks++;
+    const sticky = new RegExp(pattern, all.replace(/[gy]/g, '') + 'y');
+    let p = insidePair(s, start) ? start - 1 : start;
+    for (m = null; !m && p <= s.length; p += s.codePointAt(p) > 0xffff ? 2 : 1) {
+      sticky.lastIndex = p;
+      m = sticky.exec(s);
+    }
+  }
   if (!m) return 'null';
   let out = 'M ' + m.indices.map(pairs).join(' ');
   for (const [name, v] of Object.entries(m.indices.groups || {}))
@@ -249,4 +264,5 @@ files.forEach((f, j) => {
 writeFileSync(`${outdir}/index.json`, JSON.stringify(cases));
 console.log(`node ${process.version}: ${cases.length} cases (${listed.length} listed), ` +
   `${files.reduce((n, f) => n + f.expected.filter(l => / E$/.test(l)).length, 0)} syntax errors, ` +
-  `${files.reduce((n, f) => n + f.expected.filter(l => / M /.test(l)).length, 0)} matches`);
+  `${files.reduce((n, f) => n + f.expected.filter(l => / M /.test(l)).length, 0)} matches, ` +
+  `${quirks} searched as ECMA-262 instead of V8`);
