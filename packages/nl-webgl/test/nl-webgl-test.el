@@ -733,6 +733,7 @@ DEPTH-FUNC OPAQUE)."
 
 ;; tools/test.sh runs one file of a package: the others are loaded from it.
 (load (concat (file-name-directory load-file-name) "nl-webgl-glsl-test.el") nil t)
+(load (concat (file-name-directory load-file-name) "nl-webgl-js-test.el") nil t)
 
 (provide 'nl-webgl-test)
 ;;; nl-webgl-test.el ends here

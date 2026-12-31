@@ -120,3 +120,19 @@ What nl-glsl does not give, and what is done instead:
   or explicit level, 0 without one;
 - derivatives come from a hook only: a fragment shader that uses them runs three times per fragment (next pixel
   right, next pixel up, the pixel), so they are forward differences, not those of 2x2 quads.
+
+* JavaScript
+
+#+begin_src elisp
+(require 'nl-webgl-js)
+(setq realm (nl-js-make-realm) canvas (nl-webgl-js-canvas realm "canvas" 300 150))
+(nl-webgl-js-document canvas)          ; document.getElementById gives the canvas
+(nl-js-run realm "var gl = canvas.getContext('webgl'); /* ... */")
+(nl-webgl-pixels (nl-webgl-js-context canvas))
+#+end_src
+
+Extensions: =OES_element_index_uint= and =OES_standard_derivatives=.  =OES_texture_float= is not there (textures
+are stored as bytes).  The drawing buffer keeps the size the canvas has at the first =getContext=.  There is no
+=Image= and no 2D canvas: a texture comes from a typed array or from an object with =width=, =height= and =data=.
+On a NeLisp without a byte compiler this file turns =nl-js-byte-compile= off (nl-js takes a bound =byte-compile=
+to mean a working one).

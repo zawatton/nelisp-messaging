@@ -129,6 +129,7 @@
   "A WebGL 1 rendering context."
   width height attributes color depth stencil
   (spans nil)
+  (extensions nil)
   (errors nil)
   cull blend depth-test stencil-test scissor-test (dither t) offset-fill a2c sample-cov
   viewport scissor clear-color (clear-depth 1.0) (clear-stencil 0)
@@ -541,10 +542,24 @@ are cleared afterwards, as a browser does after compositing."
       (progn (setf (nl-webgl--context-line-width gl) width) nil)
     (nl-webgl--error gl nl-webgl-INVALID_VALUE)))
 
+(defconst nl-webgl-extensions '("OES_element_index_uint" "OES_standard_derivatives")
+  "The extensions a context can enable.")
+
+(defun nl-webgl-enable-extension (gl name)
+  "Enable the extension NAME of GL.  Return nil when there is no such one."
+  (nl-webgl--check gl)
+  (when (member name nl-webgl-extensions)
+    (unless (member name (nl-webgl--context-extensions gl))
+      (push name (nl-webgl--context-extensions gl)))
+    t))
+
 (defun nl-webgl-hint (gl target mode)
   "Record the hint MODE for TARGET."
   (nl-webgl--check gl)
-  (if (and (eql target nl-webgl-GENERATE_MIPMAP_HINT)
+  (if (and (or (eql target nl-webgl-GENERATE_MIPMAP_HINT)
+               ;; FRAGMENT_SHADER_DERIVATIVE_HINT_OES
+               (and (eql target #x8B8B)
+                    (member "OES_standard_derivatives" (nl-webgl--context-extensions gl))))
            (memql mode (list nl-webgl-FASTEST nl-webgl-NICEST nl-webgl-DONT_CARE)))
       (progn (setf (nl-webgl--context-mipmap-hint gl) mode) nil)
     (nl-webgl--error gl nl-webgl-INVALID_ENUM)))

@@ -449,7 +449,9 @@ the same point."
   (let ((buffer (nl-webgl--context-element-buffer gl)))
     (cond
      ((not (nl-webgl--mode-p mode)) (nl-webgl--error gl nl-webgl-INVALID_ENUM))
-     ((not (memql type (list nl-webgl-UNSIGNED_BYTE nl-webgl-UNSIGNED_SHORT)))
+     ((not (or (memql type (list nl-webgl-UNSIGNED_BYTE nl-webgl-UNSIGNED_SHORT))
+               (and (eql type nl-webgl-UNSIGNED_INT)
+                    (member "OES_element_index_uint" (nl-webgl--context-extensions gl)))))
       (nl-webgl--error gl nl-webgl-INVALID_ENUM))
      ((or (< count 0) (< offset 0)) (nl-webgl--error gl nl-webgl-INVALID_VALUE))
      ((not buffer) (nl-webgl--error gl nl-webgl-INVALID_OPERATION))
@@ -466,6 +468,9 @@ the same point."
           (while (< i count)
             (setq max-index (max max-index (aref indices (+ first i)))
                   i (1+ i)))
+          ;; The vertex cache has one place per index.
+          (unless (< max-index nl-webgl--max-vertices)
+            (nl-webgl--fail "index too large"))
           (nl-webgl--run gl mode indices first count max-index)))))
   nil)
 
