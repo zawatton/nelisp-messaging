@@ -10,6 +10,8 @@ Done (stage 3): [[file:packages/nl-schedule/README.org][nl-schedule]], [[file:pa
 Added: [[file:packages/nl-canvas/README.org][nl-canvas]] (2D drawing and PNG, new code).
 Added: [[file:packages/nl-js/README.org][nl-js]] (JavaScript engine, new code).
 Added: [[file:packages/nl-image/README.org][nl-image]] (JPEG, GIF, WebP and SVG pictures, new code).
+Added: [[file:packages/nl-jsregexp/README.org][nl-jsregexp]] (JavaScript's regular expressions),
+[[file:packages/nl-glsl/README.org][nl-glsl]] (shaders of WebGL), [[file:packages/nl-webgl/README.org][nl-webgl]] (WebGL 1 drawn by the CPU).
 nl-mcp is not written, see DESIGN.  Licence: GPL-3.0-or-later (LICENSE).
 
 * Checks
