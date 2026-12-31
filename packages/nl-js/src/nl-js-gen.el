@@ -160,7 +160,9 @@ Return the bindings that start in the temporal dead zone."
 
 (defun nl-js--read-binding (b pos)
   (let* ((kind (aref b 2))
-         (v (if (memq kind '(gvar glet gconst gclass gfn)) `(symbol-value ',(aref b 1)) (aref b 1))))
+         (v (cond ((memq kind '(gvar glet gconst gclass gfn)) `(symbol-value ',(aref b 1)))
+                  ((eq kind 'import) `(nl-js--get ,(aref b 1) ,(aref b 3)))
+                  (t (aref b 1)))))
     (when (aref b 6) (setq v `(nl-js--sread ,v)))
     (if (nl-js--needs-tdz b pos) `(nl-js--tdz ,v ,(aref b 0)) v)))
 
@@ -188,7 +190,7 @@ Return the bindings that start in the temporal dead zone."
 (defun nl-js--id-write (name pos value)
   "Form assigning VALUE (a form) to identifier NAME."
   (let ((b (nl-js--lookup name)))
-    (cond ((and b (memq (aref b 2) '(const gconst)))
+    (cond ((and b (memq (aref b 2) '(const gconst import)))
            `(progn ,(nl-js--read-binding b pos) (nl-js--const-assign ,value)))
           (b (if (nl-js--needs-tdz b pos)
                  (let ((v (make-symbol "v")))
@@ -282,6 +284,7 @@ SETTER is a function from a value form to a form."
 
 (defun nl-js--named (node name)
   "Compile NODE, naming it NAME when it is an anonymous function."
+  (when (equal name "*default*") (setq name "default"))
   (cond ((not (nl-js--anonymous node)) (nl-js--expr node))
         ((eq (car node) 'fn) (nl-js--compile-fn (cadr node) name))
         (t `(nl-js--set-name ,(nl-js--expr node) ,name))))
@@ -800,7 +803,10 @@ SETTER is a function from a value form to a form."
        `(let ((,m (nl-js--import-module ,source)))
           (ignore ,m)
           ,@(cl-loop for (imported . local) in specs
-                     append (nl-js--bind local (if (equal imported "*") m `(nl-js--get ,m ,imported)))))))
+                     for b = (nl-js--lookup (cadr local))
+                     append (cond ((and b (eq (aref b 2) 'import)) `((setq ,(aref b 1) ,m)))
+                                  (t (nl-js--bind local (if (equal imported "*") m
+                                                          `(nl-js--get ,m ,imported)))))))))
     (`(export ,specs ,decl ,source)
      (unless nl-js--module-exports (nl-js--syntax-error "Unexpected token 'export'"))
      (if source
@@ -1370,7 +1376,11 @@ With MODULE, the lambda takes the export namespace object."
           (nl-js--declare-lexical body)
           (dolist (s body)
             (when (eq (car s) 'import)
-              (dolist (spec (nth 1 s)) (nl-js--declare (cadr (cdr spec)) 'var))))
+              (dolist (spec (nth 1 s))
+                (if (equal (car spec) "*") (nl-js--declare (cadr (cdr spec)) 'var)
+                  ;; The binding holds the namespace; reading it looks the
+                  ;; name up there, so exports stay live.
+                  (aset (nl-js--declare (cadr (cdr spec)) 'import) 3 (car spec))))))
           (setq lets (mapcar (lambda (b) (list (aref (cdr b) 1)
                                                (if (memq (aref (cdr b) 2) '(var fn)) :undefined :tdz)))
                              (car nl-js--scopes))))

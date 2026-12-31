@@ -176,7 +176,9 @@ An uncaught exception signals `nl-js-uncaught' with (DESCRIPTION VALUE)."
 (defun nl-js--compile (tree &optional module)
   (let ((form (nl-js--compile-program (nl-js--early tree) module)))
     (if (and nl-js-byte-compile (fboundp 'byte-compile))
-        (let ((byte-compile-warnings nil))
+        (let ((byte-compile-warnings nil)
+              ;; The host may call from dynamically bound code.
+              (lexical-binding t))
           (byte-compile form))
       (eval form t))))
 
@@ -185,6 +187,12 @@ An uncaught exception signals `nl-js-uncaught' with (DESCRIPTION VALUE)."
   (nl-js--enter realm (lambda () (funcall (nl-js--compile (nl-js--parse source)) nil))))
 
 ;;;; Modules
+
+(defun nl-js--import-meta ()
+  "The `import.meta' object; `url' is a stand-in, sources come from the host."
+  (let ((o (nl-js--new-object)))
+    (nl-js--define o "url" "file:///module.mjs" t t t)
+    o))
 
 (defun nl-js--import-module (specifier)
   (let ((found (assoc specifier (nl-js-realm-modules nl-js--realm))))
@@ -199,9 +207,20 @@ An uncaught exception signals `nl-js-uncaught' with (DESCRIPTION VALUE)."
 (defun nl-js--load-module (source ns)
   (funcall (nl-js--compile (nl-js--parse source t) t) ns))
 
+(defun nl-js--forward (exports name from key)
+  "Export as NAME in EXPORTS the live binding KEY of the namespace FROM."
+  (nl-js--define-accessor exports name
+                          (nl-js--closure (lambda (&rest _) (nl-js--get from key)) "" 0)
+                          nil t))
+
 (defun nl-js--reexport (exports from specs)
   (dolist (s specs)
-    (nl-js--define exports (cdr s) (nl-js--get from (car s)) t t t)))
+    (cond ((not (equal (car s) "*")) (nl-js--forward exports (cdr s) from (car s)))
+          ((cdr s) (nl-js--define exports (cdr s) from t t t))
+          (t (dolist (k (nl-js--own-keys from))
+               (when (and (stringp k) (not (equal k "default"))
+                          (eq (nl-js--own exports k) nl-js--absent))
+                 (nl-js--forward exports k from k)))))))
 
 (defun nl-js-run-module (realm source)
   "Run SOURCE as a module in REALM and return its namespace object."

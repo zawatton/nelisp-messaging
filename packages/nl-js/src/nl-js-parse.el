@@ -27,6 +27,7 @@
 (defvar nl-js--in-gen nil)
 (defvar nl-js--in-async nil)
 (defvar nl-js--in-params nil "Non-nil while parameters are read.")
+(defvar nl-js--module nil "Non-nil while a module is parsed.")
 (defvar nl-js--marks nil
   "Table of nodes written in parentheses or ending in a comma after a rest.")
 
@@ -495,6 +496,10 @@
         ((and (equal v "async") (nl-js--is "function" 1) (not (aref (nl-js--peek-tok 1) 4)))
          (nl-js--advance) (nl-js--function-expr t nil))
         ((equal v "class") (nl-js--class nil))
+        ((and (equal v "import") (nl-js--is "." 1) (nl-js--is "meta" 2))
+         (unless nl-js--module (nl-js--syntax-error "Cannot use 'import.meta' outside a module"))
+         (nl-js--advance) (nl-js--advance) (nl-js--advance)
+         (list 'lisp '(nl-js--import-meta)))
         (t (nl-js--advance) (list 'id (nl-js--check-binding v) (aref tok 2)))))
       ('punct
        (nl-js--advance)
@@ -689,16 +694,40 @@
     (nl-js--semicolon)
     (list 'import (nreverse specs) source)))
 
+(defun nl-js--export-default ()
+  "The rest of `export default'."
+  (let ((named (or (and (nl-js--is "function") (eq (aref (nl-js--peek-tok 1) 0) 'id))
+                   (and (nl-js--is "function") (nl-js--is "*" 1) (eq (aref (nl-js--peek-tok 2) 0) 'id))
+                   (and (nl-js--is "async") (nl-js--is "function" 1) (eq (aref (nl-js--peek-tok 2) 0) 'id))
+                   (and (nl-js--is "class") (eq (aref (nl-js--peek-tok 1) 0) 'id) (not (nl-js--is "extends" 1))))))
+    (if named
+        (let* ((decl (nl-js--statement t))
+               (name (plist-get (cadr decl) :name)))
+          (list 'export (list (cons name "default")) decl nil))
+      (let ((value (nl-js--assign-expr)))
+        (nl-js--semicolon)
+        (list 'export '(("*default*" . "default"))
+              (list 'var 'const (list (cons '(id "*default*" 0) value)) 0)
+              nil)))))
+
+(defun nl-js--export-name ()
+  (let ((tok (nl-js--advance)))
+    (unless (memq (aref tok 0) '(id escid str))
+      (setq nl-js--i (1- nl-js--i))
+      (nl-js--unexpected))
+    (aref tok 1)))
+
 (defun nl-js--export ()
-  "Return (export ((LOCAL . EXPORTED)...) DECLARATION SOURCE)."
+  "Return (export ((LOCAL . EXPORTED)...) DECLARATION SOURCE).
+A LOCAL of * with a SOURCE is every export, or the namespace when EXPORTED."
   (cond
-   ((nl-js--eat "default")
-    (let (decl)
-      (cond ((or (nl-js--is "function") (nl-js--is "class") (nl-js--is "async"))
-             (setq decl (list 'var 'const (list (cons '(id "*default*" 0) (nl-js--assign-expr))) 0)))
-            (t (setq decl (list 'var 'const (list (cons '(id "*default*" 0) (nl-js--assign-expr))) 0))))
-      (nl-js--semicolon)
-      (list 'export '(("*default*" . "default")) decl nil)))
+   ((nl-js--eat "default") (nl-js--export-default))
+   ((nl-js--eat "*")
+    (let ((as (and (nl-js--eat "as") (nl-js--export-name))))
+      (nl-js--expect "from")
+      (let ((source (nl-js--module-string)))
+        (nl-js--semicolon)
+        (list 'export (list (cons "*" as)) nil source))))
    ((nl-js--eat "{")
     (let (specs source)
       (while (not (nl-js--eat "}"))
@@ -723,6 +752,7 @@
          (nl-js--strict (or module (nl-js--directive-strict)))
          (nl-js--in-gen nil)
          (nl-js--in-async module)
+         (nl-js--module module)
          (nl-js--no-in nil)
          (nl-js--in-params nil)
          (nl-js--marks (make-hash-table :test 'eq))
