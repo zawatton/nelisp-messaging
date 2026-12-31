@@ -1,0 +1,95 @@
+#+title: nl-webgl
+
+The state machine and rasterizer of WebGL 1 for NeLisp and GNU Emacs, on the CPU and in Lisp only: no FFI, no external
+program.  It draws into the pixel vector of an nl-canvas style picture (=#xRRGGBBAA= fixnums, row 0 at the top).  It is
+the reference for a GPU version and the fallback where there is none.  It compiles no GLSL: a program is a pair of Lisp
+functions (a shader compiler builds the same object).
+
+* Use
+#+begin_src elisp
+(require 'nl-webgl)
+(nl-webgl-compile)                                   ; once, see Speed
+(let* ((gl (nl-webgl-create-context 64 64))
+       (program (nl-webgl-program gl
+                 :attributes (list (list "position" nl-webgl-FLOAT_VEC2))
+                 :uniforms (list (list "color" nl-webgl-FLOAT_VEC4))
+                 :vertex (lambda (_u a out _env)
+                           (aset out 0 (aref a 0)) (aset out 1 (aref a 1)))
+                 :fragment (lambda (u _v out _env)
+                             (dotimes (i 4) (aset out i (aref u i)))
+                             t)))
+       (buffer (nl-webgl-create-buffer gl)))
+  (nl-webgl-bind-buffer gl nl-webgl-ARRAY_BUFFER buffer)
+  (nl-webgl-buffer-data gl nl-webgl-ARRAY_BUFFER (nl-webgl-float32-array '(-1 -1 1 -1 0 1)) nl-webgl-STATIC_DRAW)
+  (nl-webgl-enable-vertex-attrib-array gl 0)
+  (nl-webgl-vertex-attrib-pointer gl 0 2 nl-webgl-FLOAT nil 0 0)
+  (nl-webgl-use-program gl program)
+  (nl-webgl-uniform4f gl (nl-webgl-get-uniform-location gl program "color") 1 0 0 1)
+  (nl-webgl-draw-arrays gl nl-webgl-TRIANGLES 0 3)
+  (nl-webgl-present gl))                             ; a straight alpha picture
+#+end_src
+
+* API
+- Functions are named after the methods of =WebGLRenderingContext= (=drawArrays= is =nl-webgl-draw-arrays=,
+  =texImage2D= is =nl-webgl-tex-image-2d=), the context first.  Constants keep the names and numbers of the
+  specification: =nl-webgl-TRIANGLES=.  Booleans are =t= / =nil=, =null= is =nil=.
+- =nl-webgl-create-context WIDTH HEIGHT [ATTRIBUTES]=: =:alpha :depth :stencil :premultiplied-alpha
+  :preserve-drawing-buffer :antialias= (accepted, always reported off).
+- Typed arrays: =nl-webgl-float32-array=, =-uint8-=, =-int8-=, =-uint16-=, =-int16-=, =-uint32-=, =-int32-array= of a
+  length, list or vector.  Buffer data may also be a unibyte string.
+- =tex-image-2d= takes =width height border format type pixels=, or =format type (nl-webgl-image W H VECTOR)= for a
+  picture such as the pixels of an nl-canvas canvas.
+- =nl-webgl-pixels= is the live drawing buffer (premultiplied, unless asked otherwise); =nl-webgl-present= returns a
+  straight alpha copy and clears the buffer unless it is preserved; =read-pixels= counts rows from the bottom.
+- =nl-webgl-get-error= returns the codes of the specification.  A wrong Lisp type, or work beyond a limit, signals
+  =nl-webgl-error=.
+
+* Programs
+=(nl-webgl-program GL :attributes ((NAME TYPE)...) :uniforms ((NAME TYPE [SIZE])...) :varyings COUNT-OR-((NAME TYPE)...)
+:vertex F :fragment F)=
+
+| function                     | does                                                                          |
+|------------------------------+-------------------------------------------------------------------------------|
+| =(vertex U ATTRIBS OUT ENV)= | fills OUT =[x y z w point-size v0 v1 ...]=                                    |
+| =(fragment U V OUT ENV)=     | fills OUT =[r g b a]= from the varyings V; returns nil to discard             |
+
+- U: every uniform in declaration order, components * size slots, no padding, matrices column-major; floats for float
+  types, integers for int, bool and sampler.  =nl-webgl-uniform-offset PROGRAM NAME=.
+- ATTRIBS: four floats per attribute column in declaration order, whatever the bound locations; missing ones 0 0 0 1.
+- OUT, V and ENV are reused; do not keep them.
+- =nl-webgl-frag-coord-x= =-y= =-z= =-w=, =-front-facing=, =-point-coord-x= =-y= read ENV.
+- Textures: =nl-webgl-texture2d ENV UNIT S T OUT AT [LOD]= and =nl-webgl-texture-cube ENV UNIT X Y Z OUT AT [LOD]=
+  store four floats.  There are no hardware-like derivatives of arbitrary expressions, so the level of detail is
+  computed only when the coordinates are varyings: =nl-webgl-texture2d-varying ENV UNIT VARYING-OFFSET OUT AT [BIAS]=
+  and =-cube-varying=.  A dependent read gets the level you pass, or the base level.
+
+* Rasterization
+- Triangles: integer edge functions on a 1/256 pixel grid (=nl-webgl-subpixel-bits=).  A pixel centre on an edge
+  belongs to a left or a bottom edge (GL coordinates), as in Chromium: shared edges have no holes and no double pixels.
+- Clipping against near, far and w > 0 in clip space; the sides by a guard band and the viewport rectangle.
+- Lines have width 1 (the required minimum); a column (row) is covered when its centre is on the half open segment.
+- Normalized signed attributes are =max(c/127, -1)= (as browsers do).
+- =dither= is accepted and ignored.  No multisampling.  =sample-coverage= and =alpha-to-coverage= are recorded only.
+
+* Limits
+4096 pixels per side (buffers, textures, renderbuffers, viewport); 16M elements per typed array or buffer; 2^20 vertices
+and =nl-webgl-max-draw-fragments= (2^26) covered pixels per draw call; 16 attributes, 64 varying floats, 8 texture units.
+
+* Checks
+- =NL_TEST_PACKAGES=nl-webgl tools/test.sh=.
+- =tools/webgl-compare.sh=: 23 scenes drawn by Chromium with SwiftShader (node, playwright) and by nl-webgl
+  (=NL_LISP= picks the Lisp), compared pixel by pixel (difference above 2 in a channel; 8 for trilinear filtering,
+  where SwiftShader approximates the level of detail), with 4 subpixel bits as SwiftShader has; the constants are
+  compared with the browser's; a tampered run must fail.
+
+* Speed
+=(nl-webgl-compile)= byte compiles the inner loops; compile your shader functions too.  =test/bench.el=, measured
+2026-12-31 on a 4 core cloud machine, NeLisp (prebuilt runtime) and GNU Emacs 31.1:
+
+| scene, 400x300                                       | NeLisp | Emacs  |
+|------------------------------------------------------+--------+--------|
+| spinning textured cube, linear filter, 56k pixels    | 1.0 s  | 0.14 s |
+| 5,000 small colour triangles, 104k pixels            | 3.1 s  | 0.21 s |
+
+On NeLisp a float operation costs about 0.4 us (every result is allocated) and a =+= or =logior= of more than two
+arguments many times a binary one: write shaders accordingly.

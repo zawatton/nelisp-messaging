@@ -433,7 +433,8 @@ clockwise is the front, OFFSET nil or (FACTOR . UNITS)."
              (zy (* (- (* d2 ex1) (* d1 ex2)) inv))
              (z0 az))
         (when offset
-          (setq z0 (+ z0 (* (car offset) (max (abs zx) (abs zy))) (cdr offset))))
+          (setq z0 (+ z0 (* (car offset) (max (abs zx) (abs zy))) (cdr offset)))
+          (unless (< (abs z0) 1.0e9) (setq z0 (if (> z0 0) 1.0e9 -1.0e9))))
         (aset st 29 z0)
         (aset st 30 zx)
         (aset st 31 zy)

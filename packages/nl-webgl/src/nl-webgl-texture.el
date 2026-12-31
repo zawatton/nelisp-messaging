@@ -651,6 +651,7 @@ Store four floats into OUT from index O."
         p)
     (setq s (nl-webgl--finite s)
           tt (nl-webgl--finite tt))
+    (when (and lod (/= lod lod)) (setq lod nil))
     (if (or (not lod)
             (<= lod (if (and mag (not (aref d 1)) (> mip 0)) 0.5 0.0)))
         (setq p (nl-webgl--sample-level (aref levels 0) s tt mag ws wt))

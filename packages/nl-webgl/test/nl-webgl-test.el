@@ -628,7 +628,26 @@
       (should-error (nl-webgl-draw-arrays gl nl-webgl-TRIANGLE_STRIP 0 4)
                     :type 'nl-webgl-error))))
 
+(ert-deftest nl-webgl-test-extreme-numbers ()
+  (let* ((gl (nwt-context 4 4))
+         (p (nwt-flat gl)))
+    (nwt-use gl p (list 2.0 -1.0 0.0e+NaN 1.0))
+    (nwt-attribute gl 0 3 '(-1 -1 0  1 -1 0.5  -1 1 -0.5  1 1 0))
+    (nl-webgl-enable gl nl-webgl-DEPTH_TEST)
+    (nl-webgl-enable gl nl-webgl-POLYGON_OFFSET_FILL)
+    (nl-webgl-polygon-offset gl 1.0e+INF -1.0e+INF)
+    (nl-webgl-draw-arrays gl nl-webgl-TRIANGLE_STRIP 0 4)
+    (should (= (nl-webgl-get-error gl) nl-webgl-NO_ERROR))
+    ;; Colour components are clamped; not-a-number counts as 0.
+    (nl-webgl-clear gl (logior nl-webgl-COLOR_BUFFER_BIT nl-webgl-DEPTH_BUFFER_BIT))
+    (nl-webgl-disable gl nl-webgl-POLYGON_OFFSET_FILL)
+    (nl-webgl-draw-arrays gl nl-webgl-TRIANGLE_STRIP 0 4)
+    (should (equal (nwt-pixel gl 1 1) '(255 0 0 255)))
+    (nwt-texture gl 1 1 '(1 2 3 4) nl-webgl-TEXTURE_MIN_FILTER nl-webgl-LINEAR)
+    (should (equal (nwt-sample gl 1.0e+INF 0.5 0.0e+NaN) '(1 2 3 4)))))
+
 (ert-deftest nl-webgl-test-compile-keeps-results ()
+
   (nl-webgl-compile)
   (let* ((gl (nwt-context 8 8))
          (p (nwt-flat gl)))

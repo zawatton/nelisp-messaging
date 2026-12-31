@@ -510,9 +510,13 @@ are cleared afterwards, as a browser does after compositing."
 (defun nl-webgl-polygon-offset (gl factor units)
   "Set the depth offset of polygons from FACTOR and UNITS."
   (nl-webgl--check gl)
-  (setf (nl-webgl--context-poly-factor gl) (nl-webgl--num factor))
-  (setf (nl-webgl--context-poly-units gl) (nl-webgl--num units))
+  (setq factor (nl-webgl--num factor) units (nl-webgl--num units))
+  (let ((bounded (lambda (v) (cond ((> v 1.0e6) 1.0e6) ((< v -1.0e6) -1.0e6)
+                                   ((= v v) v) (t 0.0)))))
+    (setf (nl-webgl--context-poly-factor gl) (funcall bounded factor))
+    (setf (nl-webgl--context-poly-units gl) (funcall bounded units)))
   nil)
+
 
 (defun nl-webgl-cull-face (gl mode)
   "Cull the faces of MODE: FRONT, BACK or FRONT_AND_BACK."
