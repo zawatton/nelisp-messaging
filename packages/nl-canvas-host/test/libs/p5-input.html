@@ -1,0 +1,18 @@
+<!DOCTYPE html>
+<!-- plan {"times":[100,300,500],"events":[[150,"mousemove",80,80],[160,"mousedown",80,80],[170,"mouseup",80,80],[350,"keydown","a"],[370,"keyup","a"],[380,"keydown","ArrowRight"],[450,"keyup","ArrowRight"]],"tol":"text"} -->
+<html><body style="margin:0">
+<canvas id="c" width="320" height="240"></canvas>
+<script src="lib/p5.js"></script>
+<script>
+var x = 160, log = 'none', dots = [];
+function setup() { pixelDensity(1); createCanvas(320, 240, document.getElementById('c')); textFont('NL'); }
+function mousePressed() { dots.push([mouseX, mouseY]); log = 'mouse ' + mouseX + ',' + mouseY; }
+function keyPressed() { log = 'key ' + key + ' ' + keyCode; }
+function draw() {
+  if (keyIsDown(RIGHT_ARROW)) x += 4;
+  background(240); noStroke(); fill(231, 111, 81);
+  dots.forEach(function (d) { circle(d[0], d[1], 30); });
+  fill(38, 70, 83); rect(x, 150, 30, 30); textSize(20); text(log, 10, 220);
+}
+</script>
+</body></html>

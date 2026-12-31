@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<!-- plan {"times":[200,500],"events":[[300,"mousemove",60,60],[310,"mousedown",60,60],[320,"mouseup",60,60]],"tol":"soft"} -->
+<html><body style="margin:0">
+<canvas id="c" width="320" height="240"></canvas>
+<script src="lib/pixi.js-legacy.js"></script>
+<script>
+var app = new PIXI.Application({ view: document.getElementById('c'), width: 320, height: 240,
+  background: 0xeeeeee, antialias: false, preserveDrawingBuffer: true });
+var tex = PIXI.Texture.from('data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAAoElEQVR4nO3W3QmAMAwE4I7jEA7hOI7oJK6h+CCUkubHXLRCAn2zd5+IpaX8afZlPto1rRu5woslAARyBXDlGsD93KNyJMCE6AV4ASqEFOAFsAhtgBfQRSALzL8p+g01+8cBRHxj00GVgAREFkj7E5CAMQAcIhIg3gVeBXx+HxgCQCEiAN1yCoEGiOUtAglQl9cIFMBcXg/koEGMBaDNPAF0foDxahWm5wAAAABJRU5ErkJggg==');
+function sprite(x, y, a) { var s = new PIXI.Sprite(tex); s.anchor.set(0.5); s.position.set(x, y); s.rotation = a; s.scale.set(2); app.stage.addChild(s); return s; }
+var a = sprite(60, 60, 0), b = sprite(160, 60, 0.6), c = sprite(260, 60, 0);
+c.tint = 0x88ff88; c.alpha = 0.7;
+var box = new PIXI.Graphics(); box.beginFill(0x2a9d8f); box.drawRect(20, 110, 130, 100); box.endFill(); app.stage.addChild(box);
+var mask = new PIXI.Graphics(); mask.beginFill(0xffffff); mask.drawCircle(85, 160, 45); mask.endFill(); app.stage.addChild(mask);
+box.mask = mask;
+app.stage.addChild(Object.assign(new PIXI.Text('Pixi text', { fontFamily: 'NL', fontSize: 28, fill: 0x264653 }), { x: 170, y: 140 }));
+a.eventMode = 'static'; a.on('pointerdown', function () { a.scale.set(3); });
+</script>
+</body></html>

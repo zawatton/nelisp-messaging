@@ -104,6 +104,60 @@ suspend(){return Promise.resolve()},close(){return Promise.resolve()}}};
 globalThis.webkitAudioContext=globalThis.AudioContext;})();"
   "Silent stand-ins for sound.")
 
+(defconst nl-canvas-host--fetch "
+(function () {
+  const read = globalThis.__nlRead; delete globalThis.__nlRead;
+  const utf8 = s => decodeURIComponent(s.replace(/[\\s\\S]/g, c => '%' + (256 + c.charCodeAt(0)).toString(16).slice(1)));
+  class Headers {
+    constructor(type) { this.type = type; }
+    get(name) { return String(name).toLowerCase() === 'content-type' ? this.type : null; }
+    has(name) { return this.get(name) !== null; }
+  }
+  class Request {
+    constructor(url, options) {
+      this.url = String(url && url.url !== undefined ? url.url : url);
+      this.method = (options && options.method) || 'GET';
+    }
+  }
+  class Response {
+    constructor(url, type, body) {
+      this.url = url; this.body = body; this.ok = body !== null;
+      this.status = this.ok ? 200 : 404; this.statusText = this.ok ? 'OK' : 'Not Found';
+      this.headers = new Headers(type);
+    }
+    bytes_() { const b = this.body || '', a = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) a[i] = b.charCodeAt(i); return a; }
+    arrayBuffer() { return Promise.resolve(this.bytes_().buffer); }
+    text() { return Promise.resolve(utf8(this.body || '')); }
+    json() { return this.text().then(t => JSON.parse(t)); }
+    blob() { return Promise.resolve({ size: (this.body || '').length, type: this.headers.type }); }
+    clone() { return new Response(this.url, this.headers.type, this.body); }
+  }
+  globalThis.Headers = Headers; globalThis.Request = Request; globalThis.Response = Response;
+  globalThis.fetch = function (input) {
+    const url = new Request(input).url, found = read(url);
+    if (found === null) return Promise.reject(new TypeError('Failed to fetch'));
+    return Promise.resolve(new Response(url, found[0], found[1]));
+  };
+})();"
+  "fetch for what a page can read: data: addresses and the files beside it.")
+
+(defun nl-canvas-host--read-for-page (url)
+  "The global __nlRead: [TYPE BYTES-AS-TEXT] of URL, or null."
+  (let* ((address (nl-canvas-host--str url))
+         (bytes (nl-canvas-host-res-read
+                 (nl-canvas-host-root nl-canvas-host--current) address)))
+    (if (not bytes)
+        :null
+      (nl-canvas-host--array
+       (list (nl-canvas-host--js-string
+              (cond ((string-prefix-p "data:" address)
+                     (car (nl-canvas-host-res-data-url address)))
+                    ((string-suffix-p ".json" address) "application/json")
+                    ((string-suffix-p ".png" address) "image/png")
+                    ((string-suffix-p ".gif" address) "image/gif")
+                    (t "text/plain")))
+             (nl-canvas-host--js-string (concat (append bytes nil))))))))
+
 (defun nl-canvas-host--prelude (host source seed)
   "Run in HOST the helper scripts that SOURCE needs, and seed it with SEED."
   (let ((realm (nl-canvas-host-realm host))
@@ -113,8 +167,16 @@ globalThis.webkitAudioContext=globalThis.AudioContext;})();"
         (nl-js-run realm (replace-regexp-in-string
                           "SEED" (number-to-string (logand seed #xffffffff))
                           nl-canvas-host--random t t)))
+      ;; Libraries take a global object of another class for a server.
+      (nl-js-run realm "Object.defineProperty(globalThis, Symbol.toStringTag,
+  { value: 'Window', configurable: true });")
       (when (string-match-p "createImageBitmap\\|convertToBlob\\|\\.decode *(" source)
         (nl-js-run realm nl-canvas-host--promises))
+      (when (string-match-p "\\_<fetch\\_>" source)
+        (nl-canvas-host--with
+         host (lambda ()
+                (nl-canvas-host--function "__nlRead" #'nl-canvas-host--read-for-page)))
+        (nl-js-run realm nl-canvas-host--fetch))
       (when (string-match-p "Audio" source)
         (nl-js-run realm nl-canvas-host--audio)))))
 
@@ -175,16 +237,20 @@ Classic scripts run first; module scripts and classic scripts of a file with
 
 (defun nl-canvas-host--build (host items)
   "Make the elements of the page ITEMS in HOST; return the scripts."
-  (let (scripts)
+  (let (scripts elements)
     (dolist (item items)
       (pcase item
         (`(script ,attrs ,text) (push (cons attrs text) scripts))
         (`(body ,attrs)
          (setf (nl-canvas-host-node-attrs (nl-canvas-host-body host)) attrs))
-        (`(element ,tag ,attrs ,text)
+        (`(element ,tag ,attrs ,text ,parent)
          (let ((node (nl-canvas-host-dom-create host tag attrs)))
            (setf (nl-canvas-host-node-text node) text)
-           (nl-canvas-host-dom-append host (nl-canvas-host-body host) node)
+           (nl-canvas-host-dom-append
+            host (if parent (nth (- (length elements) parent 1) elements)
+                   (nl-canvas-host-body host))
+            node)
+           (push node elements)
            (let ((src (cdr (assoc "src" attrs))))
              (when (and src (equal tag "img"))
                (nl-canvas-host-dom--load host node src)))))))

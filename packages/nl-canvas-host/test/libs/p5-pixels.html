@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<!-- plan {"times":[100,200],"events":[],"tol":"text"} -->
+<html><body style="margin:0">
+<canvas id="c" width="320" height="240"></canvas>
+<script src="lib/p5.js"></script>
+<script>
+var img;
+function preload() { img = loadImage('data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAAoElEQVR4nO3W3QmAMAwE4I7jEA7hOI7oJK6h+CCUkubHXLRCAn2zd5+IpaX8afZlPto1rRu5woslAARyBXDlGsD93KNyJMCE6AV4ASqEFOAFsAhtgBfQRSALzL8p+g01+8cBRHxj00GVgAREFkj7E5CAMQAcIhIg3gVeBXx+HxgCQCEiAN1yCoEGiOUtAglQl9cIFMBcXg/koEGMBaDNPAF0foDxahWm5wAAAABJRU5ErkJggg=='); }
+function setup() {
+  pixelDensity(1); createCanvas(320, 240, document.getElementById('c')); noLoop();
+  background(255);
+  image(img, 10, 10, 96, 96);
+  tint(255, 128); image(img, 80, 40, 64, 64); noTint();
+  var g = createGraphics(100, 100); g.pixelDensity(1); g.background(42, 157, 143); g.fill(255); g.circle(50, 50, 60);
+  image(g, 200, 20);
+  loadPixels();
+  for (var y = 130; y < 230; y++) for (var x = 20; x < 120; x++) {
+    var i = 4 * (y * width + x);
+    pixels[i] = x * 2; pixels[i + 1] = y; pixels[i + 2] = 128; pixels[i + 3] = 255;
+  }
+  updatePixels();
+  img.loadPixels();
+  for (var j = 0; j < img.pixels.length; j += 4) img.pixels[j + 1] = 200;
+  img.updatePixels(); image(img, 150, 140, 64, 64);
+  var c = get(30, 140); fill(c); rect(240, 150, 50, 50);
+}
+</script>
+</body></html>
