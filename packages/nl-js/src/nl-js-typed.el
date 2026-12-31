@@ -3,7 +3,9 @@
 ;; A buffer holds [KIND VECTOR BYTE-LENGTH].  While only views of one element
 ;; type look at it, VECTOR holds those elements directly.  A second element
 ;; type, or a DataView, turns it into a vector of bytes (KIND `bytes').
-;; A view holds [KIND BUFFER BYTE-OFFSET LENGTH SIZE].
+;; A view holds [KIND BUFFER BYTE-OFFSET LENGTH SIZE START LOW HIGH]: START is
+;; BYTE-OFFSET in elements; an integer between LOW and HIGH is stored as it is
+;; (LOW nil: any number is).
 
 ;;; Code:
 
@@ -14,6 +16,15 @@
 (defconst nl-js--typed-kinds
   '((Int8Array . 1) (Uint8Array . 1) (Uint8ClampedArray . 1) (Int16Array . 2) (Uint16Array . 2)
     (Int32Array . 4) (Uint32Array . 4) (Float32Array . 4) (Float64Array . 8)))
+
+(defconst nl-js--typed-ranges
+  '((Int8Array -128 127) (Uint8Array 0 255) (Uint8ClampedArray 0 255) (Int16Array -32768 32767)
+    (Uint16Array 0 65535) (Int32Array -2147483648 2147483647) (Uint32Array 0 4294967295)
+    (Float32Array -16777216 16777216) (Float64Array nil nil))
+  "Integers each element type holds exactly.")
+
+(defun nl-js--typed-length-getter (this &rest _)
+  (aref (nl-js--typed-data this) 3))
 
 (defvar nl-js--typed-protos nil "Alist of (KIND . PROTOTYPE).")
 
@@ -111,21 +122,42 @@
 (defun nl-js--typed-get-impl (o i)
   (let ((d (aref o 6)))
     (if (not (< -1 i (aref d 3))) nl-js--absent
-      (let ((kind (aref d 0)) (buf (aref (aref d 1) 6)) (size (aref d 4)))
-        (if (eq (aref buf 0) kind)
-            (aref (aref buf 1) (+ i (/ (aref d 2) size)))
-          (nl-js--decode kind (nl-js--buffer-bytes buf) (+ (aref d 2) (* i size)) size t))))))
+      (let ((kind (aref d 0)) (buf (aref (aref d 1) 6)))
+        (cond
+         ((eq (aref buf 0) kind) (aref (aref buf 1) (+ i (aref d 5))))
+         ;; A buffer seen as bytes: the usual kinds need no decoding.
+         ((eq (aref buf 0) 'bytes)
+          (let ((bytes (aref buf 1)) (at (+ (aref d 2) (* i (aref d 4)))))
+            (cond
+             ((or (eq kind 'Uint8Array) (eq kind 'Uint8ClampedArray)) (aref bytes at))
+             ((or (eq kind 'Uint32Array) (eq kind 'Int32Array))
+              (let ((n (logior (aref bytes at) (ash (aref bytes (+ at 1)) 8)
+                               (ash (aref bytes (+ at 2)) 16) (ash (aref bytes (+ at 3)) 24))))
+                (if (and (eq kind 'Int32Array) (> n 2147483647)) (- n 4294967296) n)))
+             (t (nl-js--decode kind bytes at (aref d 4) t)))))
+         (t (nl-js--decode kind (nl-js--buffer-bytes buf) (+ (aref d 2) (* i (aref d 4))) (aref d 4) t)))))))
 
 (defun nl-js--typed-set-impl (o i v)
   (let* ((d (aref o 6))
-         (kind (aref d 0)))
-    (unless (and (eq kind 'Float64Array) (floatp v))
+         (kind (aref d 0))
+         (low (aref d 6)))
+    (unless (if low (and (integerp v) (>= v low) (<= v (aref d 7))) (numberp v))
       (setq v (nl-js--typed-convert kind v)))
     (when (< -1 i (aref d 3))
-      (let ((buf (aref (aref d 1) 6)) (size (aref d 4)))
+      (let ((buf (aref (aref d 1) 6)))
         (if (eq (aref buf 0) kind)
-            (aset (aref buf 1) (+ i (/ (aref d 2) size)) v)
-          (nl-js--encode kind (nl-js--buffer-bytes buf) (+ (aref d 2) (* i size)) size t v))))))
+            (aset (aref buf 1) (+ i (aref d 5)) v)
+          (let* ((bytes (nl-js--buffer-bytes buf))
+                 (size (aref d 4))
+                 (at (+ (aref d 2) (* i size))))
+            (cond
+             ((= size 1) (aset bytes at (logand v 255)))
+             ((or (eq kind 'Uint32Array) (eq kind 'Int32Array))
+              (aset bytes at (logand v 255))
+              (aset bytes (+ at 1) (logand (ash v -8) 255))
+              (aset bytes (+ at 2) (logand (ash v -16) 255))
+              (aset bytes (+ at 3) (logand (ash v -24) 255)))
+             (t (nl-js--encode kind bytes at size t v)))))))))
 
 (setq nl-js--typed-get #'nl-js--typed-get-impl
       nl-js--typed-set #'nl-js--typed-set-impl)
@@ -142,7 +174,9 @@
 
 (defun nl-js--view (kind buffer offset length &optional proto)
   (let ((o (nl-js--make (or proto (cdr (assq kind nl-js--typed-protos))) 'TypedArray)))
-    (aset o 6 (vector kind buffer offset length (cdr (assq kind nl-js--typed-kinds))))
+    (let ((size (cdr (assq kind nl-js--typed-kinds)))
+          (range (cdr (assq kind nl-js--typed-ranges))))
+      (aset o 6 (vector kind buffer offset length size (/ offset size) (car range) (cadr range))))
     o))
 
 (defun nl-js--new-typed (kind length)
@@ -184,7 +218,7 @@
                (b (nl-js--new-buffer (max 0 (- j i)))))
           (dotimes (k (max 0 (- j i))) (aset (aref (aref b 6) 1) k (aref bytes (+ i k))))
           b)))
-    (nl-js--getter base "length" (lambda (this) (aref (nl-js--typed-data this) 3)))
+    (nl-js--define-accessor base "length" (nl-js--closure 'nl-js--typed-length-getter "" 0) nil nil)
     (nl-js--getter base "byteLength" (lambda (this) (let ((d (nl-js--typed-data this))) (* (aref d 3) (aref d 4)))))
     (nl-js--getter base "byteOffset" (lambda (this) (aref (nl-js--typed-data this) 2)))
     (nl-js--getter base "buffer" (lambda (this) (aref (nl-js--typed-data this) 1)))

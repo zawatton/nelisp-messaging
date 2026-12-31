@@ -358,11 +358,14 @@
     (nreverse out)))
 
 (defun nl-js--join (o sep)
-  (let ((n (nl-js--length-of o)) (i 0) parts)
+  (let ((n (nl-js--length-of o)) (i 0) (total 0) parts)
     (while (< i n)
       (nl-js--tick)
-      (let ((v (nl-js--get o i)))
-        (push (if (memq v '(:undefined :null)) "" (nl-js--to-string v)) parts))
+      (let* ((v (nl-js--get o i))
+             (s (if (memq v '(:undefined :null)) "" (nl-js--to-string v))))
+        (setq total (+ total (length s) (if (= i 0) 0 (length sep))))
+        (nl-js--check-length total)
+        (push s parts))
       (setq i (1+ i)))
     (mapconcat #'identity (nreverse parts) sep)))
 

@@ -87,13 +87,16 @@
 (defun nl-js-make-realm (&rest options)
   "Create a realm.
 OPTIONS is a plist: :step-limit (loop iterations and calls per entry),
-:time-limit (seconds per entry), :max-depth (nested JavaScript calls),
+:time-limit (seconds per entry, default 30; nil for none), :max-depth
+(nested JavaScript calls),
 :console (a function (LEVEL STRING)), :clock (a function returning
 milliseconds for `Date'), :module-loader (a function from a module specifier
 to its source text)."
   (nl-js--compile-runtime)
   (let* ((realm (nl-js--realm-new :step-limit (plist-get options :step-limit)
-                                  :time-limit (plist-get options :time-limit)
+                                  :time-limit (if (plist-member options :time-limit)
+                                                  (plist-get options :time-limit)
+                                                30)
                                   :max-depth (plist-get options :max-depth)
                                   :loader (plist-get options :module-loader)))
          (op (nl-js--make nil 'Object))

@@ -20,8 +20,8 @@
          (fill (if (eq fill :undefined) " " (nl-js--to-string fill)))
          (need (- n (length s))))
     (if (or (<= need 0) (string= fill "")) s
-      (when (> need 10000000) (nl-js--range-error "Invalid string length"))
-      (let ((p (substring (apply #'concat (make-list (1+ (/ need (length fill))) fill)) 0 need)))
+      (nl-js--check-length n)
+      (let ((p (substring (nl-js--repeat-string fill (1+ (/ need (length fill)))) 0 need)))
         (if start (concat p s) (concat s p))))))
 
 (defun nl-js--case (s up)
@@ -62,7 +62,7 @@
           (push (nl-js--to-string (nl-js--get raw i)) out)
           (when (and (< (1+ i) n) subs) (push (nl-js--to-string (pop subs)) out))
           (setq i (1+ i)))
-        (apply #'concat (nreverse out))))
+        (apply #'nl-js--concat (nreverse out))))
     (dolist (name '("toString" "valueOf"))
       (nl-js--defn sp name 0 (this)
         (cond ((stringp this) this)
@@ -141,7 +141,7 @@
         (if (= (length s) 1) (make-string n (aref s 0))
           (apply #'concat (make-list n s)))))
     (nl-js--defn sp "concat" 1 (this &rest items)
-      (apply #'concat (nl-js--this-string this) (mapcar #'nl-js--to-string items)))
+      (apply #'nl-js--concat (nl-js--this-string this) (mapcar #'nl-js--to-string items)))
     (nl-js--defn sp "localeCompare" 1 (this other)
       (let ((a (nl-js--this-string this)) (b (nl-js--to-string other)))
         (cond ((string< a b) -1) ((string< b a) 1) (t 0))))

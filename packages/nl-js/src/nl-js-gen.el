@@ -455,7 +455,7 @@ SETTER is a function from a value form to a form."
     (`(tmpl ,cooked ,_ ,exprs)
      (when (memq nil cooked) (nl-js--syntax-error "Invalid escape in template"))
      (if (not exprs) (car cooked)
-       `(concat ,(car cooked)
+       `(nl-js--concat ,(car cooked)
                 ,@(cl-loop for e in exprs for s in (cdr cooked)
                            collect (nl-js--with-temps (v)
                                      `(let ((,v ,(nl-js--expr e))) (if (stringp ,v) ,v (nl-js--to-string ,v))))
