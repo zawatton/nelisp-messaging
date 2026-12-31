@@ -1,0 +1,10 @@
+<!DOCTYPE html>
+<!-- plan {"times":[0]} -->
+<body style="margin:0"><canvas id="c" width="240" height="120"></canvas>
+<script>
+const c=document.getElementById('c'),g=c.getContext('2d');
+const modes=['source-over','source-in','source-atop','destination-over','destination-out','xor','multiply','screen','difference','lighter'];
+modes.forEach((m,i)=>{const t=document.createElement('canvas');t.width=t.height=46;const q=t.getContext('2d');q.fillStyle='#e63946';q.fillRect(4,4,28,28);q.globalCompositeOperation=m;q.fillStyle='#457b9d';q.beginPath();q.arc(28,28,14,0,7);q.fill();
+ g.drawImage(t,(i%5)*48,Math.floor(i/5)*55)});
+g.globalAlpha=0.5;g.fillStyle='green';g.fillRect(30,100,180,15);
+</script></body>

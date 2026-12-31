@@ -1,0 +1,12 @@
+<!DOCTYPE html>
+<!-- plan {"times":[900],"events":[[20,"mousemove",20,20],[30,"mousedown",20,20],[50,"mousemove",60,40],[70,"mousemove",90,90],[90,"mousemove",150,60],[110,"mouseup",150,60],[200,"mousemove",215,25],[210,"mousedown",215,25],[220,"mouseup",215,25],[300,"mousemove",30,120],[310,"mousedown",30,120],[330,"mousemove",100,100],[350,"mousemove",180,130],[370,"mouseup",180,130]]} -->
+<body style="margin:0"><canvas id="c" width="240" height="160"></canvas>
+<script>
+const c=document.getElementById('c'),g=c.getContext('2d');
+g.fillStyle='#fff';g.fillRect(0,0,240,160);let down=false,color='#d62828',last=null;
+g.fillStyle='#1d4ed8';g.fillRect(205,15,20,20);g.lineCap='round';g.lineJoin='round';
+c.addEventListener('mousedown',e=>{if(e.offsetX>200&&e.offsetY<40){color='#1d4ed8';return}down=true;last=[e.offsetX,e.offsetY]});
+c.addEventListener('mousemove',e=>{if(!down)return;g.strokeStyle=color;g.lineWidth=7;g.beginPath();g.moveTo(last[0],last[1]);g.lineTo(e.offsetX,e.offsetY);g.stroke();last=[e.offsetX,e.offsetY]});
+addEventListener('mouseup',()=>down=false);
+c.onclick=e=>{g.fillStyle=color;g.fillRect(e.clientX-3,e.clientY-3,6,6)};
+</script></body>

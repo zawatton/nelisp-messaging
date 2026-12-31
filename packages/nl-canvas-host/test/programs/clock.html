@@ -1,0 +1,13 @@
+<!DOCTYPE html>
+<!-- plan {"times":[0,3000]} -->
+<body style="margin:0"><canvas id="c" width="200" height="200"></canvas>
+<script>
+const c=document.getElementById('c'),g=c.getContext('2d');
+function draw(){const d=new Date();g.save();g.fillStyle='#fdf6e3';g.fillRect(0,0,200,200);g.translate(100,100);
+ g.beginPath();g.arc(0,0,92,0,2*Math.PI);g.lineWidth=6;g.strokeStyle='#586e75';g.stroke();
+ for(let i=0;i<60;i++){g.save();g.rotate(i*Math.PI/30);g.fillStyle='#073642';g.fillRect(-1,-86,2,i%5?4:10);g.restore()}
+ const hand=(a,len,w,col)=>{g.save();g.rotate(a);g.lineCap='round';g.lineWidth=w;g.strokeStyle=col;g.beginPath();g.moveTo(0,8);g.lineTo(0,-len);g.stroke();g.restore()};
+ const s=d.getSeconds(),m=d.getMinutes(),h=d.getHours()%12;
+ hand((h+m/60)*Math.PI/6,45,6,'#073642');hand((m+s/60)*Math.PI/30,65,4,'#073642');hand(s*Math.PI/30,75,2,'#dc322f');g.restore()}
+draw();setInterval(draw,1000);
+</script></body>

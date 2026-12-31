@@ -1,0 +1,15 @@
+<!DOCTYPE html>
+<!-- plan {"times":[0]} -->
+<body style="margin:0"><canvas id="c" width="200" height="150"></canvas>
+<script>
+const c=document.getElementById('c'),g=c.getContext('2d');
+g.fillStyle='#369';g.fillRect(0,0,100,75);g.fillStyle='#fc3';g.beginPath();g.arc(50,38,30,0,7);g.fill();
+g.fillStyle='rgba(200,30,60,0.8)';g.fillRect(20,20,40,40);
+const src=g.getImageData(0,0,100,75);
+function put(dx,dy,f){const out=g.createImageData(src.width,src.height),a=src.data,b=out.data;
+ for(let i=0;i<a.length;i+=4){f(a,b,i)}g.putImageData(out,dx,dy)}
+put(100,0,(a,b,i)=>{const y=0.3*a[i]+0.59*a[i+1]+0.11*a[i+2];b[i]=b[i+1]=b[i+2]=y;b[i+3]=a[i+3]});
+put(0,75,(a,b,i)=>{b[i]=255-a[i];b[i+1]=255-a[i+1];b[i+2]=255-a[i+2];b[i+3]=a[i+3]});
+put(100,75,(a,b,i)=>{const w=400;for(let k=0;k<3;k++){const l=i>=4?a[i-4+k]:a[i+k],r=i+4<a.length?a[i+4+k]:a[i+k];b[i+k]=(l+2*a[i+k]+r)/4}b[i+3]=a[i+3]});
+g.putImageData(src,130,100,10,10,40,30);
+</script></body>
