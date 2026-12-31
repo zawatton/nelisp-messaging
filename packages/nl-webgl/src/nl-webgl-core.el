@@ -414,9 +414,13 @@ are cleared afterwards, as a browser does after compositing."
 (defun nl-webgl-clear-color (gl r g b a)
   "Set the colour R G B A used by `nl-webgl-clear'."
   (nl-webgl--check gl)
-  (let ((v (nl-webgl--context-clear-color gl)))
-    (aset v 0 (nl-webgl--unit r)) (aset v 1 (nl-webgl--unit g))
-    (aset v 2 (nl-webgl--unit b)) (aset v 3 (nl-webgl--unit a)))
+  ;; Not clamped, as a float colour buffer takes the values as they are; a
+  ;; not-a-number gives 0.
+  (let ((v (nl-webgl--context-clear-color gl))
+        (channels (list r g b a)))
+    (dotimes (i 4)
+      (let ((f (nl-webgl--num (nth i channels))))
+        (aset v i (if (= f f) f 0.0)))))
   nil)
 
 (defun nl-webgl-clear-depth (gl depth)
@@ -608,7 +612,8 @@ are cleared afterwards, as a browser does after compositing."
 
 (defconst nl-webgl-extensions
   '("ANGLE_instanced_arrays" "OES_element_index_uint" "OES_standard_derivatives"
-    "OES_texture_float" "OES_vertex_array_object" "WEBGL_depth_texture")
+    "OES_texture_float" "OES_texture_float_linear" "OES_vertex_array_object"
+    "WEBGL_depth_texture")
   "The extensions a context can enable.")
 
 (defun nl-webgl-enable-extension (gl name)

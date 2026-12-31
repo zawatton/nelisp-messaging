@@ -155,7 +155,7 @@ out += ' ' + gl.getVertexAttrib(1, gl.VERTEX_ATTRIB_ARRAY_ENABLED);
 ext.deleteVertexArrayOES(a);
 ext.bindVertexArrayOES(a);
 out += ' ' + gl.getError();" "out")
-                 "6 true false true true false 1282")))
+                 "7 true false true true false 1282")))
 
 (ert-deftest nl-webgl-js-test-extensions-off ()
   (should (equal (nwj-run "var gl = canvas.getContext('webgl'), out = '';
@@ -175,6 +175,26 @@ var out = [Object.prototype.toString.call(t), t instanceof WebGLTexture,
   Object.prototype.toString.call(gl), gl instanceof WebGLRenderingContext,
   WebGLRenderingContext.TRIANGLES].join(' ');" "out")
                  "[object WebGLTexture] true [object WebGLRenderingContext] true 4")))
+
+(ert-deftest nl-webgl-js-test-float-target ()
+  ;; A float texture as colour buffer: nothing is clamped, and it is read back
+  ;; as floats only.
+  (should (equal (nwj-run "var gl = canvas.getContext('webgl');
+gl.getExtension('OES_texture_float');
+var t = gl.createTexture(), f = gl.createFramebuffer();
+gl.bindTexture(gl.TEXTURE_2D, t);
+gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 2, 2, 0, gl.RGBA, gl.FLOAT, null);
+gl.bindFramebuffer(gl.FRAMEBUFFER, f);
+gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0);
+var status = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
+gl.clearColor(2, -1, 0.5, 8);
+gl.clear(gl.COLOR_BUFFER_BIT);
+var seen = new Float32Array(4);
+gl.readPixels(1, 1, 1, 1, gl.RGBA, gl.FLOAT, seen);
+var ok = gl.getError();
+gl.readPixels(1, 1, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
+var out = [status, seen.join(' '), ok, gl.getError()].join(' ');" "out")
+                 "true 2 -1 0.5 8 0 1282")))
 
 (provide 'nl-webgl-js-test)
 ;;; nl-webgl-js-test.el ends here
