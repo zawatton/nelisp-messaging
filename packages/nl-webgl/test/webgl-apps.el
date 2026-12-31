@@ -15,7 +15,7 @@
 (require 'nl-webgl-js)
 
 (defconst nla-read
-  "\nvar __px = new Uint8Array(canvas.width * canvas.height * 4);\
+  "var __px = new Uint8Array(canvas.width * canvas.height * 4);\
 gl.readPixels(0, 0, canvas.width, canvas.height, gl.RGBA, gl.UNSIGNED_BYTE, __px);\
 var __out = Array.prototype.join.call(__px, \",\");")
 
@@ -24,6 +24,9 @@ var __out = Array.prototype.join.call(__px, \",\");")
 (defconst nla-allowances
   '(("grid-lines.js" 0 8)               ; lines of width fwidth
     ("grid-lines.js.aa" 0 8)
+    ;; Edges inside a 2D canvas, which nl-canvas antialiases its own way.
+    ("canvas2d-texture.js" 76 3)
+    ("canvas2d-texture.js.aa" 76 3)
     ("instances-by-loop.js" 2 3)        ; 2 pixels on edges of rotated squares
     ("instances-by-loop.js.aa" 2 3))
   "List of (NAME PIXELS TOLERANCE) for the programs that need more.")
@@ -34,10 +37,11 @@ var __out = Array.prototype.join.call(__px, \",\");")
 
 (defun nla-run (source size)
   "Run SOURCE with a canvas of SIZE and return the channel values it read."
-  (let* ((realm (nl-js-make-realm))
-         (canvas (nl-webgl-js-canvas realm "canvas" size size)))
-    (nl-webgl-js-document canvas)
-    (nl-js-run realm (concat source nla-read))
+  (let ((realm (nl-webgl-js-install (nl-js-make-realm))))
+    (nl-js-dom-add-element realm "c" "canvas" size size)
+    (nl-js-run realm source)
+    (nl-js-run-timers realm 1000)
+    (nl-js-run realm nla-read)
     (mapcar #'string-to-number (split-string (nl-js-from-utf16 (nl-js-get realm "__out")) ","))))
 
 (defun nla-compare (ours theirs tolerance)

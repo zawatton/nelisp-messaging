@@ -84,5 +84,59 @@ var result = [gl.getParameter(gl.SAMPLES), gl.getContextAttributes().antialias].
 var out = result;" "out")
                  "4 true 255 128 0")))
 
+(defun nwj-page (source)
+  "Run SOURCE in a page, then its timers, and return the global `out'."
+  (let ((realm (nl-webgl-js-install (nl-js-make-realm))))
+    (nl-js-run realm source)
+    (nl-js-run-timers realm 1000)
+    (nl-js-from-utf16 (nl-js-get realm "out"))))
+
+(defconst nwj-png
+  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAYAAADED76LAAAAfUlEQVR42hXNMRVEMQgF0UiJlEih+CJSIgUpSMHJ7k0xZ6bgPNZa99vr/g5CJxdaD6+172/j7PsFJ0o3z34Hx8G53+FA6uLG6LXCi7CA0MmF1hNvIS3gpBecKN08+Q7KQXnBgdTFjan3or1oCwidXGg9/RbGAs54wYnSzYM/VkSJCiHdKHQAAAAASUVORK5CYII=")
+
+(ert-deftest nl-webgl-js-test-image-sources ()
+  ;; An Image, a 2D canvas and ImageData as textures, read back from a
+  ;; framebuffer.  Texel (0 0) of the picture is (0 0 120 100).
+  (should
+   (equal
+    (nwj-page (concat "
+var gl = document.createElement('canvas').getContext('webgl'), out = '';
+var t = gl.createTexture(), fb = gl.createFramebuffer();
+gl.bindTexture(gl.TEXTURE_2D, t);
+gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0);
+function texel(source, x, y) {
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, source);
+  var px = new Uint8Array(4);
+  gl.readPixels(x, y, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+  return px.join(',');
+}
+var image = new Image();
+texel(image, 0, 0);
+out = gl.getError() + ' ';
+image.onload = function () {
+  out += image.width + ' ' + texel(image, 0, 0);
+  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+  out += ' ' + texel(image, 0, 7);
+  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+  gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
+  out += ' ' + texel(image, 0, 0);
+  var c = document.createElement('canvas');
+  c.width = c.height = 4;
+  var two = c.getContext('2d');
+  two.fillStyle = '#ff8000';
+  two.fillRect(0, 0, 4, 4);
+  out += ' ' + texel(c, 1, 1) + ' ' + texel(two.getImageData(0, 0, 2, 2), 0, 0) + ' ' + c.getContext('webgl');
+};
+image.src = '" nwj-png "';"))
+    "1281 8 0,0,120,100 0,0,120,100 0,0,47,100 255,128,0,255 255,128,0,255 null")))
+
+(ert-deftest nl-webgl-js-test-bad-images ()
+  ;; What cannot be decoded is an error event, not a signal.
+  (should (equal (nwj-page "var out = '', image = new Image();
+image.onerror = function () { out = 'error ' + image.naturalWidth; };
+image.src = 'data:image/png;base64,iVBORw0KGgoAAAA=';")
+                 "error 0")))
+
 (provide 'nl-webgl-js-test)
 ;;; nl-webgl-js-test.el ends here

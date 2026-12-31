@@ -4,7 +4,7 @@ const fs = require('fs');
 const path = require('path');
 const { chromium } = require('playwright');
 const [dir, out, size] = process.argv.slice(2);
-const read = '\nvar __px = new Uint8Array(canvas.width * canvas.height * 4);' +
+const read = 'var __px = new Uint8Array(canvas.width * canvas.height * 4);' +
   'gl.readPixels(0, 0, canvas.width, canvas.height, gl.RGBA, gl.UNSIGNED_BYTE, __px);' +
   'var __out = Array.prototype.join.call(__px, ",");';
 (async () => {
@@ -12,12 +12,17 @@ const read = '\nvar __px = new Uint8Array(canvas.width * canvas.height * 4);' +
   const common = fs.readFileSync(path.join(dir, 'common.js'), 'utf8');
   for (const name of fs.readdirSync(dir).sort()) {
     if (name === 'common.js' || !name.endsWith('.js')) continue;
-    const plain = common + fs.readFileSync(path.join(dir, name), 'utf8') + read;
+    const plain = common + fs.readFileSync(path.join(dir, name), 'utf8');
     // Each program also with the antialiasing that WebGL has by default.
     for (const [suffix, source] of [['', plain], ['.aa', plain.replace('antialias: false', 'antialias: true')]]) {
       const page = await browser.newPage();
       await page.setContent(`<canvas id="c" width="${size}" height="${size}"></canvas>`);
-      const pixels = await page.evaluate((s) => new Function(s + '\nreturn __out;')(), source);
+      // Images load later, so the picture is read after a while.
+      const pixels = await page.evaluate(async ([s, r]) => {
+        const later = new Function(s + '\nreturn function () {' + r + 'return __out; };')();
+        await new Promise((done) => setTimeout(done, 100));
+        return later();
+      }, [source, read]);
       fs.writeFileSync(path.join(out, name + suffix + '.pixels'), pixels);
       await page.close();
     }

@@ -41,6 +41,7 @@ mkdir -p "$tmp/apps"
 packages=$(dirname "$pkg")
 ( ulimit -v 8388608
   "$lisp" -Q --batch -L "$pkg/src" -L "$packages/nl-glsl/src" -L "$packages/nl-js/src" \
-      -L "$packages/nl-jsregexp/src" -l "$pkg/test/webgl-apps.el" \
+      -L "$packages/nl-jsregexp/src" \
+      -L "$packages/nl-canvas/src" -L "$packages/nl-image/src" -l "$pkg/test/webgl-apps.el" \
       --eval "(nla-main \"$pkg/test/apps\" \"$tmp/apps\" 64)" ) || status=1
 exit $status

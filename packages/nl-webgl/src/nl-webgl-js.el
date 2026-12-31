@@ -26,6 +26,24 @@
 
 (require 'cl-lib)
 (require 'nl-js)
+(require 'cl-lib)
+
+(declare-function nl-js-dom-install "nl-js-dom")
+(declare-function nl-image-decode "nl-image")
+(declare-function nl-image-size "nl-image")
+(declare-function nl-image-type "nl-image")
+(declare-function nl-canvas-read-png "nl-canvas")
+(declare-function nl-canvas-put-image-data "nl-canvas-data")
+(declare-function nl-canvas--image-data-make "nl-canvas-data")
+(declare-function nl-image-picture-width "nl-image")
+(declare-function nl-image-picture-height "nl-image")
+(declare-function nl-image-picture-data "nl-image")
+(declare-function nl-canvas-create "nl-canvas")
+(declare-function nl-canvas-width "nl-canvas")
+(declare-function nl-canvas-height "nl-canvas")
+(declare-function nl-canvas-get-image-data "nl-canvas-data")
+(declare-function nl-canvas-image-data-data "nl-canvas-data")
+(declare-function nl-webgl-js-2d-context "nl-webgl-js-2d")
 (require 'nl-webgl)
 
 (cl-defstruct (nl-webgl-js--canvas (:constructor nl-webgl-js--canvas-make) (:copier nil))
@@ -101,22 +119,134 @@
                  (_ #'nl-webgl-uint8-array))
                values))))
 
+(defvar nl-webgl-js--sources (make-hash-table :test 'eq :weakness 'key)
+  "Image and canvas elements to what they hold.
+An image maps to (image . PICTURE), a canvas to (2d . NL-CANVAS) or
+\(webgl . HANDLE).")
+
+(defun nl-webgl-js--unpremultiplied (pixels)
+  "Return a copy of PIXELS as a 2D canvas gives them back.
+It keeps them premultiplied, so translucent colours lose precision."
+  (let ((out (copy-sequence pixels))
+        (i 0))
+    (while (< i (length out))
+      (let* ((p (aref out i))
+             (a (logand p 255)))
+        (unless (= a 255)
+          (let ((value a))
+            (when (> a 0)
+              (dolist (shift '(8 16 24))
+                (let ((c (/ (+ (* (logand (ash p (- shift)) 255) a) 127) 255)))
+                  (setq value (logior value
+                                      (ash (min 255 (/ (+ (* c 255) (/ a 2)) a)) shift))))))
+            (aset out i value))))
+      (setq i (1+ i)))
+    out))
+
+(defun nl-webgl-js--element-size (element name)
+  "The NAME, \"width\" or \"height\", of ELEMENT as a whole number."
+  (let ((n (nl-js--to-number (nl-webgl-js--property element name))))
+    (if (and (= n n) (<= 0 n 4096)) (truncate n) 0)))
+
+(defun nl-webgl-js--surface (element)
+  "Return the nl-canvas of the canvas ELEMENT, of its present size."
+  (require 'nl-canvas)
+  (let* ((width (max 1 (nl-webgl-js--element-size element "width")))
+         (height (max 1 (nl-webgl-js--element-size element "height")))
+         (entry (gethash element nl-webgl-js--sources)))
+    (unless (and (eq (car entry) '2d)
+                 (= (nl-canvas-width (cdr entry)) width)
+                 (= (nl-canvas-height (cdr entry)) height))
+      (setq entry (cons '2d (nl-canvas-create width height)))
+      (puthash element entry nl-webgl-js--sources))
+    (cdr entry)))
+
+(defun nl-webgl-js--canvas-source (value)
+  "Return the nl-canvas that drawImage takes for the element VALUE, or nil."
+  (let ((entry (and (nl-js--objectp value) (gethash value nl-webgl-js--sources))))
+    (pcase (car entry)
+      ('2d (cdr entry))
+      ('image
+       (or (nth 2 entry)
+           (let* ((image (nth 1 entry))
+                  (width (nl-webgl--image-width image))
+                  (height (nl-webgl--image-height image))
+                  (pixels (nl-webgl--image-pixels image))
+                  (bytes (make-vector (* width height 4) 0)))
+             (require 'nl-canvas)
+             (dotimes (i (* width height))
+               (dotimes (k 4)
+                 (aset bytes (+ (* i 4) k)
+                       (logand (ash (aref pixels i) (- (* 8 (- 3 k)))) 255))))
+             (let ((canvas (nl-canvas-create width height)))
+               (nl-canvas-put-image-data
+                canvas (nl-canvas--image-data-make :width width :height height :data bytes)
+                0 0)
+               (setcdr (cdr entry) (list canvas))
+               canvas)))))))
+
 (defun nl-webgl-js--image (object)
-  "Return the ImageData like OBJECT as an image source."
-  (let* ((width (truncate (nl-webgl-js--property object "width")))
-         (height (truncate (nl-webgl-js--property object "height")))
-         (data (nl-webgl-js--property object "data")))
-    (unless (and (< 0 width 4097) (< 0 height 4097) (nl-js--objectp data))
-      (nl-js--throw-error "TypeError" "bad image source"))
-    (let ((pixels (make-vector (* width height) 0)))
-      (dotimes (i (* width height))
-        (let ((at (* i 4)))
-          (aset pixels i
-                (logior (logior (ash (nl-js--typed-get-impl data at) 24)
-                                (ash (nl-js--typed-get-impl data (+ at 1)) 16))
-                        (logior (ash (nl-js--typed-get-impl data (+ at 2)) 8)
-                                (nl-js--typed-get-impl data (+ at 3)))))))
-      (nl-webgl-image width height pixels))))
+  "Return the image, canvas or ImageData OBJECT as an image source."
+  (let ((entry (gethash object nl-webgl-js--sources)))
+    (pcase (car entry)
+      ('image (nth 1 entry))
+      ('2d
+       (let ((image (nl-webgl-js--canvas-image (nl-webgl-js--surface object))))
+         (nl-webgl-image (nl-webgl--image-width image) (nl-webgl--image-height image)
+                         (nl-webgl-js--unpremultiplied (nl-webgl--image-pixels image)))))
+      ('webgl
+       (let* ((gl (nl-webgl-js--canvas-gl (cdr entry))))
+         (nl-webgl-image (nl-webgl-js--canvas-width (cdr entry))
+                         (nl-webgl-js--canvas-height (cdr entry))
+                         (nl-webgl-js--straight (nl-webgl-pixels gl)))))
+      (_
+       (let* ((width (nl-webgl-js--element-size object "width"))
+              (height (nl-webgl-js--element-size object "height"))
+              (data (nl-webgl-js--property object "data")))
+         (cond
+          ((nl-js--objectp data)
+           (unless (and (> width 0) (> height 0))
+             (nl-js--throw-error "TypeError" "bad image source"))
+           (let ((pixels (make-vector (* width height) 0)))
+             (dotimes (i (* width height))
+               (let ((at (* i 4)))
+                 (aset pixels i
+                       (logior (logior (ash (truncate (nl-js--typed-get-impl data at)) 24)
+                                       (ash (truncate (nl-js--typed-get-impl data (+ at 1))) 16))
+                               (logior (ash (truncate (nl-js--typed-get-impl data (+ at 2))) 8)
+                                       (truncate (nl-js--typed-get-impl data (+ at 3))))))))
+             (nl-webgl-image width height pixels)))
+          ;; A canvas nothing was drawn on is transparent; an image that is
+          ;; not loaded has nothing to upload.
+          ((equal (nl-webgl-js--tag object) "CANVAS")
+           (nl-webgl-image (max 1 width) (max 1 height)
+                           (make-vector (* (max 1 width) (max 1 height)) 0)))
+          ((equal (nl-webgl-js--tag object) "IMG") (nl-webgl--image-make :width 0 :height 0))
+          (t (nl-js--throw-error "TypeError" "bad image source"))))))))
+
+(defun nl-webgl-js--tag (object)
+  "Return the tagName of OBJECT, or nil."
+  (let ((tag (nl-webgl-js--property object "tagName")))
+    (and (stringp tag) (nl-js-from-utf16 tag))))
+
+(defun nl-webgl-js--straight (pixels)
+  "Return PIXELS of a drawing buffer with their alpha divided out."
+  (let ((out (copy-sequence pixels))
+        (i 0))
+    (while (< i (length out))
+      (let* ((p (aref out i))
+             (a (logand p 255)))
+        (when (< 0 a 255)
+          (let ((value a))
+            (dolist (shift '(8 16 24))
+              (setq value (logior value
+                                  (ash (min 255 (/ (+ (* (logand (ash p (- shift)) 255) 255)
+                                                      (/ a 2))
+                                                   a))
+                                       shift))))
+            (aset out i value))))
+      (setq i (1+ i)))
+    out))
 
 (defun nl-webgl-js--value (v)
   "Return the Lisp argument for the JavaScript value V."
@@ -316,6 +446,22 @@
 
 ;;;; The host side.
 
+(defun nl-webgl-js--realm-setup (canvas)
+  "Give the realm of CANVAS the WebGL classes and constants."
+  (let* ((realm (nl-webgl-js--canvas-realm canvas))
+         (classes (mapcar (lambda (class)
+                            (cons class (nl-js-define-class realm class)))
+                          nl-webgl-js--classes)))
+    (nl-js--call-in
+     realm
+     (lambda ()
+       (setf (nl-webgl-js--canvas-prototypes canvas)
+             (mapcar (lambda (c) (cons (car c) (nl-js--get (cdr c) "prototype")))
+                     classes))
+       (let ((global (nl-js--new-object)))
+         (nl-webgl-js--constants global)
+         (set (nl-js--global-cell "WebGLRenderingContext") global))))))
+
 (defun nl-webgl-js-canvas (realm name &optional width height)
   "Define in REALM the global canvas NAME of WIDTH by HEIGHT (300 by 150).
 Return a handle for `nl-webgl-js-context' and `nl-webgl-js-document'."
@@ -332,9 +478,6 @@ Return a handle for `nl-webgl-js-context' and `nl-webgl-js-document'."
                              (if (eq slot 'width)
                                  (setf (nl-webgl-js--canvas-width canvas) n)
                                (setf (nl-webgl-js--canvas-height canvas) n)))))))))
-    (dolist (class nl-webgl-js--classes)
-      (let ((constructor (nl-js-define-class realm class)))
-        (push (cons class constructor) (nl-webgl-js--canvas-prototypes canvas))))
     (setf (nl-webgl-js--canvas-object canvas)
           (nl-js-define-object
            realm name
@@ -349,15 +492,7 @@ Return a handle for `nl-webgl-js-context' and `nl-webgl-js-document'."
                                         :null
                                       (or (nl-webgl-js--canvas-context canvas)
                                           (nl-webgl-js--new-context canvas (cadr a))))))))))
-    (nl-js--call-in
-     realm
-     (lambda ()
-       (setf (nl-webgl-js--canvas-prototypes canvas)
-             (mapcar (lambda (c) (cons (car c) (nl-js--get (cdr c) "prototype")))
-                     (nl-webgl-js--canvas-prototypes canvas)))
-       (let ((global (nl-js--new-object)))
-         (nl-webgl-js--constants global)
-         (set (nl-js--global-cell "WebGLRenderingContext") global))))
+    (nl-webgl-js--realm-setup canvas)
     canvas))
 
 (defun nl-webgl-js-context (canvas)
@@ -371,6 +506,118 @@ Return a handle for `nl-webgl-js-context' and `nl-webgl-js-document'."
      (nl-webgl-js--canvas-realm canvas) "document"
      :methods (mapcar (lambda (name) (cons name (lambda (_this &rest _) object)))
                       '("getElementById" "querySelector" "createElement")))))
+
+;;;; In the browser objects of nl-js-dom.
+
+(defconst nl-webgl-js--image-data-source "
+globalThis.ImageData = class ImageData {
+  constructor(a, b, c) {
+    let data = null, width = a, height = b;
+    if (typeof a === 'object') { data = a; width = b; height = c; }
+    width = Math.floor(Number(width));
+    if (data && height === undefined) height = data.length / 4 / width;
+    height = Math.floor(Number(height));
+    if (!(width > 0 && height > 0 && width <= 4096 && height <= 4096))
+      throw new RangeError('bad ImageData size');
+    if (data && data.length !== width * height * 4) throw new RangeError('bad ImageData data');
+    this.width = width;
+    this.height = height;
+    this.data = data || new Uint8ClampedArray(width * height * 4);
+  }
+};
+"
+  "The ImageData class, which nl-js-dom does not have.")
+
+(defun nl-webgl-js--data-url (url)
+  "Return the bytes of the data URL, or nil."
+  (and (string-match "\\`data:[^,]*;base64," url)
+       (condition-case nil
+           (base64-decode-string (substring url (match-end 0)))
+         (error nil))))
+
+(defun nl-webgl-js--decode (bytes)
+  "Return the picture in BYTES as an `nl-webgl--image', or nil.
+PNG is read by nl-canvas and the other formats by nl-image."
+  (require 'nl-image)
+  (condition-case nil
+      (let ((size (nl-image-size bytes)))
+        (when (and size (<= 1 (car size) 4096) (<= 1 (cdr size) 4096))
+          (if (eq (nl-image-type bytes) 'png)
+              (progn (require 'nl-canvas)
+                     (nl-webgl-js--canvas-image (nl-canvas-read-png bytes)))
+            (let ((picture (nl-image-decode bytes :max-pixels (* 4096 4096))))
+              (nl-webgl-image (nl-image-picture-width picture)
+                              (nl-image-picture-height picture)
+                              (nl-image-picture-data picture))))))
+    (error nil)))
+
+(defun nl-webgl-js--canvas-image (canvas)
+  "Return the pixels of the nl-canvas CANVAS as an `nl-webgl--image'."
+  (let* ((width (nl-canvas-width canvas))
+         (height (nl-canvas-height canvas))
+         (bytes (nl-canvas-image-data-data
+                 (nl-canvas-get-image-data canvas 0 0 width height)))
+         (pixels (make-vector (* width height) 0)))
+    (dotimes (i (* width height))
+      (let ((at (* i 4)))
+        (aset pixels i (logior (ash (aref bytes at) 24) (ash (aref bytes (+ at 1)) 16)
+                               (ash (aref bytes (+ at 2)) 8) (aref bytes (+ at 3))))))
+    (nl-webgl-image width height pixels)))
+
+(defun nl-webgl-js--load (element src read)
+  "Decode SRC for the image ELEMENT with READ; return (WIDTH . HEIGHT) or nil."
+  (remhash element nl-webgl-js--sources)
+  (let* ((bytes (or (nl-webgl-js--data-url src)
+                    (and read (funcall read src))))
+         (image (and (stringp bytes) (nl-webgl-js--decode bytes))))
+    (when image
+      (puthash element (list 'image image) nl-webgl-js--sources)
+      (cons (nl-webgl--image-width image) (nl-webgl--image-height image)))))
+
+(cl-defun nl-webgl-js-install (realm &rest options &key read &allow-other-keys)
+  "Give REALM a browser with WebGL and 2D canvases, and return REALM.
+READ is called with the address of an image, other than a base64 data URL,
+and returns its bytes as a unibyte string, or nil.  The other OPTIONS are
+those of `nl-js-dom-install'."
+  (require 'nl-js-dom)
+  (let ((plist nil)
+        (shared nil))
+    (while options
+      (unless (eq (car options) :read)
+        (setq plist (append plist (list (car options) (cadr options)))))
+      (setq options (cddr options)))
+    (apply
+     #'nl-js-dom-install realm
+     :image-loader (lambda (image src) (nl-webgl-js--load image src read))
+     :canvas-context
+     (lambda (element type attributes)
+       (cond
+        ((equal type "2d")
+         (require 'nl-webgl-js-2d)
+         (nl-webgl-js--surface element)
+         (nl-webgl-js-2d-context realm element
+                                 (lambda () (nl-webgl-js--surface element))
+                                 #'nl-webgl-js--canvas-source))
+        ((equal type "webgl")
+         (let ((canvas (nl-webgl-js--canvas-make
+                        :realm realm
+                        :width (max 1 (nl-webgl-js--element-size element "width"))
+                        :height (max 1 (nl-webgl-js--element-size element "height"))
+                        :object element
+                        :prototypes (nl-webgl-js--canvas-prototypes shared)
+                        :wrappers (make-hash-table :test 'eq :weakness 'key))))
+           (puthash element (cons 'webgl canvas) nl-webgl-js--sources)
+           (nl-webgl-js--new-context canvas (or attributes :undefined))))))
+     plist)
+    (setq shared (nl-webgl-js--canvas-make :realm realm))
+    (nl-webgl-js--realm-setup shared)
+    (nl-js-run realm nl-webgl-js--image-data-source)
+    realm))
+
+(defun nl-webgl-js-element-context (element)
+  "Return the nl-webgl context of the canvas ELEMENT, or nil."
+  (let ((entry (gethash element nl-webgl-js--sources)))
+    (and (eq (car entry) 'webgl) (nl-webgl-js--canvas-gl (cdr entry)))))
 
 (provide 'nl-webgl-js)
 ;;; nl-webgl-js.el ends here

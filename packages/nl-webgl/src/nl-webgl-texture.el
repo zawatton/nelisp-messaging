@@ -345,6 +345,8 @@ for UNSIGNED_BYTE, a Uint16Array for the packed types, or nil."
      ((not (nl-webgl--format-p internalformat)) (nl-webgl--error gl nl-webgl-INVALID_VALUE))
      ((not (nl-webgl--combination gl format type)) nil)
      ((/= format internalformat) (nl-webgl--error gl nl-webgl-INVALID_OPERATION))
+     ((and image (not (nl-webgl--image-pixels image)))
+      (nl-webgl--error gl nl-webgl-INVALID_VALUE))
      ((not (nl-webgl--size-ok gl target level width height border)) nil)
      (t (let ((texels (if image
                           (nl-webgl--unpack-image gl image format type)
@@ -377,6 +379,9 @@ ARGS is WIDTH HEIGHT FORMAT TYPE PIXELS, or FORMAT TYPE IMAGE."
     (setq level (nl-webgl--int level) xoffset (nl-webgl--int xoffset)
           yoffset (nl-webgl--int yoffset)
           bound (nl-webgl--bound-texture gl target))
+    (when (and image (not (nl-webgl--image-pixels image)))
+      (nl-webgl--error gl nl-webgl-INVALID_VALUE)
+      (setq bound nil))
     (when (and bound (nl-webgl--combination gl format type))
       (let ((old (and (< -1 level nl-webgl--levels)
                       (aref (aref (nl-webgl--texture-faces (car bound)) (cdr bound)) level))))
