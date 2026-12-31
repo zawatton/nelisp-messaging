@@ -21,8 +21,8 @@
 ;;   level from how those varyings change; any other lookup is at its bias or
 ;;   explicit level, 0 without one;
 ;; - a fragment shader with derivatives runs three times per fragment: at the
-;;   next pixel to the right and above, with the varyings moved by their
-;;   derivatives, then at the pixel; dFdx and dFdy are the differences.
+;;   other pixel of its 2x2 quad across and up or down, with the varyings
+;;   interpolated there, then at the pixel; dFdx and dFdy are the differences.
 ;;
 ;; A fragment shader of one assignment to gl_FragColor of a uniform, of a
 ;; varying, of vec4(varying vec3, 1.0) or of texture2D(sampler, varying vec2)
@@ -182,10 +182,17 @@
     (aset input 5 (nl-webgl-point-coord-x env))
     (aset input 6 (nl-webgl-point-coord-y env))))
 
-(defun nl-webgl--glsl-moved (env varyings moved axis)
-  "Store into MOVED the VARYINGS of ENV one pixel further along AXIS (12 or 13)."
-  (dotimes (k (length varyings))
-    (aset moved k (+ (aref varyings k) (nl-webgl--derivative env k axis)))))
+(defun nl-webgl--glsl-moved (env varyings moved axis step)
+  "Store into MOVED the VARYINGS of ENV moved STEP pixels along AXIS (12 or 13).
+The interpolation is that of the rasterizer, with perspective when it has it."
+  (let ((w (aref env 5))
+        (wx (aref env (- axis 2))))
+    (dotimes (k (length varyings))
+      (let ((v (aref varyings k))
+            (q (aref (aref env axis) k)))
+        (aset moved k (if (aref env 15)
+                          (/ (+ (* v w) (* q step)) (+ w (* wx step)))
+                        (+ v (* q step))))))))
 
 (defun nl-webgl--glsl-functions (linked floats cell)
   "Return (VERTEX . FRAGMENT) in nl-webgl's calling convention for LINKED.
@@ -198,6 +205,7 @@ environment."
                                            (member (nth 2 x) '("dFdx" "dFdy" "fwidth"))))))
          (point (nl-webgl--glsl-uses-var fs "gl_PointCoord"))
          (mode (cons nil nil))          ; nil, or the vector being recorded
+         (step (vector 1.0 1.0))        ; towards the other pixel of the quad
          (right (make-vector 1024 0.0))
          (above (make-vector 1024 0.0))
          (vertex (apply #'nl-glsl-function linked 'vertex samplers))
@@ -208,8 +216,12 @@ environment."
                                           (let ((i (logand site 1023)))
                                             (if (car mode)
                                                 (progn (aset (car mode) i value) 0.0)
-                                              (- (aref (if (= axis 0) right above) i)
-                                                 value))))))))
+                                              ;; The pixel is the first or the
+                                              ;; second of its 2x2 quad.
+                                              (let ((other (aref (if (= axis 0) right above) i)))
+                                                (if (> (aref step axis) 0)
+                                                    (- other value)
+                                                  (- value other))))))))))
          (nv (nl-glsl-program-varying-size linked))
          (vvary (make-vector nv 0.0))
          (vout (make-vector 5 0.0))
@@ -232,16 +244,20 @@ environment."
        (lambda (_uniforms varyings out env)
          (setcar cell env)
          (nl-webgl--glsl-inputs input env point)
-         (nl-webgl--glsl-moved env varyings moved 12)
-         (aset input 0 (+ (aref input 0) 1.0))
-         (setcar mode right)
-         (funcall fragment input floats moved color)
-         (nl-webgl--glsl-moved env varyings moved 13)
-         (aset input 0 (- (aref input 0) 1.0))
-         (aset input 1 (+ (aref input 1) 1.0))
-         (setcar mode above)
-         (funcall fragment input floats moved color)
-         (aset input 1 (- (aref input 1) 1.0))
+         (let ((dx (if (= (logand (aref env 1) 1) 0) 1.0 -1.0))
+               (dy (if (= (logand (aref env 2) 1) 0) 1.0 -1.0)))
+           (aset step 0 dx)
+           (aset step 1 dy)
+           (nl-webgl--glsl-moved env varyings moved 12 dx)
+           (aset input 0 (+ (aref input 0) dx))
+           (setcar mode right)
+           (funcall fragment input floats moved color)
+           (nl-webgl--glsl-moved env varyings moved 13 dy)
+           (aset input 0 (- (aref input 0) dx))
+           (aset input 1 (+ (aref input 1) dy))
+           (setcar mode above)
+           (funcall fragment input floats moved color)
+           (aset input 1 (- (aref input 1) dy)))
          (setcar mode nil)
          (funcall fragment input floats varyings out))))))
 

@@ -538,6 +538,10 @@ open segment, so the last pixel of a strip segment is the first of the next."
 
 (defun nl-webgl--point (st x y z w v size bounds)
   "Rasterize a point of SIZE pixels centred on X Y with the state ST."
+  ;; The centre is on the grid of the triangle vertices.
+  (let ((grid (float (ash 1 nl-webgl-subpixel-bits))))
+    (setq x (/ (round (* x grid)) grid)
+          y (/ (round (* y grid)) grid)))
   (let* ((half (/ size 2.0))
          (x0 (max (nth 0 bounds) (ceiling (- x half 0.5))))
          (x1 (min (nth 2 bounds) (ceiling (- (+ x half) 0.5))))

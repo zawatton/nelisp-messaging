@@ -1,0 +1,83 @@
+;;; webgl-apps.el --- run the programs of apps/ with nl-js and compare -*- lexical-binding: t; -*-
+
+;; This program is free software; you can redistribute it and/or modify
+;; it under the terms of the GNU General Public License as published by
+;; the Free Software Foundation, either version 3 of the License, or
+;; (at your option) any later version.
+
+;;; Commentary:
+
+;; (nla-main APPS BROWSER-OUTPUT SIZE): run every program unchanged and compare
+;; the picture with what Chromium drew.  Status 1 when one differs too much.
+
+;;; Code:
+
+(require 'nl-webgl-js)
+
+(defconst nla-read
+  "\nvar __px = new Uint8Array(canvas.width * canvas.height * 4);\
+gl.readPixels(0, 0, canvas.width, canvas.height, gl.RGBA, gl.UNSIGNED_BYTE, __px);\
+var __out = Array.prototype.join.call(__px, \",\");")
+
+(defconst nla-tolerance 3 "Largest difference of a channel that counts as equal.")
+
+(defconst nla-allowances
+  '(("grid-lines.js" 0 8)               ; lines of width fwidth
+    ("instances-by-loop.js" 2 3))       ; 2 pixels on edges of rotated squares
+  "List of (NAME PIXELS TOLERANCE) for the programs that need more.")
+
+(defun nla-file (file)
+  "Return the text of FILE."
+  (with-temp-buffer (insert-file-contents file) (buffer-string)))
+
+(defun nla-run (source size)
+  "Run SOURCE with a canvas of SIZE and return the channel values it read."
+  (let* ((realm (nl-js-make-realm))
+         (canvas (nl-webgl-js-canvas realm "canvas" size size)))
+    (nl-webgl-js-document canvas)
+    (nl-js-run realm (concat source nla-read))
+    (mapcar #'string-to-number (split-string (nl-js-from-utf16 (nl-js-get realm "__out")) ","))))
+
+(defun nla-compare (ours theirs tolerance)
+  "Return (PIXELS . LARGEST) differing between OURS and THEIRS."
+  (let ((count 0) (largest 0))
+    (while ours
+      (let ((bad 0))
+        (dotimes (_ 4)
+          (let ((d (abs (- (car ours) (car theirs)))))
+            (setq largest (max largest d))
+            (when (> d tolerance) (setq bad 1)))
+          (setq ours (cdr ours) theirs (cdr theirs)))
+        (setq count (+ count bad))))
+    (cons count largest)))
+
+(defun nla-main (apps browser size &optional only)
+  "Compare the programs of the directory APPS with the pictures in BROWSER.
+SIZE is the width and height of the canvas; ONLY limits the run to one file."
+  (setq nl-webgl-subpixel-bits 4)       ; as SwiftShader
+  (let ((common (nla-file (expand-file-name "common.js" apps)))
+        (failures 0)
+        (count 0))
+    (dolist (file (directory-files apps nil "\\.js\\'"))
+      (unless (or (equal file "common.js") (and only (not (equal file only))))
+        (setq count (1+ count))
+        (let* ((allowance (assoc file nla-allowances))
+               (result
+                (condition-case err
+                    (nla-compare
+                     (nla-run (concat common (nla-file (expand-file-name file apps))) size)
+                     (mapcar #'string-to-number
+                             (split-string
+                              (nla-file (expand-file-name (concat file ".pixels") browser)) ","))
+                     (or (nth 2 allowance) nla-tolerance))
+                  (error (format "%S" err))))
+               (ok (and (consp result) (<= (car result) (or (nth 1 allowance) 0)))))
+          (unless ok (setq failures (1+ failures)))
+          (princ (if (consp result)
+                     (format "%s %s: %d differ (allowed %d), max %d\n" (if ok "ok  " "FAIL")
+                             file (car result) (or (nth 1 allowance) 0) (cdr result))
+                   (format "FAIL %s: %s\n" file (substring result 0 (min 300 (length result)))))))))
+    (princ (format "%d programs, %d failures\n" count failures))
+    (kill-emacs (if (= failures 0) 0 1))))
+
+;;; webgl-apps.el ends here

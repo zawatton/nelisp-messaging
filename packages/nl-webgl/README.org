@@ -118,8 +118,8 @@ varying is drawn by the span loops.
 What nl-glsl does not give, and what is done instead:
 - no level of detail: a lookup at unchanged varyings gets it from their derivatives, any other lookup uses the bias
   or explicit level, 0 without one;
-- derivatives come from a hook only: a fragment shader that uses them runs three times per fragment (next pixel
-  right, next pixel up, the pixel), so they are forward differences, not those of 2x2 quads.
+- derivatives come from a hook only: a fragment shader that uses them runs three times per fragment (the two
+  neighbours in its 2x2 quad, then the pixel).
 
 * JavaScript
 
@@ -136,3 +136,7 @@ are stored as bytes).  The drawing buffer keeps the size the canvas has at the f
 =Image= and no 2D canvas: a texture comes from a typed array or from an object with =width=, =height= and =data=.
 On a NeLisp without a byte compiler this file turns =nl-js-byte-compile= off (nl-js takes a bound =byte-compile=
 to mean a working one).
+
+The programs of =test/apps= (18, in the manner of tutorials) run unchanged in Chromium and in nl-js;
+=tools/webgl-compare.sh= compares their pictures, 64x64.  Channels may differ by 3; =grid-lines.js= by 8,
+=instances-by-loop.js= in 2 pixels.
