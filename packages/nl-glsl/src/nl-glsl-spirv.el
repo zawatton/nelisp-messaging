@@ -1160,22 +1160,24 @@ THEN and ELSE are functions; only the one chosen runs."
     (nl-glsl-spirv--end 249 (if first check start))
     (when first
       (nl-glsl-spirv--label check)
-      (let ((c (nl-glsl-spirv--expr test)))
-        (nl-glsl-spirv--end 250 c start merge)))
+      (let* ((c (nl-glsl-spirv--expr test))
+             (within (nl-glsl-spirv--count-iteration)))
+        (nl-glsl-spirv--end 250 (nl-glsl-spirv--op 167 (nl-glsl-spirv--type 'bool) c within)
+                            start merge)))
     (nl-glsl-spirv--label start)
     (let ((nl-glsl-spirv--loops (cons (cons next merge) nl-glsl-spirv--loops)))
       (nl-glsl-spirv--statement body))
     (nl-glsl-spirv--end 249 next)
     (nl-glsl-spirv--label next)
     (when step (nl-glsl-spirv--expr step))
-    ;; The condition of a do loop may hold branches of its own, so the back
-    ;; edge leaves from a block of its own.
-    (let* ((again (and (not first) (nl-glsl-spirv--expr test)))
-           (within (nl-glsl-spirv--count-iteration))
-           (go (if again
-                   (nl-glsl-spirv--op 167 (nl-glsl-spirv--type 'bool) again within)
-                 within)))
-      (nl-glsl-spirv--end 250 go header merge))
+    ;; A loop testing first goes back without a condition: lavapipe loses the
+    ;; exit of the check block when the back edge has one too.
+    (if first
+        (nl-glsl-spirv--end 249 header)
+      (let* ((again (nl-glsl-spirv--expr test))
+             (within (nl-glsl-spirv--count-iteration)))
+        (nl-glsl-spirv--end 250 (nl-glsl-spirv--op 167 (nl-glsl-spirv--type 'bool) again within)
+                            header merge)))
     (nl-glsl-spirv--label merge)))
 
 ;;;; The entry point.

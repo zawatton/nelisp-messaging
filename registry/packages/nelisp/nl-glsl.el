@@ -7,7 +7,7 @@
  :version "0.2.0"
  :class 'emacs-package
  :systems
- '((x86_64-linux :source (:type url :url "file://dist/nl-glsl-0.2.0.tar.gz" :sha256 "sha256-679819c7056d167fffc2a65caf03d55258ef5260e293d14e8018934bc6cf5d21") :dependencies nil :install (:type build :build-system emacs-package :pname "nl-glsl" :load-paths ("src") :extra-data-paths ("README.org") :features (nl-glsl)))
-   (x86_64-windows :source (:type url :url "file://dist/nl-glsl-0.2.0.tar.gz" :sha256 "sha256-679819c7056d167fffc2a65caf03d55258ef5260e293d14e8018934bc6cf5d21") :dependencies nil :install (:type build :build-system emacs-package :pname "nl-glsl" :load-paths ("src") :extra-data-paths ("README.org") :features (nl-glsl)))))
+ '((x86_64-linux :source (:type url :url "file://dist/nl-glsl-0.2.0.tar.gz" :sha256 "sha256-57fd99af0b2421e766ee387d7005d80a3d795a04f847573e4a9edfc2e16e3eeb") :dependencies nil :install (:type build :build-system emacs-package :pname "nl-glsl" :load-paths ("src") :extra-data-paths ("README.org") :features (nl-glsl)))
+   (x86_64-windows :source (:type url :url "file://dist/nl-glsl-0.2.0.tar.gz" :sha256 "sha256-57fd99af0b2421e766ee387d7005d80a3d795a04f847573e4a9edfc2e16e3eeb") :dependencies nil :install (:type build :build-system emacs-package :pname "nl-glsl" :load-paths ("src") :extra-data-paths ("README.org") :features (nl-glsl)))))
 
 ;;; nl-glsl.el ends here
