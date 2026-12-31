@@ -34,7 +34,7 @@
 
 (defun nl-image-xml--text (string)
   "Decode the UTF-8 bytes STRING and replace its character references."
-  (let ((text (decode-coding-string string 'utf-8))
+  (let ((text (decode-coding-string string 'utf-8-unix))
         (parts nil)
         (start 0)
         (i 0))
@@ -109,7 +109,7 @@
              ((equal (substring string i (min n (+ i 9))) "<![CDATA[")
               (let ((end (nl-image-xml--find string "]]>" (+ i 9))))
                 (when stack
-                  (push (decode-coding-string (substring string (+ i 9) end) 'utf-8)
+                  (push (decode-coding-string (substring string (+ i 9) end) 'utf-8-unix)
                         (cddr (car stack))))
                 (setq i (+ end 3))))
              (t

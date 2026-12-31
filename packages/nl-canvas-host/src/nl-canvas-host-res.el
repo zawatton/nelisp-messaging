@@ -71,7 +71,7 @@ editor image answers wrongly."
            (name (and plain (nl-canvas-host-res--unescape plain))))
       (when name
         (unless (multibyte-string-p name)
-          (setq name (decode-coding-string name 'utf-8)))
+          (setq name (decode-coding-string name 'utf-8-unix)))
         (let ((parts (split-string name "/")))
           (unless (or (equal name "")
                       (string-match-p "\\`[/\\\\~]" name)

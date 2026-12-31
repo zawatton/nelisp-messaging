@@ -102,7 +102,7 @@
 
 (defun nl-mime--utf8 (bytes strict)
   "Decode BYTES as UTF-8.  With STRICT return nil if they are not."
-  (let ((text (decode-coding-string bytes 'utf-8)))
+  (let ((text (decode-coding-string bytes 'utf-8-unix)))
     (cond ((not (string-match-p nl-mime--raw-regexp text)) text)
           (strict nil)
           (t (replace-regexp-in-string nl-mime--raw-regexp
@@ -226,7 +226,7 @@
 (defun nl-mime--raw-text (value)
   "Decode the unibyte header VALUE if it holds raw 8-bit or ISO-2022 bytes."
   (if (string-match-p "\\`[\0-\032\034-\177]*\\'" value)
-      (decode-coding-string value 'utf-8)
+      (decode-coding-string value 'utf-8-unix)
     (nl-mime--guess value)))
 
 (defun nl-mime--unescape (value mark)
@@ -474,7 +474,7 @@ HEADER is a unibyte string.  Return (VALUE . ((NAME . DECODED) ...))."
       (let ((token (match-string 0 header)))
         (setq start (match-end 0))
         (when (<= (length token) 252)
-          (push (decode-coding-string token 'utf-8) out))))
+          (push (decode-coding-string token 'utf-8-unix) out))))
     (nreverse (butlast out (max 0 (- (length out) 30))))))
 
 (defun nl-mime-header-text (fields name)
@@ -531,7 +531,7 @@ HEADER is a unibyte string.  Return (VALUE . ((NAME . DECODED) ...))."
            (disposition (nl-mime-parse-parameters
                          (or (nl-mime--field fields "content-disposition") "")))
            (kind (if (string-search "/" (car type))
-                     (decode-coding-string (car type) 'utf-8)
+                     (decode-coding-string (car type) 'utf-8-unix)
                    "text/plain"))
            (boundary (cdr (assoc "boundary" (cdr type))))
            (encoding (nl-mime--field fields "content-transfer-encoding")))
@@ -581,7 +581,7 @@ HEADER is a unibyte string.  Return (VALUE . ((NAME . DECODED) ...))."
                             :size (length data)
                             :data data
                             :content-id (if (string-match "\\`[ \t]*<?\\([^<> \t]+\\)>?" id)
-                                            (decode-coding-string (match-string 1 id) 'utf-8)
+                                            (decode-coding-string (match-string 1 id) 'utf-8-unix)
                                           "")
                             :inline (not attached))
                       nl-mime--files)))

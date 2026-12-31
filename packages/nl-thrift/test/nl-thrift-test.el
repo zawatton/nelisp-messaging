@@ -93,4 +93,10 @@
   (should-error (nl-thrift-decode-struct "\u3042") :type 'nl-thrift-malformed)
   (should-error (nl-thrift-decode-struct "" 1) :type 'nl-thrift-malformed))
 
+(ert-deftest nl-thrift-line-ends ()
+  "CR LF and lone CR survive decoding; the text does not fall back to bytes."
+  (dolist (text '("\u3053\r\n\u3093" "\u3053\r\u3093" "\u3053\n\u3093" "ab\r\nc"))
+    (let ((raw (encode-coding-string text 'utf-8-unix)))
+      (should (equal (nl-thrift--maybe-string raw) text)))))
+
 ;;; nl-thrift-test.el ends here

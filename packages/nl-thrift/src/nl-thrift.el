@@ -319,8 +319,8 @@
 
 (defun nl-thrift--maybe-string (raw)
   "Decode RAW as UTF-8, or return RAW itself when it is not valid UTF-8."
-  (let ((s (decode-coding-string raw 'utf-8)))
-    (if (equal (encode-coding-string s 'utf-8) raw) s raw)))
+  (let ((s (decode-coding-string raw 'utf-8-unix)))
+    (if (equal (encode-coding-string s 'utf-8-unix) raw) s raw)))
 
 (defun nl-thrift--read-size (st)
   "Read a list/set header from ST.  Return (COUNT . ELEMENT-CODE)."
@@ -428,7 +428,7 @@ Return (STRUCT . END-POSITION)."
         (signal 'nl-thrift-malformed (list "bad message type")))
       (let* ((seq (nl-thrift--rvarint st))
              (name (nl-thrift--rbytes st (nl-thrift--rvarint st))))
-        (list (decode-coding-string name 'utf-8)
+        (list (decode-coding-string name 'utf-8-unix)
               type
               seq
               (nl-thrift--read-struct st))))))
