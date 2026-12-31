@@ -158,6 +158,28 @@ globalThis.webkitAudioContext=globalThis.AudioContext;})();"
                     (t "text/plain")))
              (nl-canvas-host--js-string (concat (append bytes nil))))))))
 
+(defconst nl-canvas-host--finalization
+  "(function () {
+  if (typeof WeakRef === 'undefined') {
+    const targets = new WeakMap();
+    globalThis.WeakRef = class WeakRef {
+      constructor(target) {
+        if (Object(target) !== target) throw new TypeError('WeakRef target must be an object');
+        targets.set(this, target);
+      }
+      deref() { return targets.get(this); }
+    };
+  }
+  if (typeof FinalizationRegistry !== 'undefined') return;
+  globalThis.FinalizationRegistry = class FinalizationRegistry {
+    constructor(cleanup) { if (typeof cleanup !== 'function') throw new TypeError('cleanup must be a function'); }
+    register() {}
+    unregister() { return false; }
+  };
+})();"
+  "A WeakRef that keeps its target and a FinalizationRegistry that never calls
+back, both of which a browser that collects nothing also shows.")
+
 (defun nl-canvas-host--prelude (host source seed)
   "Run in HOST the helper scripts that SOURCE needs, and seed it with SEED."
   (let ((realm (nl-canvas-host-realm host))
@@ -177,6 +199,8 @@ globalThis.webkitAudioContext=globalThis.AudioContext;})();"
          host (lambda ()
                 (nl-canvas-host--function "__nlRead" #'nl-canvas-host--read-for-page)))
         (nl-js-run realm nl-canvas-host--fetch))
+      (when (string-match-p "FinalizationRegistry\\|WeakRef" source)
+        (nl-js-run realm nl-canvas-host--finalization))
       (when (string-match-p "Audio" source)
         (nl-js-run realm nl-canvas-host--audio)))))
 
@@ -225,7 +249,7 @@ Classic scripts run first; module scripts and classic scripts of a file with
     ;; not known yet.
     (nl-canvas-host--prelude
      host (concat (mapconcat #'cadr (append now later) "\n")
-                  (if modules " createImageBitmap Audio" ""))
+                  (if modules " createImageBitmap Audio FinalizationRegistry" ""))
      seed)
     (dolist (s now)
       (nl-canvas-host--run-script host (cadr s) (car s) (nth 2 s)))

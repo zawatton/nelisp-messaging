@@ -20,6 +20,15 @@
   (when (getenv "NL_GPU_SERVER")
     (setq nelisp-gpu-server-bin (getenv "NL_GPU_SERVER"))))
 
+;; A page whose plan says "webgl2":true runs with WebGL 2 contexts.
+(defvar nl-webgl-enable-webgl2)
+
+(defun render--webgl2-p (file)
+  "Non-nil when the plan of FILE asks for WebGL 2."
+  (with-temp-buffer
+    (insert-file-contents file)
+    (and (search-forward "\"webgl2\":true" nil t) t)))
+
 (defun render--event (host event)
   "Send EVENT to HOST."
   (pcase event
@@ -32,6 +41,7 @@
 (defun render--one (job out)
   "Draw the frames of JOB into the directory OUT."
   (pcase-let* ((`(,name ,file ,times ,events) job)
+               (nl-webgl-enable-webgl2 (render--webgl2-p file))
                (font (getenv "NL_FONT"))
                (host (nl-canvas-host-open
                       file

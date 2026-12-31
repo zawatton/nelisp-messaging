@@ -6,6 +6,7 @@ var p = program('layout(location = 2) in vec2 a; flat out uint bits; flat out in
   'float total(float[3] w){ float s = 0.0; for (int i = 0; i < w.length(); i++) s += w[i]; return s; }\n' +
   'void main(){ float w[3] = float[3](0.1, 0.2, 0.3); float c = 0.0;\n' +
   '  switch (k & 3) { case 0: c = 0.2; break; case 1: c = 0.4; case 2: c += 0.3; break; default: c = 0.9; }\n' +
+  '  float whole; float part = modf(c * 7.0, whole); c = part * 0.5 + whole * 0.05;\n' +
   '  uint x = (bits >> 2) % 251u + u.x / u.y; vec3 r = (m * (t * m[0])) * 0.5 + 0.5;\n' +
   '  color = vec4(float(x & 255u) / 255.0, c + total(w) * 0.1, r.x, 1.0); }');
 attribute(2, [-0.9, -0.9, 0.9, -0.8, -0.8, 0.9, -0.6, 0.9, 0.9, -0.6, 0.9, 0.9], 2);

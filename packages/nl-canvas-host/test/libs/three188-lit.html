@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<!-- plan {"times":[100],"tol":"soft","webgl2":true} -->
+<html><body style="margin:0">
+<canvas id="c" width="320" height="240"></canvas>
+<script type="module">
+import * as THREE from './lib/three-today/three.module.js';
+const renderer = new THREE.WebGLRenderer({ canvas: document.getElementById('c'), antialias: false, preserveDrawingBuffer: true });
+// The renderer of today's three.js is its WebGL 2 one.
+if (THREE.REVISION !== '188' || !(renderer instanceof THREE.WebGLRenderer) ||
+    !(renderer.getContext() instanceof WebGL2RenderingContext)) throw new Error('not three.js 188 on WebGL 2');
+renderer.setSize(320, 240, false);
+const scene = new THREE.Scene(); scene.background = new THREE.Color(0x202830);
+const camera = new THREE.PerspectiveCamera(45, 320 / 240, 0.1, 100); camera.position.set(0, 0, 4);
+function checker() {
+  const sheet = document.createElement('canvas'); sheet.width = sheet.height = 64;
+  const g = sheet.getContext('2d');
+  for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) { g.fillStyle = (x + y) % 2 ? '#e76f51' : '#f1faee'; g.fillRect(8 * x, 8 * y, 8, 8); }
+  const tex = new THREE.CanvasTexture(sheet); tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+scene.add(new THREE.AmbientLight(0x405060, 1.5));
+const sun = new THREE.DirectionalLight(0xffffff, 2.0); sun.position.set(2, 3, 4); scene.add(sun);
+const ball = new THREE.Mesh(new THREE.SphereGeometry(0.8, 24, 16), new THREE.MeshStandardMaterial({ color: 0x2a9d8f, roughness: 0.4, metalness: 0.1 }));
+ball.position.x = -0.9; scene.add(ball);
+const knot = new THREE.Mesh(new THREE.TorusKnotGeometry(0.45, 0.16, 64, 12), new THREE.MeshPhongMaterial({ color: 0xe9c46a, shininess: 40 }));
+knot.position.x = 0.95; scene.add(knot);
+renderer.render(scene, camera);
+if (renderer.info.render.triangles === 0) throw new Error('nothing was drawn');
+</script>
+</body></html>

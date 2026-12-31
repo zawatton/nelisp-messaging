@@ -31,4 +31,12 @@ pixi.js-legacy 7.4.3 dist/pixi-legacy.min.js 83f0bbe05dcaaec2fe9b442810df7f7dddc
 three 0.160.0 build/three.min.js 1ee2f935c4f555814b388e87b5ef78a44856bd2e9d0feb88643a6e193fb42856
 phaser 3.88.2 dist/phaser.min.js 58f96e06b45e1949f6355f77affab3d00e621a6566609022879810ce0506937f
 LIST
-echo "fetch.sh: 7 libraries in $dir/lib"
+# three.js of today is two ES modules.
+name=three version=0.188.0 tgz=$tmp/three-today.tgz
+curl -sfL --max-time 120 -o "$tgz" "https://registry.npmjs.org/$name/-/$name-$version.tgz"
+printf '%s  %s\n' 6a831e501974e52888e996ef7f02dd6e4d964e469717f3171249a14049d8b8d9 "$tgz" | sha256sum -c - >/dev/null
+mkdir -p "$dir/lib/three-today"
+for file in three.module.js three.core.js; do
+    tar -xzOf "$tgz" "package/build/$file" >"$dir/lib/three-today/$file"
+done
+echo "fetch.sh: 8 libraries in $dir/lib"

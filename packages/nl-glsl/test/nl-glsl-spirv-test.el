@@ -167,6 +167,7 @@ float sum(float[3] v) { float t = 0.0; for (int k = 0; k < v.length(); k++) t +=
 float[3] make(float x) { return float[3](x, x + 1.0, x + 2.0); }
 void main(){ float a[3] = make(f); float b[3]; b = a; float x = 0.0;
   for (int k = 0; k < 4; k++) { switch (i + k) { case 0: x += 1.0; case 1: x += 2.0; break; case 2: continue; default: x += sum(b); } }
+  vec2 whole; x += modf(vec2(x * 1.5, -x), whole).x + whole.y;
   bvec3 n = isnan(vec3(x)); bvec3 m = isinf(vec3(x));
   int bits = floatBitsToInt(x) + int(floatBitsToUint(f));
   vec3 y = mix(vec3(0), vec3(1), bvec3(true, false, x > 1.0)) + intBitsToFloat(bits) + uintBitsToFloat(1u);

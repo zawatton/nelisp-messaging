@@ -306,6 +306,15 @@ gl.clearColor(0, 1, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT);
     (should (equal (nl-canvas-host-test--lines) '("true true null function")))
     (should (= (nl-canvas-host-test--pixel host 1 1) #x00ff00ff))))
 
+(ert-deftest nl-canvas-host-weak-ref ()
+  "A page that names them gets a WeakRef and a FinalizationRegistry."
+  (let ((host (nl-canvas-host-test--open
+               "var o = {}; var r = new WeakRef(o); var f = new FinalizationRegistry(function () {});
+f.register(o, 1); console.log(r.deref() === o, f.unregister(o));" :type 'js)))
+    (should-not nl-canvas-host-test--errors)
+    (should (equal (nl-canvas-host-test--lines) '("true false")))
+    host))
+
 (ert-deftest nl-canvas-host-hostile-input ()
   (dolist (call (list (lambda () (nl-canvas-host-open 5))
                       (lambda () (nl-canvas-host-open "no-such-file.html"))

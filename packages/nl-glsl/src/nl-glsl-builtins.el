@@ -162,6 +162,7 @@
       (dolist (name '("sinh" "cosh" "tanh" "asinh" "acosh" "atanh" "trunc" "round" "roundEven"))
         (each name (lambda (g _) (list g g)) 'es3))
       (each "mix" (lambda (g n) (list g g g (nl-glsl--vector-of 'bool n))) 'es3)
+      (each "modf" (lambda (g _) (list g g g)) 'es3)
       ;; Textures.
       (add "texture2D" 'vec4 '(sampler2D vec2) 'es1)
       (add "texture2D" 'vec4 '(sampler2D vec2 float) 'fragment-es1)

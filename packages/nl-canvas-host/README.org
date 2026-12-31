@@ -47,7 +47,9 @@ the page's directory.  Dynamic =import()= and import maps are missing.
   version and SHA-256 and makes pages that
   =NL_PROGRAMS=DIR tools/canvas-host-compare.sh= compares with Chromium:
   Chart.js 4.4.9, Konva 9.3.20, Fabric.js 6.7.1, PixiJS (legacy) 7.4.3,
-  three.js 0.160.0 and Phaser 3.88.2 (MIT), p5.js 1.11.10 (LGPL-2.1), with
+  three.js 0.160.0 and Phaser 3.88.2 (MIT), p5.js 1.11.10 (LGPL-2.1), and
+  five WebGL 2 pages of three.js 0.188.0 (its ES modules, each asserting the
+  renderer and the context), with
   animation, mouse and keys.  On NeLisp, with the engine of nl-js compiled
   (=tools/js-compile.sh=, once per runtime), most load in a few seconds,
   p5.js in about 8 and Phaser in about 14; drawing WebGL on the CPU takes
@@ -63,8 +65,10 @@ the nearest such element around it; other markup is left out.
 
 * Missing
 CSS layout, HTML other than what canvas pages use, audio, video, network,
-workers.  WebGL 2 is off: with =nl-webgl-enable-webgl2= non-nil, =getContext('webgl2')= is nl-webgl's
-incomplete WebGL 2, drawn on the CPU.
+workers.  WebGL 2 is off unless =nl-webgl-enable-webgl2= is non-nil, since only
+the CPU draws it: =getContext('webgl2')= then is nl-webgl's WebGL 2, as far as
+its =docs/webgl2.md= says, and three.js of today runs.  A =WeakRef= keeps its
+target and a =FinalizationRegistry= never calls back.
 
 =getContext('webgl')= is [[file:../nl-webgl/README.org][nl-webgl]] when it can be loaded, else null: =gl.canvas= is
 the element, a new width or height is followed, and =toDataURL=, =drawImage=

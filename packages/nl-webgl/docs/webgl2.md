@@ -67,6 +67,12 @@ exchanged must fail. Both pass on GNU Emacs and NeLisp. Supported means what is 
 - Transform feedback of two varyings into separate buffers with `RASTERIZER_DISCARD`; `ANY_SAMPLES_PASSED`
   queries and a fence sync.
 
+- `modf`.
+- three.js 0.188.0, unchanged, through nl-canvas-host, five pages of its `test/libs` (`three188-*`, 320 by 240,
+  each asserting `WebGLRenderer` on a `WebGL2RenderingContext`): a textured cube; standard and Phong materials
+  with lights; an instanced mesh with instance colours and fog; a render target with 4 samples used as a
+  texture; a directional shadow map. Same result on GNU Emacs and NeLisp, and a tampered picture fails.
+
 Not compared, so not claimed: shadow samplers other than 2D, cube maps in 3.00, the gradient and projective
 texture functions, `gl_FragDepth`, other formats, `INTERLEAVED_ATTRIBS`, `TRANSFORM_FEEDBACK_PRIMITIVES_WRITTEN`,
 `clearBuffer` of depth and integers, `invalidateFramebuffer`, `framebufferTextureLayer`, `copyTexSubImage3D`.

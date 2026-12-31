@@ -519,11 +519,21 @@ SIZE `unsized' gives the length nil, for an initializer to settle."
                  (nl-glsl--builtin-available (nth 2 s) nl-glsl--stage nl-glsl--ver nl-glsl--exts))
         (setq found s)))
     (unless found (nl-glsl--no-overload line name))
-    (let ((node (list 'builtin (nth 0 found) name args)))
+    (if (equal name "modf")
+        (nl-glsl--modf line (nth 0 found) args)
+     (let ((node (list 'builtin (nth 0 found) name args)))
       (if (or (memq (nth 2 found) '(derivative))
               (and (string-prefix-p "tex" name)))
           node
-        (apply #'nl-glsl--maybe-fold node args)))))
+        (apply #'nl-glsl--maybe-fold node args))))))
+
+(defun nl-glsl--modf (line type args)
+  "Type modf of TYPE at LINE: x - (i = trunc(x)) for ARGS x and i.
+The argument x is evaluated twice."
+  (let ((x (car args))
+        (i (cadr args)))
+    (nl-glsl--check-writable line "modf" i)
+    (list 'arith type "-" x (list 'assign type i (list 'builtin type "trunc" (list x))))))
 
 (defun nl-glsl--construct (line type args)
   "Type the constructor of TYPE with ARGS at LINE."

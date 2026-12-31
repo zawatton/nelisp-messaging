@@ -90,7 +90,7 @@ evaluated instead: the results are equal, only the speed differs.
   =textureGrad=, =texelFetch=, =textureSize=, =transpose=, =outerProduct=,
   =determinant=, =inverse=, =isnan=, =isinf= and the float bit casts.
   *Not* implemented: the =Offset= texture functions, the =pack=/=unpack=
-  functions, =modf=, interface blocks between stages (ES 3.00 has none),
+  functions, interface blocks between stages (ES 3.00 has none),
   =precise=.
 - The SPIR-V back end takes 3.00 too and answers nil for what it cannot
   translate (block arrays with an instance name, structure varyings, a
