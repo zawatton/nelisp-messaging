@@ -182,6 +182,11 @@
                            (t "Object")))))))
 
 (defun nl-js--define-property (o key desc)
+  (if (and (nl-js--objectp o) (eq (aref o 3) 'Proxy))
+      (nl-js--proxy-define o key desc)
+    (nl-js--define-own-property o key desc)))
+
+(defun nl-js--define-own-property (o key desc)
   (unless (nl-js--objectp desc) (nl-js--type-error "Property description must be an object"))
   (when (aref o 4) (nl-js--materialize o key))
   (let* ((has (lambda (n) (nl-js--has desc n)))

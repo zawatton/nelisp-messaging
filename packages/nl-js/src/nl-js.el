@@ -20,6 +20,7 @@
 (require 'nl-js-typed)
 (require 'nl-js-early)
 (require 'nl-js-intl)
+(require 'nl-js-reflect)
 
 (defvar nl-js-byte-compile t
   "Byte-compile generated code and, on first use, the runtime.")
@@ -140,7 +141,8 @@ to its source text)."
          (nl-js--init-promise g)
          (nl-js--init-regexp g)
          (nl-js--init-typed g)
-         (nl-js--init-intl))))
+         (nl-js--init-intl)
+         (nl-js--init-reflect g))))
     (nl-js--init-host realm (plist-get options :console))
     realm))
 

@@ -356,6 +356,7 @@
   "Raw own property of object O for KEY, or `nl-js--absent'."
   (let ((class (aref o 3)) i)
     (cond
+     ((eq class 'Proxy) (nl-js--own (aref (aref o 6) 3) key))
      ((and (eq class 'Array) (setq i (nl-js--index key)))
       (if (< i (aref o 8))
           (let ((v (aref (aref o 6) i))) (if (eq v nl-js--hole) nl-js--absent v))
@@ -390,9 +391,12 @@
 (defun nl-js--get-from (o key this)
   "Look KEY up along the prototype chain of O with receiver THIS."
   (let ((v nl-js--absent))
-    (while (and o (eq (setq v (nl-js--own o key)) nl-js--absent))
+    (while (and o (if (eq (aref o 3) 'Proxy)
+                      (progn (setq v (nl-js--proxy-get o key this)) nil)
+                    (eq (setq v (nl-js--own o key)) nl-js--absent)))
       (setq o (aref o 2)))
     (cond ((eq v nl-js--absent) :undefined)
+          ((and o (eq (aref o 3) 'Proxy)) v)
           ((vectorp v)
            (if (aref v 2)
                (let ((g (aref v 0)))
@@ -518,6 +522,7 @@
    ((nl-js--objectp o)
     (let ((class (aref o 3)) i done)
       (cond
+       ((eq class 'Proxy) (nl-js--proxy-set o key value strict this))
        ((and (eq class 'Array) (setq i (nl-js--index key)) (not this))
         (cond ((and (< i (aref o 8)) (not (eq (aref (aref o 6) i) nl-js--hole))) (if (eq (aref o 7) 'frozen) (when strict (nl-js--type-error "Cannot assign to read only property '%s'" i)) (aset (aref o 6) i value)))
               ((not (eq (aref o 7) t)) (when strict (nl-js--type-error "Cannot add property %s, object is not extensible" i)))
@@ -611,6 +616,7 @@
 
 (defun nl-js--delete (o key &optional strict)
   (cond
+   ((and (nl-js--objectp o) (eq (aref o 3) 'Proxy)) (nl-js--proxy-delete o (nl-js--to-key key) strict))
    ((nl-js--objectp o)
     (let ((i (and (eq (aref o 3) 'Array) (nl-js--index key))))
       (if i
@@ -631,6 +637,7 @@
 (defun nl-js--own-keys (o)
   "All own property keys of object O in specification order."
   (let (indices strings symbols)
+    (when (eq (aref o 3) 'Proxy) (setq symbols (nl-js--proxy-own-keys o)))
     (dolist (k (reverse (aref o 5)))
       (cond ((not (stringp k)) (push k symbols))
             ((nl-js--index k) (push k indices))
@@ -638,7 +645,8 @@
     (setq indices (sort indices (lambda (a b) (< (string-to-number a) (string-to-number b))))
           strings (nreverse strings)
           symbols (nreverse symbols))
-    (cond ((eq (aref o 3) 'Array)
+    (cond ((eq (aref o 3) 'Proxy) (nreverse symbols))
+          ((eq (aref o 3) 'Array)
            (let (a (i (aref o 8)))
              (while (> i 0)
                (setq i (1- i))
@@ -680,8 +688,12 @@
 (defun nl-js--has (o key)
   (let ((found nil))
     (setq key (nl-js--to-key key))
-    (while (and o (not (setq found (not (eq (nl-js--own o key) nl-js--absent)))))
-      (setq o (aref o 2)))
+    (while (and o (not (setq found (if (eq (aref o 3) 'Proxy)
+                                       (progn (setq found (nl-js--proxy-has o key))
+                                              (unless found (setq o nil))
+                                              found)
+                                     (not (eq (nl-js--own o key) nl-js--absent))))))
+      (setq o (and o (aref o 2))))
     found))
 
 (defun nl-js--in (key o)
