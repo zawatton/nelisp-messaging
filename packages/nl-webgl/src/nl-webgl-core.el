@@ -146,7 +146,8 @@
   (colorspace nl-webgl-BROWSER_DEFAULT_WEBGL)
   array-buffer element-buffer attribs program
   (active-unit 0) units2d unitscube framebuffer renderbuffer
-  zero-2d zero-cube)
+  zero-2d zero-cube
+  (es3 nil))                            ; the state of a WebGL 2 context, or nil
 
 (cl-defstruct (nl-webgl--buffer (:constructor nl-webgl--buffer-make) (:copier nil))
   "A buffer object.  RAW is a vector of bytes or nil while only VIEWS exist."
@@ -161,15 +162,16 @@
   "A texture object.  FACES is a vector of 1 or 6 vectors of levels."
   owner deleted target faces
   (min-filter nl-webgl-NEAREST_MIPMAP_LINEAR) (mag-filter nl-webgl-LINEAR)
-  (wrap-s nl-webgl-REPEAT) (wrap-t nl-webgl-REPEAT) cache)
+  (wrap-s nl-webgl-REPEAT) (wrap-t nl-webgl-REPEAT) cache
+  es3)                                  ; plist of WebGL 2 parameters
 
 (cl-defstruct (nl-webgl--renderbuffer (:constructor nl-webgl--renderbuffer-make) (:copier nil))
   "A renderbuffer object."
-  owner deleted bound (format nl-webgl-RGBA4) (width 0) (height 0) color depth stencil)
+  owner deleted bound (format nl-webgl-RGBA4) (width 0) (height 0) color depth stencil es3)
 
 (cl-defstruct (nl-webgl--framebuffer (:constructor nl-webgl--framebuffer-make) (:copier nil))
   "A framebuffer object; each attachment is nil or [OBJECT TEXTARGET LEVEL]."
-  owner deleted bound color depth stencil depth-stencil)
+  owner deleted bound color depth stencil depth-stencil es3)
 
 ;;;; The back end.
 
@@ -359,9 +361,13 @@ SwiftShader does so; a comparison with it sets this.")
 (defconst nl-webgl--sample-x [-32 96 -96 32])
 (defconst nl-webgl--sample-y [-96 -32 32 96])
 
+(declare-function nl-webgl2--multisample-p "nl-webgl2-fbo" (gl))
+
 (defun nl-webgl--multisample-p (gl)
-  "Return non-nil when GL draws into its multisampled drawing buffer."
-  (and (nl-webgl--context-samples gl) (not (nl-webgl--context-framebuffer gl))))
+  "Return non-nil when GL draws into multisampled planes."
+  (if (nl-webgl--context-es3 gl)
+      (nl-webgl2--multisample-p gl)
+    (and (nl-webgl--context-samples gl) (not (nl-webgl--context-framebuffer gl)))))
 
 (defun nl-webgl--resolve (gl)
   "Average the samples of GL into its pixel vector when it is behind."
@@ -726,10 +732,16 @@ when every alpha byte is 255."
     "WEBGL_depth_texture")
   "The extensions a context can enable.")
 
+(defvar nl-webgl2-extensions)
+
+(defun nl-webgl--extension-names (gl)
+  "Return the names of the extensions GL can enable."
+  (if (nl-webgl--context-es3 gl) nl-webgl2-extensions nl-webgl-extensions))
+
 (defun nl-webgl-enable-extension (gl name)
   "Enable the extension NAME of GL.  Return nil when there is no such one."
   (nl-webgl--check gl)
-  (when (member name nl-webgl-extensions)
+  (when (member name (nl-webgl--extension-names gl))
     (unless (member name (nl-webgl--context-extensions gl))
       (push name (nl-webgl--context-extensions gl)))
     t))

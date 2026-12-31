@@ -53,7 +53,10 @@ LIBRARY is a file run before it."
     (nl-js-run realm source)
     (nl-js-run-timers realm 1000)
     (nl-js-run realm nla-read)
-    (mapcar #'string-to-number (split-string (nl-js-from-utf16 (nl-js-get realm "__out")) ","))))
+    (let ((values (mapcar #'string-to-number
+                          (split-string (nl-js-from-utf16 (nl-js-get realm "__out")) ","))))
+      ;; The negative control: a picture with red and blue exchanged.
+      (if (equal (getenv "NL_TAMPER") "channel") (nla-swap values) values))))
 
 (defun nla-compare (ours theirs tolerance)
   "Return (PIXELS . LARGEST) differing between OURS and THEIRS."
@@ -135,7 +138,8 @@ Every program runs twice, the second time antialiased.  With LIBS a program
 names a library file there on its first line; SHARED is the directory of
 common.js when it is not APPS."
   (when (equal (getenv "NL_TAMPER") "uniform") (nla-tamper-uniforms))
-  (setq nl-webgl-subpixel-bits 4        ; as SwiftShader
+  (setq nl-webgl-enable-webgl2 t        ; the programs of apps2/
+        nl-webgl-subpixel-bits 4        ; as SwiftShader
         nl-webgl-mirror-sample-depth t)
   (let ((common (nla-file (expand-file-name "common.js" (or shared apps))))
         (failures 0)
@@ -156,8 +160,6 @@ common.js when it is not APPS."
                       (funcall
                        (if nl-webgl-gpu-auto-attach
                            (lambda (ours theirs _)
-                             (when (equal (getenv "NL_TAMPER") "channel")
-                               (setq ours (nla-swap ours)))
                              (nla-gpu-compare ours theirs size))
                          #'nla-compare)
                        (nla-run (if (equal suffix "")

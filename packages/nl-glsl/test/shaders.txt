@@ -549,3 +549,219 @@ uniform vec2 c; void main(){ gl_FragColor = vec4(c, 0, 1); }
 struct S { float a; }; uniform S c; void main(){ gl_Position = vec4(c.a); }
 ---
 struct S { vec2 a; }; uniform S c; void main(){ gl_FragColor = vec4(c.a.x); }
+=== ok frag rawes3-switch
+#version 300 es
+precision highp float; precision highp int;
+out vec4 c;
+uniform int m;
+void main(){ int r = 0; switch (m) { case 0: r = 1; break; case 1: r = 2; case 2: r += 10; break; default: r = 100; } c = vec4(r); }
+=== ok frag rawes3-switch-loop
+#version 300 es
+precision highp float; precision highp int;
+out vec4 c;
+void main(){ int s = 0; for (int i = 0; i < 6; i++) { switch (i) { case 1: continue; case 3: break; default: int k = i * 2; s += k; break; } } c = vec4(s); }
+=== bad frag rawes3-switch-float
+#version 300 es
+precision highp float; precision highp int;
+out vec4 c;
+void main(){ switch (1.0) { case 1.0: break; } }
+=== bad frag rawes3-switch-nostmt
+#version 300 es
+precision highp float; precision highp int;
+out vec4 c;
+void main(){ int i = 0; switch (i) { case 0: } }
+=== bad frag rawes3-switch-first
+#version 300 es
+precision highp float; precision highp int;
+out vec4 c;
+void main(){ int i = 0; switch (i) { i = 1; case 0: break; } }
+=== bad frag rawes3-switch-dup
+#version 300 es
+precision highp float; precision highp int;
+out vec4 c;
+void main(){ int i = 0; switch (i) { case 0: case 0: break; } }
+=== bad frag rawes3-continue-in-switch
+#version 300 es
+precision highp float; precision highp int;
+out vec4 c;
+void main(){ int i = 0; switch (i) { default: continue; } }
+=== ok frag rawes3-arrays
+#version 300 es
+precision highp float; precision highp int;
+out vec4 c;
+const vec2 k[2] = vec2[2](vec2(1,2), vec2(3,4));
+float[2] f(float x) { return float[2](x, x + 1.0); }
+void main(){ float a[3] = float[](1.0, 2.0, 3.0); float[3] b = a; float v[] = f(k[0].x); c = vec4(a == b, v[1], v.length(), b[2]); }
+=== ok frag rawes3-array-struct
+#version 300 es
+precision highp float; precision highp int;
+out vec4 c;
+struct S { float a; vec2 b; };
+void main(){ S l[2] = S[2](S(1.0, vec2(2,3)), S(4.0, vec2(5,6))); c = vec4(l[1].b, l[0].a, l[1].a); }
+=== bad frag rawes3-array-unsized
+#version 300 es
+precision highp float; precision highp int;
+out vec4 c;
+float a[];
+void main(){  }
+=== bad frag rawes3-array-count
+#version 300 es
+precision highp float; precision highp int;
+out vec4 c;
+void main(){ float a[2] = float[](1.0); }
+=== bad frag rawes3-array-of-array
+#version 300 es
+precision highp float; precision highp int;
+out vec4 c;
+void main(){ float[2] a[2]; }
+=== bad frag rawes3-array-type
+#version 300 es
+precision highp float; precision highp int;
+out vec4 c;
+void main(){ float a[2] = float[](1.0, 2); }
+=== ok frag rawes3-matrices
+#version 300 es
+precision highp float; precision highp int;
+out vec4 c;
+uniform mat2x3 m; uniform vec2 v; uniform vec3 w;
+void main(){ vec3 a = m * v; vec2 b = w * m; mat2x3 p = mat2x3(1,2,3,4,5,6); mat3x2 t = transpose(p); mat3 q = p * t; mat2 r = t * p; mat4x3 g = mat4x3(p); mat3x2 x = outerProduct(vec2(1), vec3(1)); c = vec4(a.x + q[2][2] + g[3][2] + determinant(q) + inverse(r)[0][0], b, matrixCompMult(x, t)[2][1]); }
+=== bad frag rawes3-mat-mismatch
+#version 300 es
+precision highp float; precision highp int;
+out vec4 c;
+uniform mat2x3 a;
+void main(){ vec3 v = a * vec3(1.0); c = vec4(v, 1); }
+=== bad frag rawes3-determinant-nonsquare
+#version 300 es
+precision highp float; precision highp int;
+out vec4 c;
+uniform mat2x3 a;
+void main(){ c = vec4(determinant(a)); }
+=== ok frag rawes3-bits
+#version 300 es
+precision highp float; precision highp int;
+out vec4 c;
+void main(){ int a = floatBitsToInt(1.0); uint b = floatBitsToUint(-2.0); float d = intBitsToFloat(a) + uintBitsToFloat(b); uint u = (b << 3u) ^ (~b >> 2) & 7u; c = vec4(d, float(u), isnan(d), isinf(vec2(d)).y); }
+=== bad frag rawes3-mixed-int-uint
+#version 300 es
+precision highp float; precision highp int;
+out vec4 c;
+void main(){ uint u = 1u + 1; }
+=== bad frag rawes3-int-float-bits
+#version 300 es
+precision highp float; precision highp int;
+out vec4 c;
+void main(){ int a = floatBitsToInt(1); }
+=== ok frag rawes3-block
+#version 300 es
+precision highp float; precision highp int;
+out vec4 c;
+layout(std140) uniform B { float a; vec3 b; mat2x3 m; float arr[2]; };
+layout(std140, row_major) uniform C { vec4 v; mat3 n; } inst;
+uniform D { highp uint u; } d[2];
+layout(shared) uniform;
+void main(){ c = vec4(a + b.z + m[1][2] + arr[1], inst.v.w, inst.n[2][1], float(d[1].u)); }
+=== bad frag rawes3-block-sampler
+#version 300 es
+precision highp float; precision highp int;
+out vec4 c;
+uniform B { sampler2D s; };
+void main(){  }
+=== bad frag rawes3-block-dup
+#version 300 es
+precision highp float; precision highp int;
+out vec4 c;
+uniform B { float a; };
+uniform B { float b; };
+void main(){  }
+=== bad frag rawes3-block-write
+#version 300 es
+precision highp float; precision highp int;
+out vec4 c;
+uniform B { float a; };
+void main(){ a = 1.0; }
+=== bad frag rawes3-block-member-name
+#version 300 es
+precision highp float; precision highp int;
+out vec4 c;
+uniform B { float a; };
+uniform float a;
+void main(){  }
+=== bad frag rawes3-block-std430
+#version 300 es
+precision highp float; precision highp int;
+out vec4 c;
+layout(std430) uniform B { float a; };
+void main(){  }
+=== bad frag rawes3-block-empty
+#version 300 es
+precision highp float; precision highp int;
+out vec4 c;
+uniform B { };
+void main(){  }
+=== bad frag rawes3-block-location
+#version 300 es
+precision highp float; precision highp int;
+out vec4 c;
+layout(location = 0) uniform B { float a; };
+void main(){  }
+=== ok frag rawes3-textures
+#version 300 es
+precision highp float; precision highp int;
+out vec4 c;
+uniform sampler2D s; uniform highp sampler3D t; uniform highp sampler2DArray a; uniform highp sampler2DShadow w; uniform highp samplerCubeShadow q; uniform highp usampler2D u; uniform highp isampler3D i; uniform samplerCube k;
+void main(){ c = texture(s, vec2(0), 1.0) + texture(t, vec3(0)) + texture(a, vec3(0)) + textureLod(k, vec3(0), 0.0) + textureLod(t, vec3(0), 1.0) + textureProj(s, vec3(1)) + textureProj(t, vec4(1)) + textureProjLod(s, vec4(1), 0.0) + textureGrad(s, vec2(0), vec2(1), vec2(1)) + texelFetch(t, ivec3(0), 0) + vec4(texelFetch(u, ivec2(0), 0)) + vec4(texelFetch(i, ivec3(0), 0)) + vec4(texture(w, vec3(0)) + texture(q, vec4(0)) + textureProj(w, vec4(1))) + vec4(textureSize(a, 0), textureSize(s, 0).x); }
+=== bad frag rawes3-sampler3d-precision
+#version 300 es
+precision highp float; precision highp int;
+out vec4 c;
+uniform sampler3D s;
+void main(){  }
+=== bad frag rawes3-fetch-cube
+#version 300 es
+precision highp float; precision highp int;
+out vec4 c;
+uniform samplerCube s;
+void main(){ c = texelFetch(s, ivec3(0), 0); }
+=== bad frag rawes3-lod-shadowcube
+#version 300 es
+precision highp float; precision highp int;
+out vec4 c;
+uniform highp samplerCubeShadow s;
+void main(){ c = vec4(textureLod(s, vec4(0), 0.0)); }
+=== bad frag rawes3-texture2D-es3
+#version 300 es
+precision highp float; precision highp int;
+out vec4 c;
+uniform sampler2D s;
+void main(){ c = texture2D(s, vec2(0)); }
+=== ok frag rawes3-outputs
+#version 300 es
+precision highp float; precision highp int;
+layout(location=1) out vec4 b; layout(location=0) out vec4 a; layout(location=2) out uvec4 d[2];
+void main(){ a = vec4(gl_MaxDrawBuffers); b = a; d[1] = uvec4(1u); gl_FragDepth = 0.5; }
+=== bad frag rawes3-output-matrix
+#version 300 es
+precision highp float; precision highp int;
+out mat2 m;
+void main(){  }
+=== bad frag rawes3-output-struct
+#version 300 es
+precision highp float; precision highp int;
+struct S { float a; };
+out S s;
+void main(){  }
+=== ok vert rawes3-ids
+#version 300 es
+precision highp float; precision highp int;
+out highp float f; flat out int i;
+void main(){ i = gl_VertexID + gl_InstanceID; f = 1.0; gl_Position = vec4(0); }
+=== bad vert rawes3-varying-int
+#version 300 es
+precision highp float; precision highp int;
+out int i;
+void main(){ i = 1; }
+=== bad vert rawes3-write-vertexid
+#version 300 es
+precision highp float; precision highp int;
+void main(){ gl_VertexID = 1; }

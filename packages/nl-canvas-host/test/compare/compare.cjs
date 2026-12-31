@@ -86,7 +86,10 @@ async function reference(browser, file, p, out) {
   // A script of a file beside the page is put inline.
   const scripts = [...source.matchAll(tag)]
     .map(m => m[1] ? fs.readFileSync(path.resolve(path.dirname(file), m[1]), 'utf8') : m[2]);
-  const body = source.slice(source.indexOf('<body')).replace(tag, '')
+  // ES modules of the page, which import the files beside it.
+  const module = /<script type="module">([\s\S]*?)<\/script>/g;
+  const modules = [...source.matchAll(module)].map(m => m[1]);
+  const body = source.slice(source.indexOf('<body')).replace(tag, '').replace(module, '')
     .replace(/<\/?body[^>]*>/g, '');
   const faces = [[font, 'normal'], [bold, 'bold']].map(([f, w]) =>
     `@font-face{font-family:NL;font-weight:${w};src:url(data:font/ttf;base64,${fs.readFileSync(f).toString('base64')})}`).join('');
@@ -100,6 +103,10 @@ async function reference(browser, file, p, out) {
   await page.addInitScript(`(${fakeClock})(${SEED}, ${EPOCH})`);
   await page.route('http://nl.test/', r => r.fulfill({ contentType: 'text/html',
     body: `<!DOCTYPE html><meta charset="utf-8"><style>${faces}</style><body style="margin:0"></body>` }));
+  await page.route('http://nl.test/lib/**', r => {
+    const name = path.join(path.dirname(file), new URL(r.request().url()).pathname);
+    r.fulfill({ contentType: 'text/javascript', body: fs.readFileSync(name) });
+  });
   await page.goto('http://nl.test/');
   await page.evaluate(async ([body, scripts]) => {
     await Promise.all([document.fonts.load('16px NL'), document.fonts.load('bold 16px NL')]);
@@ -110,6 +117,25 @@ async function reference(browser, file, p, out) {
       document.body.appendChild(s);
     }
   }, [body, scripts]);
+  for (const text of modules) {
+    await page.evaluate(t => {
+      window.__loaded = false;
+      const s = document.createElement('script');
+      s.type = 'module';
+      s.textContent = t + '\n;window.__loaded = true;';
+      document.body.appendChild(s);
+    }, text);
+    // The page's timers are the fake ones: wait from here.
+    let loaded = false;
+    for (let i = 0; i < 400 && !loaded && !p.broken; i++) {
+      await page.waitForTimeout(50);
+      loaded = await page.evaluate(() => window.__loaded);
+    }
+    if (!loaded) {
+      p.broken = true;
+      console.log('  chromium: the module of the page did not finish');
+    }
+  }
   await page.waitForTimeout(60);
   const points = [...p.events.map(e => ({ at: e[0], event: e.slice(1) })),
                   ...p.times.map((t, i) => ({ at: t, shot: i }))].sort((a, b) => a.at - b.at);

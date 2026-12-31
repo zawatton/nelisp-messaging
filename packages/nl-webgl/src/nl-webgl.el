@@ -36,6 +36,8 @@
 (require 'nl-webgl-shader)
 (require 'nl-webgl-ext)
 
+(declare-function nl-webgl2--parameter "nl-webgl2" (gl pname))
+
 (defun nl-webgl--stencil-value (gl index back)
   "Return slot INDEX of the front or BACK stencil state of GL."
   (aref (if back (nl-webgl--context-stencil-back gl) (nl-webgl--context-stencil-front gl))
@@ -74,8 +76,10 @@
 Vectors are fresh copies; objects are returned as they are, or nil."
   (nl-webgl--check gl)
   (let ((unit (nl-webgl--context-active-unit gl))
-        (blend (nl-webgl--context-blend-state gl)))
+        (blend (nl-webgl--context-blend-state gl))
+        (more (and (nl-webgl--context-es3 gl) (nl-webgl2--parameter gl pname))))
     (cond
+     (more (car more))
      ((memql pname (list nl-webgl-CULL_FACE nl-webgl-BLEND nl-webgl-DEPTH_TEST
                          nl-webgl-STENCIL_TEST nl-webgl-SCISSOR_TEST nl-webgl-DITHER
                          nl-webgl-POLYGON_OFFSET_FILL nl-webgl-SAMPLE_ALPHA_TO_COVERAGE

@@ -17,9 +17,11 @@
 
 ;;; Commentary:
 
-;; (nl-glsl-spirv PROGRAM &rest OPTIONS) turns a linked GLSL ES 1.00 program
-;; into a vertex and a fragment module of SPIR-V 1.0 for Vulkan 1.0.  The only
-;; capability is Shader.  OPTIONS is a plist: :loop-limit, the loop iterations
+;; (nl-glsl-spirv PROGRAM &rest OPTIONS) turns a linked GLSL ES 1.00 or 3.00
+;; program into a vertex and a fragment module of SPIR-V 1.0 for Vulkan 1.0.
+;; The capability is Shader, and ImageQuery in a module that uses textureSize.
+;; For a 3.00 program that this cannot translate the result is nil; a 1.00 one
+;; signals `nl-glsl-error'.  OPTIONS is a plist: :loop-limit, the loop iterations
 ;; of one invocation (default 65536); a loop past it is left.
 ;;
 ;; The result is a plist:
@@ -39,8 +41,14 @@
 ;;   :push-constant-size   16 when the fragment module reads the push constant,
 ;;                         else 0
 ;;
-;; Varyings take one location per vector or matrix column, smooth.  The
-;; fragment colour is at location 0.
+;; Varyings take one location per vector or matrix column, smooth unless the
+;; shader says flat.  The fragment colour of 1.00 is at location 0; the outputs
+;; of 3.00 are at their locations.  The members of uniform blocks are members
+;; of the one block too, filled from the program's uniform vector; uint members
+;; are 32 bit unsigned integers.  gl_VertexID and gl_InstanceID are VertexIndex
+;; and InstanceIndex.  A vertex attribute of an integer type is an integer
+;; input.  Block arrays with an instance name and structure varyings are not
+;; translated.
 ;;
 ;; The vertex module stores gl_Position with z replaced by (z + w) / 2 and y
 ;; unchanged: the server draws with a flipped viewport for the drawing buffer.
@@ -92,6 +100,8 @@
 (defvar nl-glsl-spirv--import nil "Id of GLSL.std.450.")
 (defvar nl-glsl-spirv--counter nil "Variable counting loop iterations, or nil.")
 (defvar nl-glsl-spirv--limit 65536)
+(defvar nl-glsl-spirv--query nil "Non-nil when the module asks for the size of an image.")
+(defvar nl-glsl-spirv--depth nil "Non-nil when the module writes the depth.")
 
 (defun nl-glsl-spirv--fail (fmt &rest args)
   "Signal `nl-glsl-error' with a message made from FMT and ARGS."
@@ -145,8 +155,8 @@
       ('int (nl-glsl-spirv--global 21 32 1))
       ('uint (nl-glsl-spirv--global 21 32 0))
       ('float (nl-glsl-spirv--global 22 32))
-      ('sampler2D (nl-glsl-spirv--sampled-image 1))
-      ('samplerCube (nl-glsl-spirv--sampled-image 3))
+      ((pred nl-glsl--sampler-p)
+       (nl-glsl-spirv--global 27 (nl-glsl-spirv--image-type type)))
       (`(array ,elt ,n)
        (let ((e (nl-glsl-spirv--type elt))
              (len (nl-glsl-spirv--int n)))
@@ -164,13 +174,22 @@
              (nl-glsl-spirv--global 24 c (nl-glsl--cols type))))
           (t (nl-glsl-spirv--fail "type %S" type)))))))
 
-(defun nl-glsl-spirv--sampled-image (dim)
-  "Return the id of a sampled image type of dimension DIM."
-  (let ((image (nl-glsl-spirv--cached (list 'image dim)
-                 ;; float, not depth, not arrayed, 1 sample, sampled, unknown
-                 (let ((f (nl-glsl-spirv--type 'float)))
-                   (nl-glsl-spirv--global 25 f dim 0 0 0 1 0)))))
-    (nl-glsl-spirv--global 27 image)))
+(defun nl-glsl-spirv--sampler-shape (type)
+  "Return (DIM KIND ARRAYED DEPTH) of the sampler TYPE."
+  (let ((name (symbol-name type)))
+    (list (cond ((string-match-p "3D" name) 2) ((string-match-p "Cube" name) 3) (t 1))
+          (cond ((string-prefix-p "i" name) 'int) ((string-prefix-p "u" name) 'uint)
+                (t 'float))
+          (if (string-match-p "Array" name) 1 0)
+          (if (string-suffix-p "Shadow" name) 1 0))))
+
+(defun nl-glsl-spirv--image-type (type)
+  "Return the id of the image type the sampler TYPE samples."
+  (pcase-let ((`(,dim ,kind ,arrayed ,depth) (nl-glsl-spirv--sampler-shape type)))
+    (nl-glsl-spirv--cached (list 'image dim kind arrayed depth)
+      ;; 1 sample, sampled, unknown format
+      (let ((k (nl-glsl-spirv--type kind)))
+        (nl-glsl-spirv--global 25 k dim depth arrayed 0 1 0)))))
 
 (defun nl-glsl-spirv--pointer (class type-id)
   "Return the id of a pointer of storage CLASS to TYPE-ID."
@@ -180,29 +199,6 @@
       id)))
 
 ;;;; Constants.
-
-(defun nl-glsl-spirv--float-bits (x)
-  "Return the IEEE single nearest to the number X."
-  (let ((x (float x)))
-    (if (/= x x) #x7fc00000
-      (let ((sign (if (or (< x 0) (and (= x 0) (< (/ 1.0 x) 0))) #x80000000 0))
-            (a (abs x))
-            (e 0))
-        (logior
-         sign
-         (cond
-          ((= a 0) 0)
-          ((>= a 3.5e38) #x7f800000)
-          (t (while (>= a 2.0) (setq a (/ a 2.0) e (1+ e)))
-             (while (and (< a 1.0) (> e -200)) (setq a (* a 2.0) e (1- e)))
-             (if (< e -126)
-                 (let ((m a))
-                   (dotimes (_ (min 200 (- -126 e))) (setq m (/ m 2.0)))
-                   (round (* m 8388608.0)))
-               (let ((m (round (* (- a 1.0) 8388608.0))))
-                 (when (= m 8388608) (setq m 0 e (1+ e)))
-                 (if (> e 127) #x7f800000
-                   (logior (ash (+ e 127) 23) m)))))))))))
 
 (defun nl-glsl-spirv--constant (type word)
   "Return the id of the constant of scalar TYPE with the bits WORD."
@@ -218,7 +214,7 @@
 
 (defun nl-glsl-spirv--float (x)
   "Return the float constant X."
-  (nl-glsl-spirv--constant 'float (nl-glsl-spirv--float-bits x)))
+  (nl-glsl-spirv--constant 'float (nl-glsl--float-bits x)))
 
 (defun nl-glsl-spirv--scalar (kind value)
   "Return the constant of scalar KIND and VALUE."
@@ -344,9 +340,14 @@ THEN and ELSE are functions; only the one chosen runs."
 
 (defun nl-glsl-spirv--binop (op kind)
   "Return the opcode of the operator OP on scalars of KIND."
-  (or (cdr (assoc op (if (eq kind 'float)
-                         '(("+" . 129) ("-" . 131) ("*" . 133) ("/" . 136))
-                       '(("+" . 128) ("-" . 130) ("*" . 132) ("/" . 135) ("%" . 138)))))
+  (or (cdr (assoc op (pcase kind
+                       ('float '(("+" . 129) ("-" . 131) ("*" . 133) ("/" . 136)))
+                       ('uint '(("+" . 128) ("-" . 130) ("*" . 132) ("/" . 134) ("%" . 137)
+                                ("&" . 199) ("|" . 197) ("^" . 198) ("<<" . 196)
+                                (">>" . 194)))
+                       (_ '(("+" . 128) ("-" . 130) ("*" . 132) ("/" . 135) ("%" . 138)
+                            ("&" . 199) ("|" . 197) ("^" . 198) ("<<" . 196)
+                            (">>" . 195))))))
       (nl-glsl-spirv--fail "operator %s" op)))
 
 (defun nl-glsl-spirv--arith (type op a ta b tb)
@@ -403,9 +404,12 @@ THEN and ELSE are functions; only the one chosen runs."
         (`(,_ . bool) (nl-glsl-spirv--op 171 tid value (nl-glsl-spirv--scalar from 0)))
         (`(bool . ,_) (nl-glsl-spirv--op 169 tid value (nl-glsl-spirv--scalar to 1)
                                          (nl-glsl-spirv--scalar to 0)))
+        (`(float . uint) (nl-glsl-spirv--op 109 tid value))
         (`(float . ,_) (nl-glsl-spirv--op 110 tid value))
+        (`(uint . float) (nl-glsl-spirv--op 112 tid value))
         (`(,_ . float) (nl-glsl-spirv--op 111 tid value))
-        (_ value)))))
+        ;; int and uint have the same bits.
+        (_ (nl-glsl-spirv--op 124 tid value))))))
 
 ;;;; Uniforms.
 
@@ -500,6 +504,13 @@ THEN and ELSE are functions; only the one chosen runs."
           ((eq type 'bool) (nl-glsl-spirv--convert 'int 'bool value))
           (t (nl-glsl-spirv--op 171 (nl-glsl-spirv--type type) value
                                 (nl-glsl-spirv--null stored))))))
+
+(defun nl-glsl-spirv--uniform-name (var)
+  "Return the name the layout has for the uniform VAR."
+  (let ((block (nl-glsl-var-block var)))
+    (cond ((not (and block (plist-get block :instance))) (nl-glsl-var-name var))
+          ((plist-get block :count) (nl-glsl-spirv--fail "a uniform block array"))
+          (t (plist-get block :name)))))
 
 (defun nl-glsl-spirv--uniform-value (name type)
   "Return the value of the uniform NAME of TYPE, put together."
@@ -663,15 +674,16 @@ THEN and ELSE are functions; only the one chosen runs."
   (pcase node
     (`(var ,_ ,var)
      (when (nl-glsl-spirv--uniform-p var)
-       (nl-glsl-spirv--uniform-value (nl-glsl-var-name var) (nl-glsl-var-type var))))
+       (nl-glsl-spirv--uniform-value (nl-glsl-spirv--uniform-name var)
+                                     (nl-glsl-var-type var))))
     (`(index ,type (var ,_ ,var) ,i)
      (when (and (nl-glsl-spirv--uniform-p var) (nl-glsl-spirv--direct-p var)
                 (nl-glsl--array-p (nl-glsl-var-type var)))
-       (let ((m (nl-glsl-spirv--member (nl-glsl-var-name var))))
+       (let ((m (nl-glsl-spirv--member (nl-glsl-spirv--uniform-name var))))
          (when m
            (nl-glsl-spirv--uniform-load
             type (nl-glsl-spirv--member-pointer
-                  (nl-glsl-var-name var)
+                  (nl-glsl-spirv--uniform-name var)
                   (cdr (nl-glsl-spirv--index i (plist-get (cdr m) :count)))))))))))
 
 (defun nl-glsl-spirv--temporary (type value)
@@ -722,6 +734,8 @@ THEN and ELSE are functions; only the one chosen runs."
                                             (nl-glsl-spirv--extract column v i))))))
                  (t (nl-glsl-spirv--op (if (eq (nl-glsl--base type) 'float) 127 126)
                                        (nl-glsl-spirv--type type) v)))))
+        (`(bitnot ,type ,a)
+         (nl-glsl-spirv--op 200 (nl-glsl-spirv--type type) (nl-glsl-spirv--expr a)))
         (`(not ,type ,a)
          (nl-glsl-spirv--op 168 (nl-glsl-spirv--type type) (nl-glsl-spirv--expr a)))
         (`(arith ,type ,op ,a ,b)
@@ -882,6 +896,10 @@ THEN and ELSE are functions; only the one chosen runs."
   '(("abs" . 5) ("sign" . 7) ("min" . 39) ("max" . 42) ("clamp" . 45))
   "Numbers in GLSL.std.450 of the built-ins on ints.")
 
+(defconst nl-glsl-spirv--uint-functions
+  '(("min" . 38) ("max" . 41) ("clamp" . 44))
+  "Numbers in GLSL.std.450 of the built-ins on unsigned ints.")
+
 (defun nl-glsl-spirv--builtin (type name args)
   "Compile the built-in NAME of result TYPE with ARGS."
   (if (string-prefix-p "tex" name)
@@ -909,6 +927,16 @@ THEN and ELSE are functions; only the one chosen runs."
                 a (nth 0 ids)
                 b (nth 1 ids))))
       (pcase name
+        ((guard (and (equal name "mix") (eq (nl-glsl--base (nth 2 types)) 'bool)))
+         (nl-glsl-spirv--op 169 tid (nth 2 ids) b a))
+        ("transpose" (nl-glsl-spirv--op 84 tid a))
+        ("outerProduct" (nl-glsl-spirv--op 147 tid a b))
+        ("determinant" (nl-glsl-spirv--ext type 33 a))
+        ("inverse" (nl-glsl-spirv--ext type 34 a))
+        ("isnan" (nl-glsl-spirv--op 156 tid a))
+        ("isinf" (nl-glsl-spirv--op 157 tid a))
+        ((or "floatBitsToInt" "floatBitsToUint" "intBitsToFloat" "uintBitsToFloat")
+         (nl-glsl-spirv--op 124 tid a))
         ("atan" (apply #'nl-glsl-spirv--ext type (if b 25 18) ids))
         ("mod" (nl-glsl-spirv--op 141 tid a b))
         ("dot" (nl-glsl-spirv--op (if (eq (car types) 'float) 133 148) tid a b))
@@ -937,8 +965,10 @@ THEN and ELSE are functions; only the one chosen runs."
                                           (nl-glsl-spirv--float 2.0)))
                 (sign (nl-glsl-spirv--op 131 float twice (nl-glsl-spirv--float 1.0))))
            (nl-glsl-spirv--op (if (eq type 'float) 133 142) tid d sign)))
-        (_ (let ((number (cdr (assoc name (if (eq base 'int) nl-glsl-spirv--int-functions
-                                            nl-glsl-spirv--float-functions)))))
+        (_ (let ((number (cdr (assoc name (pcase base
+                                            ('int nl-glsl-spirv--int-functions)
+                                            ('uint nl-glsl-spirv--uint-functions)
+                                            (_ nl-glsl-spirv--float-functions))))))
              (unless number (nl-glsl-spirv--fail "built-in %s" name))
              (apply #'nl-glsl-spirv--ext type number ids)))))))
 
@@ -981,27 +1011,72 @@ THEN and ELSE are functions; only the one chosen runs."
         (nl-glsl-spirv--decorate id 33 (nth 2 entry))
         (puthash name id nl-glsl-spirv--samplers))))
 
+(defun nl-glsl-spirv--leading (from coord n)
+  "Return the first N components of COORD, a float vector of type FROM."
+  (cond ((= n (nl-glsl--rows from)) coord)
+        (t (apply #'nl-glsl-spirv--op 79
+                  (nl-glsl-spirv--type (nl-glsl--vector-of 'float n))
+                  coord coord (number-sequence 0 (1- n))))))
+
 (defun nl-glsl-spirv--texture (name args)
   "Compile the texture function NAME with ARGS."
   (let* ((type (nl-glsl--ty (car args)))
+         (shape (nl-glsl-spirv--sampler-shape type))
          (pointer (nl-glsl-spirv--sampler (car args)))
-         (from (nl-glsl--ty (nth 1 args)))
-         (coord (nl-glsl-spirv--expr (nth 1 args)))
-         (extra (and (nth 2 args) (nl-glsl-spirv--expr (nth 2 args))))
-         (vec4 (nl-glsl-spirv--type 'vec4))
          (image (nl-glsl-spirv--load type pointer)))
-    (when (string-match-p "Proj" name)
+    (pcase name
+      ("textureSize"
+       (setq nl-glsl-spirv--query t)
+       (let ((plain (nl-glsl-spirv--op 100 (nl-glsl-spirv--image-type type) image))
+             (lod (nl-glsl-spirv--expr (nth 1 args)))
+             (n (+ (if (= (nth 0 shape) 2) 3 2) (nth 2 shape))))
+         (nl-glsl-spirv--op 103 (nl-glsl-spirv--type (nl-glsl--vector-of 'int n))
+                            plain lod)))
+      ("texelFetch"
+       (let ((plain (nl-glsl-spirv--op 100 (nl-glsl-spirv--image-type type) image))
+             (coord (nl-glsl-spirv--expr (nth 1 args)))
+             (lod (nl-glsl-spirv--expr (nth 2 args))))
+         (nl-glsl-spirv--op 95 (nl-glsl-spirv--type (nl-glsl--vector-of (nth 1 shape) 4))
+                            plain coord 2 lod)))
+      (_ (nl-glsl-spirv--sample name args shape image)))))
+
+(defun nl-glsl-spirv--sample (name args shape image)
+  "Sample IMAGE of the sampler SHAPE as the function NAME with ARGS says."
+  (let* ((from (nl-glsl--ty (nth 1 args)))
+         (coord (nl-glsl-spirv--expr (nth 1 args)))
+         (rest (mapcar #'nl-glsl-spirv--expr (nthcdr 2 args)))
+         (shadow (= (nth 3 shape) 1))
+         (n (+ (pcase (nth 0 shape) (1 2) (_ 3)) (nth 2 shape)))
+         (result (nl-glsl-spirv--type
+                  (if shadow 'float (nl-glsl--vector-of (nth 1 shape) 4))))
+         (reference nil)
+         operands)
+    ;; The depth to compare with follows the coordinates.
+    (when shadow
+      (setq reference (nl-glsl-spirv--extract 'float coord (max n 2))))
+    (cond
+     ((string-match-p "Proj" name)
       (let ((q (nl-glsl-spirv--extract 'float coord (1- (nl-glsl--rows from))))
-            (xy (nl-glsl-spirv--op 79 (nl-glsl-spirv--type 'vec2) coord coord 0 1)))
-        (setq coord (nl-glsl-spirv--op 136 (nl-glsl-spirv--type 'vec2) xy
-                                       (nl-glsl-spirv--splat 'vec2 q)))))
-    (cond ((string-match-p "Lod" name)
-           (nl-glsl-spirv--op 88 vec4 image coord 2 extra))
-          ;; Only a fragment shader has a level of detail of its own.
-          ((eq nl-glsl-spirv--stage 'vertex)
-           (nl-glsl-spirv--op 88 vec4 image coord 2 (nl-glsl-spirv--float 0.0)))
-          (extra (nl-glsl-spirv--op 87 vec4 image coord 1 extra))
-          (t (nl-glsl-spirv--op 87 vec4 image coord)))))
+            (divided (nl-glsl--vector-of 'float n)))
+        (setq coord (nl-glsl-spirv--op 136 (nl-glsl-spirv--type divided)
+                                       (nl-glsl-spirv--leading from coord n)
+                                       (nl-glsl-spirv--splat divided q)))
+        (when reference
+          (setq reference (nl-glsl-spirv--op 136 (nl-glsl-spirv--type 'float)
+                                             reference q)))))
+     ((< n (nl-glsl--rows from))
+      (setq coord (nl-glsl-spirv--leading from coord n))))
+    (setq operands
+          (cond ((string-match-p "Lod" name) (list 2 (car rest)))
+                ((string-match-p "Grad" name) (list 4 (car rest) (cadr rest)))
+                ;; Only a fragment shader has a level of detail of its own.
+                ((eq nl-glsl-spirv--stage 'vertex) (list 2 (nl-glsl-spirv--float 0.0)))
+                (rest (list 1 (car rest)))))
+    (let ((explicit (memql (car operands) '(2 4))))
+      (apply #'nl-glsl-spirv--op
+             (if shadow (if explicit 90 89) (if explicit 88 87))
+             result image coord
+             (append (and reference (list reference)) operands)))))
 
 (defun nl-glsl-spirv--push-component (i)
   "Return component I of the push constant vector."
@@ -1209,22 +1284,31 @@ THEN and ELSE are functions; only the one chosen runs."
            (location (aref entry 3))
            (columns (nl-glsl--cols type))
            (rows (nl-glsl--rows type))
-           (part (if (= rows 1) 'float (nl-glsl--vector-of 'float rows)))
+           (kind (nl-glsl--base type))
+           (part (if (= rows 1) kind (nl-glsl--vector-of kind rows)))
+           (four (nl-glsl--vector-of kind 4))
            (values nil))
       (unless (<= (+ location columns) 16)
         (nl-glsl-spirv--fail "attribute location %d" location))
       (when (and var (gethash var nl-glsl-spirv--places))
         (dotimes (c columns)
           (let ((v (nl-glsl-spirv--load
-                    'vec4 (nl-glsl-spirv--io 1 'vec4 (+ location c)))))
+                    four (nl-glsl-spirv--io 1 four (+ location c)))))
             (push (cond ((= rows 4) v)
-                        ((= rows 1) (nl-glsl-spirv--extract 'float v 0))
+                        ((= rows 1) (nl-glsl-spirv--extract kind v 0))
                         (t (apply #'nl-glsl-spirv--op 79 (nl-glsl-spirv--type part) v v
                                   (number-sequence 0 (1- rows)))))
                   values)))
         (nl-glsl-spirv--store (aref (nl-glsl-spirv--place-of-var var) 0)
                               (if (= columns 1) (car values)
-                                (nl-glsl-spirv--build type (nreverse values))))))))
+                                (nl-glsl-spirv--build type (nreverse values)))))))
+  (dolist (builtin '(("gl_VertexID" . 42) ("gl_InstanceID" . 43)))
+    (let ((var (nl-glsl-spirv--used-named (car builtin))))
+      (when var
+        (nl-glsl-spirv--store
+         (aref (nl-glsl-spirv--place-of-var var) 0)
+         (nl-glsl-spirv--load
+          'int (nl-glsl-spirv--io 1 'int nil (cdr builtin))))))))
 
 (defun nl-glsl-spirv--varyings (class)
   "Move the linked varyings between their variables and locations of CLASS."
@@ -1239,7 +1323,11 @@ THEN and ELSE are functions; only the one chosen runs."
              (part (if (nl-glsl--matrix-p element)
                        (nl-glsl--vector-of 'float (nl-glsl--rows element))
                      element))
-             (whole (and (= class 3) (nl-glsl-spirv--load type place)))
+             (flat (aref entry 4))
+             (whole (progn
+                      (when (nl-glsl--struct-p element)
+                        (nl-glsl-spirv--fail "a structure varying"))
+                      (and (= class 3) (nl-glsl-spirv--load type place))))
              (values nil))
         (dotimes (e elements)
           (let ((columns-read nil))
@@ -1248,6 +1336,7 @@ THEN and ELSE are functions; only the one chosen runs."
                     (path (append (and (nl-glsl--array-p type) (list e))
                                   (and (nl-glsl--matrix-p element) (list c)))))
                 (setq location (1+ location))
+                (when flat (nl-glsl-spirv--decorate io 14))
                 (if (= class 3)
                     (nl-glsl-spirv--store
                      io (if path (apply #'nl-glsl-spirv--extract part whole path) whole))
@@ -1316,18 +1405,41 @@ THEN and ELSE are functions; only the one chosen runs."
          (nl-glsl-spirv--build 'vec2 (list (nl-glsl-spirv--extract 'float v 0) t1)))))))
 
 (defun nl-glsl-spirv--fragment-epilogue ()
-  "Write the fragment colour."
-  (let* ((data (nl-glsl-spirv--used-named "gl_FragData"))
-         (var (or data (nl-glsl-spirv--used-named "gl_FragColor")))
-         (out (nl-glsl-spirv--io 3 'vec4 0)))
-    (nl-glsl-spirv--store
-     out
-     (cond ((not var) (nl-glsl-spirv--null 'vec4))
-           (data (nl-glsl-spirv--extract
-                  'vec4 (nl-glsl-spirv--load (nl-glsl-var-type data)
-                                             (aref (nl-glsl-spirv--place-of-var data) 0))
-                  0))
-           (t (nl-glsl-spirv--load 'vec4 (aref (nl-glsl-spirv--place-of-var var) 0)))))))
+  "Write the fragment colour, or the outputs of 3.00."
+  (if (= (nl-glsl-shader-version nl-glsl-spirv--shader) 100)
+      (let* ((data (nl-glsl-spirv--used-named "gl_FragData"))
+             (var (or data (nl-glsl-spirv--used-named "gl_FragColor")))
+             (out (nl-glsl-spirv--io 3 'vec4 0)))
+        (nl-glsl-spirv--store
+         out
+         (cond ((not var) (nl-glsl-spirv--null 'vec4))
+               (data (nl-glsl-spirv--extract
+                      'vec4 (nl-glsl-spirv--load (nl-glsl-var-type data)
+                                                 (aref (nl-glsl-spirv--place-of-var data) 0))
+                      0))
+               (t (nl-glsl-spirv--load 'vec4 (aref (nl-glsl-spirv--place-of-var var) 0))))))
+    (nl-glsl-spirv--outputs)))
+
+(defun nl-glsl-spirv--outputs ()
+  "Write the outputs a 3.00 fragment shader declares, and gl_FragDepth."
+  (pcase-dolist (`(,name . ,location)
+                 (plist-get (nl-glsl-program-plan nl-glsl-spirv--program) :outputs))
+    (let ((var (nl-glsl-spirv--used-named name)))
+      (when var
+        (let* ((type (nl-glsl-var-type var))
+               (value (nl-glsl-spirv--load type (aref (nl-glsl-spirv--place-of-var var) 0))))
+          (if (nl-glsl--array-p type)
+              (dotimes (i (nth 2 type))
+                (nl-glsl-spirv--store
+                 (nl-glsl-spirv--io 3 (nth 1 type) (+ location i))
+                 (nl-glsl-spirv--extract (nth 1 type) value i)))
+            (nl-glsl-spirv--store (nl-glsl-spirv--io 3 type location) value))))))
+  (let ((depth (nl-glsl-spirv--used-named "gl_FragDepth")))
+    (when depth
+      (setq nl-glsl-spirv--depth t)
+      (nl-glsl-spirv--store
+       (nl-glsl-spirv--io 3 'float nil 22)
+       (nl-glsl-spirv--load 'float (aref (nl-glsl-spirv--place-of-var depth) 0))))))
 
 ;;;; Modules.
 
@@ -1374,6 +1486,8 @@ THEN and ELSE are functions; only the one chosen runs."
          (nl-glsl-spirv--block nil)
          (nl-glsl-spirv--push nil)
          (nl-glsl-spirv--counter nil)
+         (nl-glsl-spirv--query nil)
+         (nl-glsl-spirv--depth nil)
          (nl-glsl-spirv--import (nl-glsl-spirv--new))
          (entry (nl-glsl-spirv--new))
          (void (nl-glsl-spirv--type 'void))
@@ -1399,13 +1513,15 @@ THEN and ELSE are functions; only the one chosen runs."
     (cons
      (nl-glsl-spirv--assemble
       (append
-       (list (list 17 1)
-             (cons 11 (cons nl-glsl-spirv--import (nl-glsl-spirv--string "GLSL.std.450")))
+       (list (list 17 1))
+       (and nl-glsl-spirv--query (list (list 17 50)))
+       (list (cons 11 (cons nl-glsl-spirv--import (nl-glsl-spirv--string "GLSL.std.450")))
              (list 14 0 1)
              (cons 15 (append (list (if (eq stage 'vertex) 0 4) entry)
                               (nl-glsl-spirv--string "main")
                               (reverse nl-glsl-spirv--interface))))
        (and (eq stage 'fragment) (list (list 16 entry 7)))
+       (and nl-glsl-spirv--depth (list (list 16 entry 12)))
        (reverse nl-glsl-spirv--decorations)
        (reverse nl-glsl-spirv--globals)
        (list (list 54 void entry 0 ftype) (list 248 start))
@@ -1414,13 +1530,8 @@ THEN and ELSE are functions; only the one chosen runs."
        (apply #'append (reverse nl-glsl-spirv--functions))))
      (and nl-glsl-spirv--push t))))
 
-(defun nl-glsl-spirv (program &rest options)
-  "Return the SPIR-V modules of the linked PROGRAM and how to feed them.
-See the commentary of nl-glsl-spirv.el for OPTIONS and the plist returned."
-  (unless (nl-glsl-program-p program)
-    (nl-glsl-spirv--fail "not a linked program"))
-  (unless (= (nl-glsl-shader-version (nl-glsl-program-vertex program)) 100)
-    (nl-glsl-spirv--fail "only GLSL ES 1.00"))
+(defun nl-glsl-spirv--translate (program options)
+  "Translate PROGRAM with the plist OPTIONS."
   (let* ((max-lisp-eval-depth (max max-lisp-eval-depth 20000))
          (nl-glsl-spirv--limit (or (plist-get options :loop-limit) 65536))
          (laid (nl-glsl-spirv--lay-out program))
@@ -1441,6 +1552,17 @@ See the commentary of nl-glsl-spirv.el for OPTIONS and the plist returned."
                             (car laid))
           :samplers samplers
           :push-constant-size (if (cdr fragment) 16 0))))
+
+(defun nl-glsl-spirv (program &rest options)
+  "Return the SPIR-V modules of the linked PROGRAM and how to feed them.
+See the commentary of nl-glsl-spirv.el for OPTIONS and the plist returned."
+  (unless (nl-glsl-program-p program)
+    (nl-glsl-spirv--fail "not a linked program"))
+  (if (= (nl-glsl-shader-version (nl-glsl-program-vertex program)) 100)
+      (nl-glsl-spirv--translate program options)
+    (condition-case nil
+        (nl-glsl-spirv--translate program options)
+      (nl-glsl-error nil))))
 
 (provide 'nl-glsl-spirv)
 ;;; nl-glsl-spirv.el ends here
