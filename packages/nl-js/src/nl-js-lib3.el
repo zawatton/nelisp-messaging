@@ -112,12 +112,17 @@
                  ((eq what 'values) (aref e 1))
                  (t (nl-js--array-n (aref e 0) (aref e 1))))))))))
 
+(defun nl-js--weak-key-p (k)
+  "Non-nil if K can be held weakly: an object, or an unregistered symbol."
+  (or (nl-js--objectp k)
+      (and (nl-js--symbolp k) (not (gethash k nl-js--registered-symbols)))))
+
 (defun nl-js--init-collections (g)
   (dolist (spec '(("Map" Map t) ("Set" Set nil) ("WeakMap" WeakMap t) ("WeakSet" WeakSet nil)))
     (pcase-let ((`(,name ,kind ,pairs) spec))
       (let* ((proto (nl-js--new-object))
              (weak (memq kind '(WeakMap WeakSet)))
-             (check (lambda (k) (when (and weak (not (nl-js--objectp k))) (nl-js--type-error "Invalid value used as weak key")))))
+             (check (lambda (k) (when (and weak (not (nl-js--weak-key-p k))) (nl-js--type-error "Invalid value used as weak key")))))
         (nl-js--constructor
          g name 0 proto
          (lambda (&rest _) (nl-js--type-error "Constructor %s requires 'new'" name))

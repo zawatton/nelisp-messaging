@@ -7,7 +7,7 @@
  :version "0.2.1"
  :class 'emacs-package
  :systems
- '((x86_64-linux :source (:type url :url "file://dist/nl-js-0.2.1.tar.gz" :sha256 "sha256-c59f45ef466ca93236690ad5b5b35209ba6351ef402df1fe5d79e6937f333de1") :dependencies nil :install (:type build :build-system emacs-package :pname "nl-js" :load-paths ("src") :extra-data-paths ("README.org") :features (nl-js)))
-   (x86_64-windows :source (:type url :url "file://dist/nl-js-0.2.1.tar.gz" :sha256 "sha256-c59f45ef466ca93236690ad5b5b35209ba6351ef402df1fe5d79e6937f333de1") :dependencies nil :install (:type build :build-system emacs-package :pname "nl-js" :load-paths ("src") :extra-data-paths ("README.org") :features (nl-js)))))
+ '((x86_64-linux :source (:type url :url "file://dist/nl-js-0.2.1.tar.gz" :sha256 "sha256-518a5d11003e103bc34d1e82e6792c38150bbd35dd08ed973c837d4557ab47d0") :dependencies nil :install (:type build :build-system emacs-package :pname "nl-js" :load-paths ("src") :extra-data-paths ("README.org") :features (nl-js)))
+   (x86_64-windows :source (:type url :url "file://dist/nl-js-0.2.1.tar.gz" :sha256 "sha256-518a5d11003e103bc34d1e82e6792c38150bbd35dd08ed973c837d4557ab47d0") :dependencies nil :install (:type build :build-system emacs-package :pname "nl-js" :load-paths ("src") :extra-data-paths ("README.org") :features (nl-js)))))
 
 ;;; nl-js.el ends here

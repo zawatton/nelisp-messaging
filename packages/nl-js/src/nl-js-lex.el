@@ -51,12 +51,14 @@ into another runtime.")
   [#xaa #xaa #xb5 #xb5 #xba #xba #x2b0 #x2c1 #x370 #x3ff #x400 #x52f
    #x5d0 #x5ea #x620 #x64a #x671 #x6d3 #x904 #x939 #x958 #x961
    #xe01 #xe30 #x3041 #x3096 #x309d #x309f #x30a1 #x30fa #x30fc #x30ff
-   #x3400 #x4dbf #x4e00 #x9fff #xac00 #xd7a3 #xff66 #xff9d]
+   #x3400 #x4dbf #x4e00 #x9fff #xac00 #xd7a3 #xff66 #xff9d
+   ;; Above U+FFFF: ancient scripts, mathematical letters, ideographs.
+   #x10000 #x100fa #x1d400 #x1d7cb #x20000 #x2a6df #x2a700 #x2ebe0 #x30000 #x323af]
   "Pairs of letters without case, used where Unicode properties are missing.")
 
 (defconst nl-js--mark-ranges
   [#x300 #x36f #x64b #x669 #x93a #x94f #x962 #x963 #x966 #x96f #xe31 #xe3a
-   #xe47 #xe4e #xe50 #xe59 #x3099 #x309a #xff10 #xff19]
+   #xe47 #xe4e #xe50 #xe59 #x3099 #x309a #xff10 #xff19 #x1d7ce #x1d7ff]
   "Pairs of marks and digits, used where Unicode properties are missing.")
 
 (defun nl-js--in-ranges-p (c ranges)
