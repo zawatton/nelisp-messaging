@@ -302,5 +302,19 @@ new Audio('a.mp3').play(); new Audio('b.mp3').play(); console.log('ok')")
             (should-not (nl-canvas-host-res-read page "sub/a.txt"))))
       (delete-directory top t))))
 
+(ert-deftest nl-canvas-host-bold-italic-font-files ()
+  (let ((dir (make-temp-file "nlch" t)))
+    (unwind-protect
+        (let ((plain (expand-file-name "F-Regular.ttf" dir))
+              (bold (expand-file-name "F-Bold.ttf" dir))
+              (slanted (expand-file-name "F-Oblique.ttf" dir)))
+          (dolist (f (list plain bold slanted))
+            (with-temp-file f (insert "x")))
+          (let ((map (list (cons "f" plain))))
+            (should (equal (car (nl-canvas-host-css-font-files map '("F") t nil)) bold))
+            (should (equal (car (nl-canvas-host-css-font-files map '("F") nil t)) slanted))
+            (should (equal (car (nl-canvas-host-css-font-files map '("F") t t)) plain))))
+      (delete-directory dir t))))
+
 (provide 'nl-canvas-host-test)
 ;;; nl-canvas-host-test.el ends here

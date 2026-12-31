@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<canvas id="c" width="320" height="240"></canvas>
+<script>
+var c = document.getElementById('c').getContext('2d');
+var balls = [];
+for (var i = 0; i < 20; i++)
+  balls.push({x: 20 + i * 14, y: 30 + (i * 37) % 180, vx: 2 - (i % 5), vy: 1 + (i % 3),
+              color: 'hsl(' + i * 18 + ', 70%, 55%)'});
+function step() {
+  c.fillStyle = '#102030';
+  c.fillRect(0, 0, 320, 240);
+  balls.forEach(function (b) {
+    if (b.x + b.vx < 8 || b.x + b.vx > 312) b.vx = -b.vx;
+    if (b.y + b.vy < 8 || b.y + b.vy > 232) b.vy = -b.vy;
+    b.x += b.vx; b.y += b.vy;
+    c.fillStyle = b.color;
+    c.beginPath();
+    c.arc(b.x, b.y, 8, 0, 2 * Math.PI);
+    c.fill();
+  });
+  requestAnimationFrame(step);
+}
+requestAnimationFrame(step);
+</script>

@@ -18,6 +18,21 @@ caller moves the clock, sends input and takes the picture.
 A page gets the 2D context, Path2D, Image, OffscreenCanvas, timers,
 requestAnimationFrame, key and mouse events and a small part of the DOM.
 
+One frame of a page as a PNG file, with the mean time of a frame:
+#+begin_src sh
+NL_PAGE=examples/bounce.html NL_FRAME=60 NL_OUT=f.png emacs -Q --batch \
+  -L src -L ../nl-js/src -L ../nl-canvas/src -L ../nl-image/src -l examples/render.el
+#+end_src
+
+* Speed
+Mean time of one of 20 frames at 320 x 240, on a cloud Linux machine:
+
+| animation                  | GNU Emacs | NeLisp |
+|----------------------------+-----------+--------|
+| 20 balls (examples/bounce) |     41 ms |  39 ms |
+| particle fire (ImageData)  |    314 ms | 232 ms |
+| starfield                  |     12 ms |  36 ms |
+
 * What a page can reach
 - =data:= addresses and plain files below its own directory.  Symbolic links
   there, other schemes, absolute names and =..= are refused.  There is no network.

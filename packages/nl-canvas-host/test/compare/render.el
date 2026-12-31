@@ -51,6 +51,8 @@
   (dolist (job jobs)
     (condition-case err
         (render--one job out)
-      (error (princ (format "ERR %s: %S\n" (car job) err))))))
+      (error (princ (format "ERR %s: %S\n" (car job) err)))))
+  ;; NeLisp would read the arguments left over as files.
+  (kill-emacs 0))
 
 ;;; render.el ends here

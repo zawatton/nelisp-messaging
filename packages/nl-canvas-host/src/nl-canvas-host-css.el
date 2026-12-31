@@ -178,10 +178,13 @@ Return (SIZE BOLD ITALIC FAMILIES CANONICAL), or nil when it is not valid."
 
 (defun nl-canvas-host-css--variant (file bold italic)
   "The file next to FILE holding its BOLD or ITALIC face, else FILE."
-  (let ((dir (file-name-directory file))
-        (base (file-name-base file))
-        (ext (file-name-extension file t))
-        found)
+  ;; NeLisp's plain start has no `file-name-base'.
+  (let* ((dir (file-name-directory file))
+         (name (file-name-nondirectory file))
+         (dot (string-match "\\.[^.]*\\'" name))
+         (base (if dot (substring name 0 dot) name))
+         (ext (if dot (substring name dot) ""))
+         found)
     (when (string-match "\\`\\(.*?\\)\\(-Regular\\)?\\'" base)
       (let* ((stem (match-string 1 base))
              (mono (string-match-p "Mono" stem))
