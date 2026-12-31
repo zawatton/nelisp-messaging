@@ -75,6 +75,45 @@ They need the separate package =nl-jsregexp=, loaded on first use.  Without it
 any regular expression throws =SyntaxError=, and literals are only checked
 when evaluated.
 
+* Tiers and kept programs
+Where =nl-js-byte-compile= is nil (NeLisp), a program chunk is the unit of
+compilation, as its closures share variables.  A cheap look at the source
+(loops, their literal bounds, recursion) estimates its loop turns and calls;
+from =nl-js-tier-threshold= (100000; =$NL_JS_TIER=, a number or =off=) the
+chunk is byte-compiled before it runs, if that is expected to take no more
+than =nl-js-tier-budget= seconds (8; about 20000 conses).  Nothing is
+compiled during a frame or timer; =Function= strings are compiled only with
+a threshold of 1.  A compiler failure leaves the program evaluated, is
+counted in =nl-js-tier-failures= and reported once.
+
+With =nl-js-background-compile= (default on in an interactive session, off in
+batch; =$NL_JS_BACKGROUND= 1 or 0), a script or module that was slow to
+prepare, or busy, is handed to a child process after it ran: GNU Emacs when
+installed (=$NL_JS_CHILD= names another program), else the same runtime.  The
+child runs at low priority under =ulimit -v= and =timeout=, one at a time per
+cache directory, translates and compiles the program (and the engine if
+missing), and writes =program-HASH.nljs= for the next load.  The loading
+process writes only the source, to a private file.  Without a child nothing
+is added to the cache.  The child needs =sh=, =nice= and =timeout=.
+
+NeLisp has 255 stack slots for byte code (no =byte-stack-set2=) and a byte
+code function has 16-bit jumps.  For the compiled form only, the child keeps
+the variables of a scope with more than 40 of them in one vector
+(=nl-js--record-over=) and cuts long bodies into functions of their own, so
+large libraries compile.  Compilation is all or nothing: a program that still
+fails is kept translated, and its file records the reason.  A large cache
+file takes several megabytes (about 22 MB for Phaser), so
+=nl-js-program-cache-limit= bounds how many are kept.
+
+Run-time exceptions carry the name and the message only; they have no line
+number, in any tier.
+
+The same rules as for the engine apply to the files: private directory and
+file, no links, atomic rename; a file whose hash does not fit is ignored.
+=nl-js-program-cache-limit= (64 MB) removes the oldest program files.
+=nl-js-program-cache= nil (or =$NL_JS_PROGRAM_CACHE=0=) switches it off.
+Tiering per function is only designed: =docs/tiers.md=.
+
 * The engine compiled ahead of time
 =nl-js-byte-compile= is off on NeLisp, so neither programs nor the engine are
 compiled there unless it is set.  A ready-made compiled engine is used all the

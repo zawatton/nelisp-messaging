@@ -28,7 +28,8 @@
 (defconst nl-js-cache--modules
   '("nl-js-rt" "nl-js-def" "nl-js-lex" "nl-js-parse" "nl-js-early" "nl-js-gen"
     "nl-js-flat" "nl-js-lib" "nl-js-lib2" "nl-js-lib3" "nl-js-async"
-    "nl-js-regexp" "nl-js-typed" "nl-js-intl" "nl-js-reflect" "nl-js")
+    "nl-js-regexp" "nl-js-typed" "nl-js-intl" "nl-js-reflect" "nl-js-cache"
+    "nl-js-unit" "nl-js")
   "The files of the engine, each after those it requires.")
 
 (defconst nl-js-cache--sources
