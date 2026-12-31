@@ -183,6 +183,15 @@ the same point."
 ;; A pipeline is [STATE BOUNDS VIEWPORT ZNEAR ZSPAN ZSCALE CULL CCW OFFSET
 ;; STENCIL-FRONT STENCIL-BACK].
 
+(defsubst nl-webgl--inside-p (v)
+  "Non-nil when V is finite and within the guard band."
+  (let* ((w (aref v 3))
+         (g (* nl-webgl--guard w))
+         (x (aref v 0)) (y (aref v 1)) (z (aref v 2)))
+    ;; Every comparison is false for a NaN.
+    (and (>= w 1.0e-9) (< w 1.0e15) (<= x g) (>= x (- g)) (<= y g) (>= y (- g))
+         (<= z w) (>= z (- w)))))
+
 (defsubst nl-webgl--window-x (p v iw)
   "Return the window x of V, whose 1/w is IW, in pipeline P."
   (let ((vp (aref p 2)))
@@ -218,23 +227,40 @@ the same point."
 
 (defun nl-webgl--emit (p a b c)
   "Project and rasterize the clipped triangle A B C in pipeline P."
+  ;; The window functions written out: this runs for every triangle.
   (let* ((st (aref p 0))
          (wa (/ 1.0 (aref a 3))) (wb (/ 1.0 (aref b 3))) (wc (/ 1.0 (aref c 3)))
-         (ax (nl-webgl--window-x p a wa)) (ay (nl-webgl--window-y p a wa))
-         (bx (nl-webgl--window-x p b wb)) (by (nl-webgl--window-y p b wb))
-         (cx (nl-webgl--window-x p c wc)) (cy (nl-webgl--window-y p c wc))
+         (vp (aref p 2))
+         (left (aref vp 0)) (top (aref vp 1))
+         (half-w (* 0.5 (aref vp 2))) (half-h (* 0.5 (aref vp 3)))
+         (scale (aref p 5)) (near (aref p 3)) (half-d (* (aref p 4) 0.5))
+         (ax (+ left (* half-w (+ 1.0 (* (aref a 0) wa)))))
+         (ay (+ top (* half-h (+ 1.0 (* (aref a 1) wa)))))
+         (bx (+ left (* half-w (+ 1.0 (* (aref b 0) wb)))))
+         (by (+ top (* half-h (+ 1.0 (* (aref b 1) wb)))))
+         (cx (+ left (* half-w (+ 1.0 (* (aref c 0) wc)))))
+         (cy (+ top (* half-h (+ 1.0 (* (aref c 1) wc)))))
          ;; The stencil state depends on the facing.
          (facing (eq (> (- (* (- bx ax) (- cy ay)) (* (- cx ax) (- by ay))) 0.0) (aref p 7))))
     (when (aref st 2)
       (aset st 6 (aref p (if facing 9 10))))
     (nl-webgl--each-sample st
-      (nl-webgl--triangle st ax ay (nl-webgl--window-z p a wa) wa a
-                          bx by (nl-webgl--window-z p b wb) wb b
-                          cx cy (nl-webgl--window-z p c wc) wc c
+      (nl-webgl--triangle st ax ay (* scale (+ near (* half-d (+ 1.0 (* (aref a 2) wa))))) wa a
+                          bx by (* scale (+ near (* half-d (+ 1.0 (* (aref b 2) wb))))) wb b
+                          cx cy (* scale (+ near (* half-d (+ 1.0 (* (aref c 2) wc))))) wc c
                           (aref p 1) (aref p 6) (aref p 7) (aref p 8)))))
 
 (defun nl-webgl--draw-triangle (p a b c)
   "Clip and rasterize the triangle of vertex outputs A B C."
+  ;; Most triangles need neither rejection nor clipping: one test a vertex.
+  ;; (One outside the view but within the guard band draws nothing, for the
+  ;; rasterizer keeps to the viewport.)
+  (if (and (nl-webgl--inside-p a) (nl-webgl--inside-p b) (nl-webgl--inside-p c))
+      (nl-webgl--emit p a b c)
+    (nl-webgl--draw-clipped p a b c)))
+
+(defun nl-webgl--draw-clipped (p a b c)
+  "Reject or clip the triangle A B C, then rasterize what is left."
   (when (and (nl-webgl--finite-vertex-p a) (nl-webgl--finite-vertex-p b)
              (nl-webgl--finite-vertex-p c))
     (when (= 0 (logand (logand (nl-webgl--outcode a) (nl-webgl--outcode b))

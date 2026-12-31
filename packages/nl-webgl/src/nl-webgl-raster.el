@@ -203,6 +203,60 @@ one, SA, DA and CA the three alphas.  F -1 is SRC_ALPHA_SATURATE of a colour."
         ((= f 32771) ca)                ; CONSTANT_ALPHA
         (t (- 255 ca))))
 
+(defun nl-webgl--float-factor (f s d c sa da ca)
+  "Like `nl-webgl--factor' for channels that are floats around 0..1."
+  (cond ((= f 1) 1.0)
+        ((= f 0) 0.0)
+        ((= f 770) sa)
+        ((= f 771) (- 1.0 sa))
+        ((= f 768) s)
+        ((= f 769) (- 1.0 s))
+        ((= f 772) da)
+        ((= f 773) (- 1.0 da))
+        ((= f 774) d)
+        ((= f 775) (- 1.0 d))
+        ((= f 776) (min sa (- 1.0 da)))
+        ((= f 32769) c)
+        ((= f 32770) (- 1.0 c))
+        ((= f 32771) ca)
+        (t (- 1.0 ca))))
+
+(defun nl-webgl--float-combine (eq s sf d df)
+  "Blend the float channel values S and D, which are not clamped."
+  (cond ((= eq 32774) (+ (* s sf) (* d df)))
+        ((= eq 32778) (- (* s sf) (* d df)))
+        (t (- (* d df) (* s sf)))))
+
+(defun nl-webgl--store-float (color i out blend bits)
+  "Write the fragment colour OUT to pixel I of the float buffer COLOR.
+BLEND is the blend state or nil, BITS the colour mask as packed bytes.  A
+texel is never changed in place: pixels may share one."
+  (let ((r (float (aref out 0))) (g (float (aref out 1)))
+        (b (float (aref out 2))) (a (float (aref out 3)))
+        (old (aref color i)))
+    (when blend
+      (let ((eq (aref blend 0)) (eqa (aref blend 1))
+            (fs (aref blend 2)) (fd (aref blend 3)) (fsa (aref blend 4)) (fda (aref blend 5))
+            (cr (/ (aref blend 6) 255.0)) (cg (/ (aref blend 7) 255.0))
+            (cb (/ (aref blend 8) 255.0)) (ca (/ (aref blend 9) 255.0))
+            (dr (aref old 0)) (dg (aref old 1)) (db (aref old 2)) (da (aref old 3))
+            (sa a))
+        (setq r (nl-webgl--float-combine eq r (nl-webgl--float-factor fs r dr cr sa da ca)
+                                         dr (nl-webgl--float-factor fd r dr cr sa da ca))
+              g (nl-webgl--float-combine eq g (nl-webgl--float-factor fs g dg cg sa da ca)
+                                         dg (nl-webgl--float-factor fd g dg cg sa da ca))
+              b (nl-webgl--float-combine eq b (nl-webgl--float-factor fs b db cb sa da ca)
+                                         db (nl-webgl--float-factor fd b db cb sa da ca))
+              a (nl-webgl--float-combine
+                 eqa sa (if (= fsa 776) 1.0 (nl-webgl--float-factor fsa sa da ca sa da ca))
+                 da (nl-webgl--float-factor fda sa da ca sa da ca)))))
+    (unless (= bits #xffffffff)
+      (when (= 0 (logand bits #xff000000)) (setq r (aref old 0)))
+      (when (= 0 (logand bits #xff0000)) (setq g (aref old 1)))
+      (when (= 0 (logand bits #xff00)) (setq b (aref old 2)))
+      (when (= 0 (logand bits #xff)) (setq a (aref old 3))))
+    (aset color i (vector r g b a))))
+
 (defsubst nl-webgl--combine (eq s sf d df)
   "Blend the channel values S and D with factors SF and DF under equation EQ."
   (let ((v (cond ((= eq 32774) (+ (* s sf) (* d df)))     ; FUNC_ADD
@@ -327,7 +381,10 @@ one, SA, DA and CA the three alphas.  F -1 is SRC_ALPHA_SATURATE of a colour."
                 (nl-webgl--stencil-apply stencil di side (aref side 6)))
               (when dwrite
                 (aset depth di z))
-              (when color
+              (cond
+               ((not color))
+               ((eq quant 'float) (nl-webgl--store-float color ci out blend bits))
+               (t
                 (let ((r (nl-webgl--to-byte (aref out 0)))
                       (g (nl-webgl--to-byte (aref out 1)))
                       (b (nl-webgl--to-byte (aref out 2)))
@@ -353,7 +410,7 @@ one, SA, DA and CA the three alphas.  F -1 is SRC_ALPHA_SATURATE of a colour."
                   (if (= bits #xffffffff)
                       (aset color ci p)
                     (aset color ci (logior (logand (aref color ci) keepbits)
-                                           (logand p bits)))))))))
+                                           (logand p bits))))))))))
         (setq x (1+ x)
               n (1+ n)
               ci (1+ ci)
