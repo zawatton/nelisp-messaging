@@ -592,19 +592,26 @@ being 0 (none), 1 (nearest level) or 2 (linear between levels)."
 (defsubst nl-webgl--wrap (i n mode)
   "Return the texel index I wrapped into 0..N-1 as MODE says."
   (cond ((and (>= i 0) (< i n)) i)
-        ((= mode 10497) (mod i n))             ; REPEAT
+        ((= mode 10497)                        ; REPEAT
+         (if (= (logand n (1- n)) 0) (logand i (1- n)) (mod i n)))
         ((= mode 33071) (if (< i 0) 0 (1- n))) ; CLAMP_TO_EDGE
         (t (let ((m (mod i (* 2 n))))          ; MIRRORED_REPEAT
-             (if (< m n) m (- (* 2 n) 1 m))))))
+             (if (< m n) m (- (1- (* 2 n)) m))))))
+
 
 (defsubst nl-webgl--mix2 (p q a)
   "Mix the texels P and Q with the weight A (0..256) of Q."
+  ;; Two channels at once, 16 bits apart: red and blue, green and alpha.
   (let ((b (- 256 a)))
-    (logior (ash (ash (+ (* (ash p -24) b) (* (ash q -24) a) 128) -8) 24)
-            (ash (ash (+ (* (logand (ash p -16) 255) b) (* (logand (ash q -16) 255) a) 128) -8)
-                 16)
-            (ash (ash (+ (* (logand (ash p -8) 255) b) (* (logand (ash q -8) 255) a) 128) -8) 8)
-            (ash (+ (* (logand p 255) b) (* (logand q 255) a) 128) -8))))
+    (logior
+     (ash (logand (ash (+ (+ (* (logand (ash p -8) #xff00ff) b) (* (logand (ash q -8) #xff00ff) a))
+                          #x800080)
+                       -8)
+                  #xff00ff)
+          8)
+     (logand (ash (+ (+ (* (logand p #xff00ff) b) (* (logand q #xff00ff) a)) #x800080) -8)
+             #xff00ff))))
+
 
 (defun nl-webgl--sample-level (level s tt linear ws wt)
   "Return the texel of LEVEL at the finite coordinates S and TT.
@@ -618,41 +625,16 @@ LINEAR selects filtering, WS and WT the wrap modes."
       (let* ((fu (- (floor (* s (* w 256))) 128))
              (fv (- (floor (* tt (* h 256))) 128))
              (a (logand fu 255))
-             (b (logand fv 255))
              (i (ash fu -8))
              (j (ash fv -8))
              (i0 (nl-webgl--wrap i w ws))
              (i1 (nl-webgl--wrap (1+ i) w ws))
              (j0 (* w (nl-webgl--wrap j h wt)))
-             (j1 (* w (nl-webgl--wrap (1+ j) h wt)))
-             (p (aref texels (+ j0 i0)))
-             (q (aref texels (+ j0 i1)))
-             (r (aref texels (+ j1 i0)))
-             (u (aref texels (+ j1 i1)))
-             (a0 (- 256 a))
-             (b0 (- 256 b))
-             (w00 (* a0 b0))
-             (w10 (* a b0))
-             (w01 (* a0 b))
-             (w11 (* a b)))
-        (logior
-         (ash (ash (+ (* (ash p -24) w00) (* (ash q -24) w10)
-                      (* (ash r -24) w01) (* (ash u -24) w11) 32768)
-                   -16)
-              24)
-         (ash (ash (+ (* (logand (ash p -16) 255) w00) (* (logand (ash q -16) 255) w10)
-                      (* (logand (ash r -16) 255) w01) (* (logand (ash u -16) 255) w11)
-                      32768)
-                   -16)
-              16)
-         (ash (ash (+ (* (logand (ash p -8) 255) w00) (* (logand (ash q -8) 255) w10)
-                      (* (logand (ash r -8) 255) w01) (* (logand (ash u -8) 255) w11)
-                      32768)
-                   -16)
-              8)
-         (ash (+ (* (logand p 255) w00) (* (logand q 255) w10)
-                 (* (logand r 255) w01) (* (logand u 255) w11) 32768)
-              -16))))))
+             (j1 (* w (nl-webgl--wrap (1+ j) h wt))))
+        (nl-webgl--mix2 (nl-webgl--mix2 (aref texels (+ j0 i0)) (aref texels (+ j0 i1)) a)
+                        (nl-webgl--mix2 (aref texels (+ j1 i0)) (aref texels (+ j1 i1)) a)
+                        (logand fv 255))))))
+
 
 (defsubst nl-webgl--finite (x)
   "Return the float X, or 0.0 when it is not a usable coordinate."

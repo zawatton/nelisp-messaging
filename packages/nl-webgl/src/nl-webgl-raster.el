@@ -217,18 +217,21 @@ one, SA, DA and CA the three alphas.  F -1 is SRC_ALPHA_SATURATE of a colour."
          (cr (aref b 6)) (cg (aref b 7)) (cb (aref b 8)) (ca (aref b 9))
          (dr (ash dst -24)) (dg (logand (ash dst -16) 255))
          (db (logand (ash dst -8) 255)) (da (logand dst 255)))
+    ;; Two at a time: NeLisp runs a longer `logior' slowly.
     (logior
+     (logior
      (ash (nl-webgl--combine eq r (nl-webgl--factor fs r dr cr a da ca)
                              dr (nl-webgl--factor fd r dr cr a da ca))
           24)
      (ash (nl-webgl--combine eq g (nl-webgl--factor fs g dg cg a da ca)
                              dg (nl-webgl--factor fd g dg cg a da ca))
-          16)
+          16))
+     (logior
      (ash (nl-webgl--combine eq bb (nl-webgl--factor fs bb db cb a da ca)
                              db (nl-webgl--factor fd bb db cb a da ca))
           8)
      (nl-webgl--combine eqa a (if (= fsa 776) 255 (nl-webgl--factor fsa a da ca a da ca))
-                        da (nl-webgl--factor fda a da ca a da ca)))))
+                        da (nl-webgl--factor fda a da ca a da ca))))))
 
 ;;;; Spans.
 
@@ -256,7 +259,7 @@ one, SA, DA and CA the three alphas.  F -1 is SRC_ALPHA_SATURATE of a colour."
          (nv (aref st 16))
          (persp (aref st 28))
          (w (aref st 19))
-         (ci (+ (aref st 17) (* y (aref st 18)) xl))
+         (ci (+ (+ (aref st 17) (* y (aref st 18))) xl))
          (di (+ (* y w) xl))
          (dx (- (+ xl 0.5) (aref st 20)))
          (dy (- (+ y 0.5) (aref st 21)))
@@ -270,7 +273,7 @@ one, SA, DA and CA the three alphas.  F -1 is SRC_ALPHA_SATURATE of a colour."
                  0))
          (zstep (aref st 33))
          (wx (aref st 23))
-         (wrow (+ (aref st 22) (* wx dx) (* (aref st 24) dy)))
+         (wrow (if persp (+ (+ (aref st 22) (* wx dx)) (* (aref st 24) dy)) 1.0))
          (row (aref st 34))
          (var (aref st 13))
          (x xl)
@@ -278,7 +281,7 @@ one, SA, DA and CA the three alphas.  F -1 is SRC_ALPHA_SATURATE of a colour."
     ;; ROW holds the varying planes at the first pixel of this span.
     (let ((k 0))
       (while (< k nv)
-        (aset row k (+ (aref q0 k) (* (aref qx k) dx) (* (aref qy k) dy)))
+        (aset row k (+ (+ (aref q0 k) (* (aref qx k) dx)) (* (aref qy k) dy)))
         (setq k (1+ k))))
     (aset env 2 y)
     (while (< x xr)
@@ -332,7 +335,7 @@ one, SA, DA and CA the three alphas.  F -1 is SRC_ALPHA_SATURATE of a colour."
                       p)
                   (if blend
                       (setq p (nl-webgl--blend blend r g b a (aref color ci)))
-                    (setq p (logior (ash r 24) (ash g 16) (ash b 8) a)))
+                    (setq p (logior (logior (ash r 24) (ash g 16)) (logior (ash b 8) a))))
                   (when quant
                     ;; Without blending, round once, from the float colour.
                     (setq p (if blend

@@ -153,10 +153,10 @@ the same point."
 (defsubst nl-webgl--outcode (v)
   "Return the bits of the planes of the view volume that V is outside of."
   (let ((w (aref v 3)) (x (aref v 0)) (y (aref v 1)) (z (aref v 2)))
-    (logior (if (< x (- w)) 1 0) (if (> x w) 2 0)
-            (if (< y (- w)) 4 0) (if (> y w) 8 0)
-            (if (< z (- w)) 16 0) (if (> z w) 32 0)
-            (if (< w 1.0e-9) 64 0))))
+    (logior (logior (logior (if (< x (- w)) 1 0) (if (> x w) 2 0))
+                    (logior (if (< y (- w)) 4 0) (if (> y w) 8 0)))
+            (logior (logior (if (< z (- w)) 16 0) (if (> z w) 32 0))
+                    (if (< w 1.0e-9) 64 0)))))
 
 (defsubst nl-webgl--guarded-p (v)
   "Non-nil when V needs no clipping at all."
@@ -174,16 +174,16 @@ the same point."
 (defsubst nl-webgl--window-x (p v iw)
   "Return the window x of V, whose 1/w is IW, in pipeline P."
   (let ((vp (aref p 2)))
-    (+ (aref vp 0) (* 0.5 (aref vp 2) (+ 1.0 (* (aref v 0) iw))))))
+    (+ (aref vp 0) (* (* 0.5 (aref vp 2)) (+ 1.0 (* (aref v 0) iw))))))
 
 (defsubst nl-webgl--window-y (p v iw)
   "Return the window y of V, whose 1/w is IW, in pipeline P."
   (let ((vp (aref p 2)))
-    (+ (aref vp 1) (* 0.5 (aref vp 3) (+ 1.0 (* (aref v 1) iw))))))
+    (+ (aref vp 1) (* (* 0.5 (aref vp 3)) (+ 1.0 (* (aref v 1) iw))))))
 
 (defsubst nl-webgl--window-z (p v iw)
   "Return the depth of V in depth buffer units."
-  (* (aref p 5) (+ (aref p 3) (* (aref p 4) 0.5 (+ 1.0 (* (aref v 2) iw))))))
+  (* (aref p 5) (+ (aref p 3) (* (* (aref p 4) 0.5) (+ 1.0 (* (aref v 2) iw))))))
 
 (defun nl-webgl--emit (p a b c)
   "Project and rasterize the clipped triangle A B C in pipeline P."
@@ -205,7 +205,8 @@ the same point."
   "Clip and rasterize the triangle of vertex outputs A B C."
   (when (and (nl-webgl--finite-vertex-p a) (nl-webgl--finite-vertex-p b)
              (nl-webgl--finite-vertex-p c))
-    (when (= 0 (logand (nl-webgl--outcode a) (nl-webgl--outcode b) (nl-webgl--outcode c)))
+    (when (= 0 (logand (logand (nl-webgl--outcode a) (nl-webgl--outcode b))
+                       (nl-webgl--outcode c)))
       (if (and (nl-webgl--guarded-p a) (nl-webgl--guarded-p b) (nl-webgl--guarded-p c))
           (nl-webgl--emit p a b c)
         (let ((polygon (list a b c))
