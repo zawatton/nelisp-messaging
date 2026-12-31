@@ -193,7 +193,8 @@ function compare(a, b, edge) {
   const names = fs.readdirSync(path.join(pkg, 'test', 'programs')).filter(f => f.endsWith('.html'))
     .map(f => f.slice(0, -5)).filter(n => !wanted.length || wanted.includes(n));
   if (!names.length) { console.log('no such program'); process.exit(1); }
-  const browser = await chromium.launch({ args: ['--font-render-hinting=none', '--disable-gpu'] });
+  const browser = await chromium.launch({ args: ['--font-render-hinting=none', '--disable-gpu',
+    '--disable-accelerated-2d-canvas'] });
   const jobs = [];
   for (const name of names) {
     const file = path.join(pkg, 'test', 'programs', name + '.html'), p = plan(file);

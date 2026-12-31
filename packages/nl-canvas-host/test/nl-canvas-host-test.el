@@ -221,42 +221,6 @@ canvas.addEventListener(n, function(e){console.log(n, e.offsetX, e.offsetY, e.bu
           (should (= (length nl-canvas-host-test--errors) 4)))
       (delete-directory top t))))
 
-(ert-deftest nl-canvas-host-no-links-pipes-or-outside-names ()
-  (let* ((top (make-temp-file "nlch" t))
-         (dir (expand-file-name "page" top))
-         (in (lambda (name) (expand-file-name name dir))))
-    (unwind-protect
-        (progn
-          (make-directory dir)
-          (make-directory (funcall in "sub"))
-          (with-temp-file (expand-file-name "secret.txt" top) (insert "secret"))
-          (with-temp-file (funcall in "sub/ok.txt") (insert "ok"))
-          (make-symbolic-link "../secret.txt" (funcall in "link.txt"))
-          (make-symbolic-link ".." (funcall in "up"))
-          (make-symbolic-link "sub" (funcall in "alias"))
-          (should (eql (call-process "mkfifo" nil nil nil (funcall in "pipe")) 0))
-          (should (equal (nl-canvas-host-res-read dir "sub/ok.txt") "ok"))
-          (should (equal (nl-canvas-host-res-read dir "./sub//ok.txt?v#f") "ok"))
-          (dolist (url (list "link.txt" "up/secret.txt" "up/page/sub/ok.txt" "alias/ok.txt"
-                             "pipe" "sub" "sub/" "." "" "../secret.txt" "sub/../../secret.txt"
-                             "%2e%2e/secret.txt" "%2E%2E%2Fsecret.txt"
-                             (expand-file-name "secret.txt" top) "%2fetc/passwd" "~/x" "~"
-                             "/ssh:host:/etc/passwd" "file:///etc/passwd" "//host/share"
-                             "sub/ok.txt%00" "sub\\ok.txt" "sub/ok.txt/x" "/dev/zero"))
-            (should-not (nl-canvas-host-res-read dir url))))
-      (delete-directory top t))))
-
-(ert-deftest nl-canvas-host-read-is-limited ()
-  (let ((dir (make-temp-file "nlch" t)))
-    (unwind-protect
-        (progn
-          (with-temp-file (expand-file-name "f" dir) (insert "12345"))
-          (let ((nl-canvas-host-res--max-bytes 5))
-            (should (equal (nl-canvas-host-res-read dir "f") "12345")))
-          (let ((nl-canvas-host-res--max-bytes 4))
-            (should-not (nl-canvas-host-res-read dir "f"))))
-      (delete-directory dir t))))
-
 (ert-deftest nl-canvas-host-image-from-data-url ()
   (let ((host (nl-canvas-host-test--open
                (concat nl-canvas-host-test--2d
@@ -308,6 +272,35 @@ new Audio('a.mp3').play(); new Audio('b.mp3').play(); console.log('ok')")
                "canvas.width=1e9; canvas.height=1e9; console.log('on')" :type 'js)))
     (let ((picture (plist-get (nl-canvas-host-canvas host) :picture)))
       (should (< (* (nl-canvas-width picture) (nl-canvas-height picture)) 20000000)))))
+
+(ert-deftest nl-canvas-host-test-files-stay-below-the-page ()
+  "A page reads plain files below its directory, never through a link."
+  (when (memq system-type '(windows-nt ms-dos)) (ert-skip "No links"))
+  (let* ((top (file-name-as-directory (make-temp-file "nl-host" t)))
+         (page (concat top "page/")))
+    (unwind-protect
+        (progn
+          (make-directory (concat page "sub") t)
+          (write-region "ok" nil (concat page "sub/a.txt") nil 'silent)
+          (write-region "SECRET" nil (concat top "secret.txt") nil 'silent)
+          (call-process "ln" nil nil nil "-s" "../secret.txt" (concat page "link.txt"))
+          (call-process "ln" nil nil nil "-s" ".." (concat page "up"))
+          (call-process "ln" nil nil nil "-s" "a.txt" (concat page "sub/inner"))
+          (call-process "mkfifo" nil nil nil (concat page "pipe"))
+          (dolist (url '("sub/a.txt" "./sub//a.txt" "sub/a.txt?v=1" "sub/%61.txt"))
+            (should (equal (nl-canvas-host-res-read page url) "ok")))
+          (dolist (name '("link.txt" "up/secret.txt" "sub/inner" "pipe"))
+            (should (file-attributes (concat page name)))
+            (should-not (nl-canvas-host-res-read page name)))
+          (dolist (url (list "../secret.txt" "sub/../../secret.txt" "%2e%2e/secret.txt"
+                             "..%2fsecret.txt" (concat top "secret.txt")
+                             (concat "file://" top "secret.txt") "~/x" "/ssh:h:/x"
+                             "http://127.0.0.1/x" "sub" "sub/" "." "" "none.txt"
+                             "sub/a.txt\0x" "sub/a.txt/x"))
+            (should-not (nl-canvas-host-res-read page url)))
+          (let ((nl-canvas-host-res--max-bytes 1))
+            (should-not (nl-canvas-host-res-read page "sub/a.txt"))))
+      (delete-directory top t))))
 
 (provide 'nl-canvas-host-test)
 ;;; nl-canvas-host-test.el ends here

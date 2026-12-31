@@ -13,7 +13,7 @@
 (require 'nl-image)
 (require 'nl-image-canvas)
 
-(defconst nl-canvas-host-res--max-bytes (* 16 1024 1024)
+(defvar nl-canvas-host-res--max-bytes (* 16 1024 1024)
   "Largest address or file read.")
 
 (defconst nl-canvas-host-res--max-pixels (* 4096 4096)
@@ -55,51 +55,49 @@
                         (if (multibyte-string-p b) (encode-coding-string b 'utf-8) b))))
             (error nil)))))))
 
+(defun nl-canvas-host-res--type (file)
+  "The type letter of FILE itself as `ls' shows it, or nil: ?- ?d ?l ?p ..."
+  (let ((mode (nth 8 (file-attributes (directory-file-name file)))))
+    (and (stringp mode) (> (length mode) 0) (aref mode 0))))
+
 (defun nl-canvas-host-res-path (root url)
   "The file that the relative address URL names below ROOT, or nil.
-ROOT is the directory of the page."
+ROOT is the directory of the page.  Symbolic links below ROOT are refused, and
+so is everything but plain files.  The test looks at every part of the name
+and not at `file-truename' and `file-regular-p', which a NeLisp without its
+editor image answers wrongly."
   (when (and root (stringp url) (< (length url) 1000))
     (let* ((plain (car (split-string url "[?#]")))
            (name (and plain (nl-canvas-host-res--unescape plain))))
       (when name
         (unless (multibyte-string-p name)
           (setq name (decode-coding-string name 'utf-8)))
-        (unless (or (equal name "")
-                    (string-match-p "\\`[/\\\\~]" name)
-                    (string-match-p "[:\\\\\0]" name)
-                    (member ".." (split-string name "/")))
-          (nl-canvas-host-res--walk
-           (file-name-as-directory (expand-file-name root))
-           (delete "." (delete "" (split-string name "/")))))))))
-
-(defun nl-canvas-host-res--walk (dir parts)
-  "The regular file that the list of names PARTS leads to from DIR, or nil.
-No part may be a symbolic link; all but the last must be directories.
-The type is taken from the mode string, as NeLisp's `file-regular-p'
-is true for pipes and devices, and its `file-truename' keeps links."
-  (let ((path (and parts dir)))
-    (while (and path parts)
-      (let* ((next (concat path (car parts)))
-             (mode (and (not (file-symlink-p next))
-                        (nth 8 (file-attributes next)))))
-        (setq parts (cdr parts)
-              path (and mode
-                        (eq (aref mode 0) (if parts ?d ?-))
-                        (if parts (concat next "/") next)))))
-    path))
+        (let ((parts (split-string name "/")))
+          (unless (or (equal name "")
+                      (string-match-p "\\`[/\\\\~]" name)
+                      (string-match-p "[:\\\\\0]" name)
+                      (member ".." parts))
+            (setq parts (delete "." (delete "" parts)))
+            (let ((file (file-name-as-directory (expand-file-name root)))
+                  (ok (and parts t)))
+              (while (and ok parts)
+                (setq file (concat file (car parts))
+                      ok (eq (nl-canvas-host-res--type file) (if (cdr parts) ?d ?-)))
+                (when (setq parts (cdr parts))
+                  (setq file (concat file "/"))))
+              (and ok file))))))))
 
 (defun nl-canvas-host-res-read (root url)
   "The bytes that URL names, a data: address or a file below ROOT, or nil."
   (if (string-prefix-p "data:" url)
       (cdr (nl-canvas-host-res-data-url url))
-    (let ((file (nl-canvas-host-res-path root url)))
-      (when file
+    (let ((file (nl-canvas-host-res-path root url))
+          (max nl-canvas-host-res--max-bytes))
+      (when (and file (<= (or (nth 7 (file-attributes file)) 0) max))
         (with-temp-buffer
           (set-buffer-multibyte nil)
-          (insert-file-contents-literally
-           file nil 0 (1+ nl-canvas-host-res--max-bytes))
-          (and (<= (buffer-size) nl-canvas-host-res--max-bytes)
-               (buffer-string)))))))
+          (insert-file-contents-literally file nil 0 (1+ max))
+          (and (<= (buffer-size) max) (buffer-string)))))))
 
 (defun nl-canvas-host-res-picture (bytes)
   "The picture in BYTES as an nl-canvas picture, or nil."

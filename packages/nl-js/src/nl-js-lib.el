@@ -281,9 +281,7 @@
 
 (defun nl-js--init-function (g)
   (let ((fp nl-js--function-proto))
-    (nl-js--constructor g "Function" 1 fp
-                        (lambda (&rest _) (nl-js--type-error "Function constructor is not supported"))
-                        nil)
+    (ignore g)
     (nl-js--defn fp "call" 1 (this target &rest args)
       (apply (nl-js--callable this) target args))
     (nl-js--defn fp "apply" 2 (this target args)
