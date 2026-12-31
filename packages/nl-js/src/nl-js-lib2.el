@@ -281,7 +281,7 @@
                 nil)))
     (dolist (spec `(("iterator" . ,nl-js--sym-iterator) ("asyncIterator" . ,nl-js--sym-async-iterator)
                     ("hasInstance" . ,nl-js--sym-has-instance) ("toPrimitive" . ,nl-js--sym-to-primitive)
-                    ("toStringTag" . ,nl-js--sym-to-string-tag)))
+                    ("toStringTag" . ,nl-js--sym-to-string-tag) ("species" . ,nl-js--sym-species)))
       (nl-js--define ctor (car spec) (cdr spec) nil nil nil))
     (nl-js--defn ctor "for" 1 (_ key)
       (let ((k (nl-js--to-string key)))

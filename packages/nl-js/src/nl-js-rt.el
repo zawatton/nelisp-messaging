@@ -54,6 +54,7 @@
 (defvar nl-js--sym-to-primitive (nl-js--new-symbol "Symbol.toPrimitive"))
 (defvar nl-js--sym-to-string-tag (nl-js--new-symbol "Symbol.toStringTag"))
 (defvar nl-js--sym-async-iterator (nl-js--new-symbol "Symbol.asyncIterator"))
+(defvar nl-js--sym-species (nl-js--new-symbol "Symbol.species"))
 
 ;;;; Limits
 

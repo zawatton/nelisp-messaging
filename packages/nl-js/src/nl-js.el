@@ -160,7 +160,8 @@ to its source text)."
          (nl-js--init-regexp g)
          (nl-js--init-typed g)
          (nl-js--init-intl)
-         (nl-js--init-reflect g))))
+         (nl-js--init-reflect g)
+         (nl-js--init-species))))
     (nl-js--init-host realm (plist-get options :console))
     realm))
 

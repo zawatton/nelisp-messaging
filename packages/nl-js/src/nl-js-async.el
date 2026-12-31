@@ -57,12 +57,18 @@
           ((car entry) (aset gs 0 (lambda () (funcall (car entry) value))))
           (t (aset gs 0 (lambda () (funcall (cdr entry) (lambda () (nl-js--gen-raise gs value)))))))))
 
+(defun nl-js--absent-method-p (method)
+  "Non-nil if METHOD is nullish; signal TypeError if it cannot be called."
+  (cond ((memq method '(nil :undefined :null)) t)
+        ((nl-js--functionp method) nil)
+        (t (nl-js--type-error "iterator method is not a function"))))
+
 (defun nl-js--gen-delegate (gs value async done)
   "yield* over VALUE, then call DONE with the value the inner iterator returns.
 ASYNC says the delegating generator is asynchronous."
   (let* ((method (and async (not (memq value '(:undefined :null)))
                       (nl-js--get value nl-js--sym-async-iterator)))
-         (from-sync (and async (not (nl-js--functionp method))))
+         (from-sync (and async (nl-js--absent-method-p method)))
          (plain (and (nl-js--array-iterable-p value) (or (not async) from-sync)))
          (it nil) (next nil) (step nil) (handle nil) (suspend nil) (await nil))
     (if plain
@@ -433,7 +439,7 @@ ASYNC says the delegating generator is asynchronous."
 (defun nl-js--async-iterator (v)
   "The function returning what `for await' awaits for each step over V."
   (let ((m (and (not (memq v '(:undefined :null))) (nl-js--get v nl-js--sym-async-iterator))))
-    (if (nl-js--functionp m)
+    (if (not (nl-js--absent-method-p m))
         (let* ((it (funcall (aref m 4) v))
                (next (progn (unless (nl-js--objectp it) (nl-js--type-error "iterator is not an object"))
                             (nl-js--get it "next"))))
