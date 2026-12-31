@@ -570,16 +570,15 @@ PRE is a declaration statement or nil."
             (var (cdr (nl-glsl--lookup name))))
        (unless (and var (eq (nl-glsl-var-type var) 'bool) (not (eq (nl-glsl-var-storage var) 'const)))
          (nl-glsl--err cline name "boolean expression expected"))
-       ;; The declaration is evaluated before every test.
-       (cons stmt (nl-glsl--reference var cline))))
+       ;; The variable is declared once; every test assigns it.
+       (cons (list 'decl var nil)
+             (list 'assign 'bool (nl-glsl--reference var cline) (nth 2 stmt)))))
     (_ (cons nil (nl-glsl--boolean ast line "loop")))))
 
 (defun nl-glsl--make-loop (condition step body test-first)
   "Build a loop from CONDITION (PRE . EXPR), STEP, BODY and TEST-FIRST."
-  (let ((test (cdr condition)))
-    (when (car condition)
-      (setq test (list 'seq 'bool (list 'stmt 'void (car condition)) test)))
-    (list 'loop test step body test-first)))
+  (let ((loop (list 'loop (cdr condition) step body test-first)))
+    (if (car condition) (list 'block (car condition) loop) loop)))
 
 (defun nl-glsl--check-statement (ast)
   "Check the statement AST; return its typed form or nil."

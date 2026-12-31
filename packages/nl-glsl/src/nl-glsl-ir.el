@@ -46,7 +46,9 @@
 ;; Statements:
 ;;   (block STMT...) (expr E) (decl VAR INIT-or-nil) (if C STMT STMT-or-nil)
 ;;   (loop COND STEP BODY TEST-FIRST) (return E-or-nil) (break) (continue)
-;;   (discard)
+;;   (discard) (splice STMT...)
+;; The STEP of a loop is an expression or nil.  `splice' holds statements
+;; that belong to the scope around it.
 
 ;;; Code:
 

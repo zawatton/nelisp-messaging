@@ -419,7 +419,6 @@ The index expressions of NODE are evaluated."
     (`(seq ,_ ,a ,b)
      (nl-glsl--expr a)
      (nl-glsl--expr b))
-    (`(stmt ,_ ,s) (nl-glsl--statement-1 s) nil)
     (`(construct ,type ,args) (nl-glsl--construct-expr type args))
     (`(call ,_ ,fn ,args) (nl-glsl--inline fn args))
     (`(builtin ,type ,name ,args)

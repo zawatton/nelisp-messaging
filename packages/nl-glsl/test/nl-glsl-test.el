@@ -132,6 +132,64 @@ SKEW is added to every expected value."
   "A wrong expected value is noticed."
   (should (nl-glsl-test--run-case (car (nl-glsl-test--cases)) 0.01)))
 
+;;; Semantics, expected by hand from the specification
+
+(defconst nl-glsl-test--semantics
+  '(("" "int i = 0; float s = 0.0; do { i++; if (i == 2) continue; s += float(i); } while (i < 4); gl_FragColor = vec4(s, float(i), 0, 0);"
+             [8.0 4.0 0.0 0.0] nil)
+    ("" "int i = 3; float s = 0.0; while (bool go = i > 0) { i--; s += go ? 1.0 : 100.0; } for (int k = 0; bool c = k < 2; k++) s += 10.0; gl_FragColor = vec4(s);"
+             [23.0 23.0 23.0 23.0] nil)
+    ("uniform sampler2D t[2];" "vec4 c = vec4(0); for (int i = 0; i < 2; i++) c += texture2D(t[i], vec2(float(i))); gl_FragColor = c;"
+             [8.0 1.0 0.0 2.0] [3.0 5.0])
+    ("struct S { float a[3]; int n; }; void fill(out S s, float v[3]) { for (int i = 0; i < 3; i++) s.a[i] = v[i] * 2.0; s.n = 3; } float sum(S s) { float t = 0.0; for (int i = 0; i < 3; i++) t += s.a[i]; return t; }" "float v[3]; v[0] = 1.0; v[1] = 2.0; v[2] = 3.0; S s; fill(s, v); gl_FragData[0] = vec4(sum(s), float(s.n), 0, 1);"
+             [12.0 3.0 0.0 1.0] nil)
+    ("float g = 1.0; float bump() { g += 10.0; return 1.0; }" "float a = g + bump(); float b = g * bump() + g; vec2 v = vec2(g, bump()); gl_FragColor = vec4(a, b, v);"
+             [2.0 32.0 21.0 1.0] nil)
+    ("" "mat2 m = mat2(1.0, 2.0, 3.0, 4.0); m *= m; vec2 v = vec2(1.0, 2.0); v = v.yx; v *= m; gl_FragColor = vec4(m[0], v);"
+             [7.0 10.0 24.0 52.0] nil)
+    ("void sw(inout vec2 a, inout vec2 b) { vec2 t = a; a = b; b = t; }" "vec4 v = vec4(1,2,3,4); sw(v.xy, v.zw); float x = 1.0; x += (x = 5.0); gl_FragColor = vec4(v.xy, v.z, v.w);"
+             [3.0 4.0 1.0 2.0] nil)
+    ("int f(int k) { if (k > 0) { for (int i = 0; i < 9; i++) { if (i == k) return i * 2; } } return -1; }" "gl_FragColor = vec4(f(0), f(3), f(20), f(f(1)));"
+             [-1.0 6.0 -1.0 4.0] nil)
+    ("" "float a[30]; for (int i = 0; i < 30; i++) a[i] = float(i); float s = 0.0; for (int i = 29; i >= 0; i--) s += a[i]; vec4 w[2]; w[1] = vec4(1); w[1][int(a[2])] = 7.0; gl_FragColor = vec4(s, w[1].zyx);"
+             [435.0 7.0 1.0 1.0] nil))
+  "Cases (DECLARATIONS BODY EXPECTED-COLOR UNIFORMS).")
+
+(ert-deftest nl-glsl-semantics ()
+  "Evaluation order, jumps, parameters, loop declarations."
+  (dolist (case nl-glsl-test--semantics)
+    (let* ((program (nl-glsl-test--program
+                     "void main(){}"
+                     (concat "precision mediump float;\n" (nth 0 case)
+                             "\nvoid main(){ " (nth 1 case) " }")))
+           (fs (nl-glsl-function program 'fragment
+                                 :sampler (lambda (unit s _t _lod out)
+                                            (aset out 0 unit) (aset out 1 s)
+                                            (aset out 2 0.0) (aset out 3 1.0))))
+           (out (make-vector 4 -9.0)))
+      (funcall fs (make-vector 7 0.0)
+               (or (nth 3 case) (make-vector (nl-glsl-program-uniform-size program) 0.0))
+               [] out)
+      (should (equal (list (nth 1 case) out) (list (nth 1 case) (nth 2 case)))))))
+
+(ert-deftest nl-glsl-special-values ()
+  "Infinities, NaN and division by zero do not signal."
+  (let* ((program (nl-glsl-test--program
+                   "void main(){}"
+                   "precision mediump float; uniform float x; uniform vec4 v;
+                    void main(){ int i = int(x); int z = i / (i - i); float a[3];
+                      a[0] = 0.0; a[1] = 1.0; a[2] = 2.0;
+                      vec4 r = floor(v) + ceil(v) + fract(v) + mod(v, x) + sin(v) + cos(v) + tan(v) + asin(v)
+                        + acos(v) + atan(v, v) + pow(v, v) + exp(v) + log(v) + exp2(v) + log2(v) + sqrt(v)
+                        + inversesqrt(v) + sign(v) + abs(v) + normalize(v) + smoothstep(x, x, v) + clamp(v, x, x);
+                      gl_FragColor = r + vec4(a[i], float(z), length(v), 1.0 / x); }"))
+         (fs (nl-glsl-function program 'fragment))
+         (u (make-vector (nl-glsl-program-uniform-size program) 0.0))
+         (out (make-vector 4 0.0)))
+    (dolist (x (list 0.0 1.0e+INF -1.0e+INF 0.0e+NaN 1.0e30 -1.0))
+      (fillarray u x)
+      (should (funcall fs (make-vector 7 0.0) u [] out)))))
+
 ;;; Errors
 
 (defun nl-glsl-test--log (source &optional stage)
