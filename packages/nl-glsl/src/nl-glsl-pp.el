@@ -305,7 +305,8 @@ nested argument expansions."
 (defvar nl-glsl--pp-toks nil "Tokens left of a #if expression.")
 
 (defun nl-glsl--pp-binary (level line eval depth)
-  "Evaluate operators of LEVEL and above; LINE, EVAL and DEPTH as in `nl-glsl--pp-unary'."
+  "Evaluate operators of LEVEL and above, at LINE.
+EVAL and DEPTH are as in `nl-glsl--pp-unary'."
   (if (>= level (length nl-glsl--pp-levels))
       (nl-glsl--pp-unary line eval depth)
     (let ((ops (nth level nl-glsl--pp-levels))
