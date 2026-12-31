@@ -157,6 +157,11 @@ ASYNC says the delegating generator is asynchronous."
     (cond ((aref gs 4) (cons (aref gs 5) nil))
           (t (aset gs 8 t) (cons (aref gs 5) t))))))
 
+(defun nl-js--async-function (f)
+  "Give the async function F its prototype."
+  (aset f 2 (aref nl-js--function-kinds 1))
+  f)
+
 (defun nl-js--generator-function (body name length async)
   "A generator function.  BODY returns a new generator state."
   (let* ((f nil)
@@ -166,6 +171,7 @@ ASYNC says the delegating generator is asynchronous."
                  (nl-js--generator-object gs async (if (nl-js--objectp proto) proto
                                                      (if async nl-js--async-generator-proto nl-js--generator-proto)))))))
     (setq f (nl-js--closure fn name length))
+    (aset f 2 (aref nl-js--function-kinds (if async 2 0)))
     (nl-js--define f "prototype"
                    (nl-js--make (if async nl-js--async-generator-proto nl-js--generator-proto) 'Object)
                    t nil nil)

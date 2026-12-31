@@ -175,5 +175,19 @@ console.log(innerWidth, document.getElementById('c') === c, c.getContext('2d'))"
         (when (or (file-exists-p f) (file-symlink-p f)) (delete-file f)))
       (delete-directory dir))))
 
+(ert-deftest nl-js-function-constructor-forbidden ()
+  "A realm or the package can refuse to make functions from strings."
+  (let ((probe "var r = []; for (const C of [Function, (function* () {}).constructor, (async () => {}).constructor, (async function* () {}).constructor]) { try { C('return 1'); r.push('made') } catch (e) { r.push(e.name) } } r.join()")
+        (refused "EvalError,EvalError,EvalError,EvalError"))
+    (should (equal (nl-js-run (nl-js-make-realm) probe) "made,made,made,made"))
+    (should (equal (nl-js-run (nl-js-make-realm :function-constructor nil) probe) refused))
+    (let ((nl-js-function-constructor nil))
+      (should (equal (nl-js-run (nl-js-make-realm) probe) refused)))
+    ;; The same limits hold inside: a made function cannot run for ever.
+    (should (eq (condition-case nil
+                    (nl-js-run (nl-js-make-realm :step-limit 1000) "Function('for (;;) {}')()")
+                  (nl-js-limit 'stopped))
+                'stopped))))
+
 (provide 'nl-js-test)
 ;;; nl-js-test.el ends here
