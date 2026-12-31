@@ -115,13 +115,8 @@
      ((or (> primcount nl-webgl--max-instances)
           (> (* (max 0 count) primcount) nl-webgl--max-vertices))
       (nl-webgl--fail "too many instances"))
-     (t (let ((i 0)
-              (errors (length (nl-webgl--context-errors gl))))
-          ;; A call which records an error draws nothing more.
-          (while (and (< i primcount)
-                      (= errors (length (nl-webgl--context-errors gl))))
-            (let ((nl-webgl--instance i)) (funcall draw))
-            (setq i (1+ i)))))))
+     ((= primcount 0) nil)
+     (t (let ((nl-webgl--instances primcount)) (funcall draw)))))
   nil)
 
 (defun nl-webgl-draw-arrays-instanced (gl mode first count primcount)

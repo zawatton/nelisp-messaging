@@ -25,6 +25,7 @@
 (require 'nl-webgl-fbo)
 (require 'nl-webgl-raster)
 (require 'nl-webgl-fast)
+(require 'nl-webgl-backend)
 
 (defconst nl-webgl--max-vertices (ash 1 20)
   "Largest number of vertices of one draw call.")
@@ -413,14 +414,29 @@ the same point."
       ;; A multisampled buffer: the state is made for the first sample and
       ;; each primitive is then drawn into all four.
       (let ((target (let ((nl-webgl--sample (and (nl-webgl--multisample-p gl) 0)))
-                      (nl-webgl--target gl))))
+                      (nl-webgl--target gl)))
+            (instances nl-webgl--instances))
         (cond
          ((not target) nil)
          ((nl-webgl--feedback-p gl program) (nl-webgl--error gl nl-webgl-INVALID_OPERATION))
          (t
+          ;; The attributes of the last instance are the furthest read.
           (let* ((input (make-vector (* 4 nl-webgl-max-attribs) 0.0))
+                 (nl-webgl--instance (1- (or instances 1)))
                  (plan (nl-webgl--fetch-plan gl program max-index input)))
-            (unless (eq plan 'error)
+            (unless (or (eq plan 'error)
+                        (and (nl-webgl--context-backend gl)
+                             (nl-webgl--backend-draws gl program mode indices first count
+                                                      max-index instances)))
+              (dotimes (instance (or instances 1))
+                (setq nl-webgl--instance instance)
+                (when instances
+                  (setq plan (nl-webgl--fetch-plan gl program max-index input)))
+                (nl-webgl--rasterize gl program target plan input mode indices first count
+                                     max-index))))))))))
+
+(defun nl-webgl--rasterize (gl program target plan input mode indices first count max-index)
+  "Draw on the CPU what `nl-webgl--run' has checked."
               (let* ((p (nl-webgl--pipeline gl program target))
                      (env (aref (aref p 0) 15))
                      (vertex (nl-webgl--program-vertex program))
@@ -447,7 +463,7 @@ the same point."
                     (condition-case err
                         (nl-webgl--assemble p mode count get)
                       (nl-glsl-error
-                       (nl-webgl--fail (format "shader: %s" (cadr err))))))))))))))))
+                       (nl-webgl--fail (format "shader: %s" (cadr err)))))))))
 
 (defun nl-webgl--assemble (p mode count get)
   "Make primitives of MODE from COUNT vertices returned by GET."

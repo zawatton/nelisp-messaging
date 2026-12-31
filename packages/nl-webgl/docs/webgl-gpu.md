@@ -1,4 +1,34 @@
-# A GPU back end for nl-webgl (design note, nothing built)
+# A GPU back end for nl-webgl (design note)
+
+## The interface as built
+
+Set with `(nl-webgl-set-backend gl backend)`; the struct is `nl-webgl--backend` (nl-webgl-core.el), made with
+`nl-webgl--backend-make` `:draw :clear :sync :discard :release :finish :data`. A slot left nil is not called.
+
+| slot    | arguments                               | returns                                   |
+|---------|-----------------------------------------|-------------------------------------------|
+| draw    | gl call                                 | non-nil when drawn, nil for the CPU       |
+| clear   | gl target mask color depth stencil      | non-nil when cleared, nil for the CPU     |
+| sync    | gl object write                         | ignored; write the Lisp vectors in place  |
+| discard | gl object                               | ignored                                   |
+| release | gl object                               | ignored                                   |
+| finish  | gl                                      | ignored (`flush` calls it too)            |
+
+`object` is the symbol `drawing-buffer` (colour, depth, stencil and samples of the canvas), or a texture, a
+renderbuffer or a buffer object (the whole object, not one level). `sync` with `write` non-nil means the Lisp
+side is about to change the object, so a GPU copy is stale afterwards; texture uploads do this, as other
+levels must stay. `discard` means the object was replaced and nothing needs reading back (`bufferData`,
+`bufferSubData`, `renderbufferStorage`).
+
+`call` is a `nl-webgl--call` (nl-webgl-backend.el): mode, first, count, instances, instanced, indices,
+max-index, program, ir (the linked `nl-glsl-program`, nil for a program of Lisp functions), attributes (list of
+`[LOCATION BUFFER OFFSET STRIDE TYPE SIZE NORMALIZED DIVISOR CONSTANT]`), uniforms (float vector at the IR's
+offsets), textures (vector by sampler index of `[UNIT TEXTURE CUBE]`, TEXTURE nil when there is none or it is
+incomplete), state (a plist, see `nl-webgl--state`) and target (a plist: `:objects :width :height :format
+:depth-bits :stencil-bits :samples`). An instanced draw arrives once, with its instance count.
+
+`target` of `clear` is the same plist plus `:bounds` (X0 Y0 X1 Y1, GL coordinates), `:color-mask` and
+`:stencil-mask`; `mask` keeps only the buffers that exist and may be written.
 
 ## Boundary
 
@@ -8,19 +38,10 @@ errors, `getParameter`, the JavaScript binding. Everything below (vertex cache, 
 loops, per-fragment tests, blending) is replaced. Per-triangle or per-span boundaries are useless: the cost
 is exactly there, and a round trip each would be worse.
 
-As in nl-canvas, a slot of the context holds nil or a struct of functions. A function returns non-nil when
+As in nl-canvas, a slot of the context holds nil or a struct of functions (table above). A function returns non-nil when
 it has done the work; otherwise the caller brings the Lisp buffers up to date and does it on the CPU.
 
-```elisp
-(cl-defstruct (nl-webgl--backend (:constructor nl-webgl--backend-make) (:copier nil))
-  draw      ; (gl call): one draw call
-  clear     ; (gl target mask color depth stencil)
-  sync      ; (gl object write): make the Lisp vector of OBJECT current
-  discard   ; (gl object): the Lisp side changed it, upload again
-  release   ; (gl object): deleted
-  finish    ; (gl)
-  data)
-```
+
 
 `draw` is called in `nl-webgl--run`, after `nl-webgl--target` and `nl-webgl--fetch-plan` have succeeded, so
 an invalid call signals the same error with and without a GPU. `object` is the drawing buffer, a texture
@@ -55,10 +76,7 @@ operators listed in that file's commentary. It needs:
   2x2 quads in compute;
 - precision: compute in 32-bit float.
 
-Two changes are needed in nl-webgl first:
-
-1. `nl-webgl--program` keeps the linked `nl-glsl-program` (a slot `ir`); today `nl-webgl--glsl-link` drops it.
-2. Programs made with `nl-webgl-program` from Lisp functions have no `ir`: `draw` returns nil for them.
+Programs made with `nl-webgl-program` from Lisp functions have no `ir`: `draw` returns nil for them.
 
 ## Pixels and ownership
 
