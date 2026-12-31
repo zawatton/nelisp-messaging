@@ -237,7 +237,7 @@ IN-CLASS is non-nil inside a class."
       (push c chars)
       (setq nl-jsregexp--pos (1+ nl-jsregexp--pos)
             c (nl-jsregexp--peek)))
-    (apply #'string (nreverse chars))))
+    (concat (nreverse chars))))
 
 (defun nl-jsregexp--property-escape (negate)
   "Parse {...} after \\p, or after \\P if NEGATE is non-nil.  Return a class."
@@ -478,7 +478,7 @@ IN-CLASS is non-nil inside a class."
                        (nl-jsregexp--id-start-p c)))
           (nl-jsregexp--fail "Invalid capture group name"))
         (push c chars)))
-    (apply #'string (nreverse chars))))
+    (concat (nreverse chars))))
 
 (defun nl-jsregexp--exclusive-p (a b)
   "Non-nil if the paths A and B lie in different alternatives somewhere."
@@ -555,7 +555,7 @@ IN-CLASS is non-nil inside a class."
       (let ((c (nl-jsregexp--next)))
         (unless (and (eq c ?0) (null chars))
           (push c chars))))
-    (and any (apply #'string (nreverse chars)))))
+    (and any (concat (nreverse chars)))))
 
 (defun nl-jsregexp--count (digits)
   "Return the repetition count written DIGITS, capped as V8 caps it."

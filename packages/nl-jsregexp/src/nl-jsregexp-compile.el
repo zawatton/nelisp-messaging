@@ -282,7 +282,7 @@ which is what the v flag asks for; pass nil otherwise."
             (lambda (c) (not (funcall test c)))))
     ('or (let (ranges tests)
            ;; All plain ranges become one search.
-           (dolist (part (cdr class))
+           (dolist (part (delete-dups (copy-sequence (cdr class))))
              (if (eq (car part) 'ranges)
                  (setq ranges (append (cdr part) ranges))
                (push (nl-jsregexp--class-test part orbits) tests)))
@@ -303,9 +303,10 @@ which is what the v flag asks for; pass nil otherwise."
                         l (cdr l)))
                 ok)))))))
 
-(defun nl-jsregexp--cached (test)
-  "Return TEST with its answers for ASCII remembered."
-  (let ((table (make-vector 128 nil)))
+(defun nl-jsregexp--cached (test &optional table)
+  "Return TEST with its answers for ASCII remembered in TABLE.
+An entry of TABLE is nil while unknown, then t or 0."
+  (let ((table (or table (make-vector 128 nil))))
     (lambda (c)
       (if (< c 128)
           (let ((v (aref table c)))
@@ -357,19 +358,23 @@ Under the i flag they are in canonical case."
     (pcase (car class)
       ('str (dolist (s (cdr class))
               (unless (and s (null (cdr s)))
-                (let ((u (mapcar (lambda (c) (nl-jsregexp--canonical c orbits)) s)))
-                  (unless (member u result) (push u result))))))
+                (push (mapcar (lambda (c) (nl-jsregexp--canonical c orbits)) s)
+                      result)))
+            (setq result (delete-dups result)))
       ('or (dolist (part (cdr class))
              (dolist (s (nl-jsregexp--strings part))
-               (unless (member s result) (push s result)))))
+               (push s result)))
+           (setq result (delete-dups result)))
       ((or 'and 'diff)
        (let ((want (eq (car class) 'and)))
          (setq result (nl-jsregexp--strings (nth 1 class)))
          (dolist (part (nthcdr 2 class))
-           (let ((other (nl-jsregexp--strings part))
+           (let ((other (make-hash-table :test 'equal))
                  keep)
+             (dolist (s (nl-jsregexp--strings part))
+               (puthash s t other))
              (dolist (s result)
-               (when (eq want (and (member s other) t))
+               (when (eq want (gethash s other))
                  (push s keep)))
              (setq result (nreverse keep)))))))
     result))
@@ -447,6 +452,7 @@ Under the i flag they are in canonical case."
                  (k 0))
              (while (and (< k n) (eq (aref s (+ i k)) (aref v k)))
                (setq k (1+ k)))
+             (when (> k 16) (nl-jsregexp--spend x (ash k -4)))
              (= k n))
            (funcall next (+ i n))))))
 
@@ -490,8 +496,9 @@ They also match the whole character in a string that holds it as one."
        (not (nl-jsregexp--low-surrogate-p node))
        (not (and nl-jsregexp--ci (gethash node (nl-jsregexp--orbits))))))
 
-(defun nl-jsregexp--c-seq (nodes next dir)
-  "Compile the sequence NODES, then NEXT, in direction DIR."
+(defun nl-jsregexp--c-seq (nodes next dir follow)
+  "Compile the sequence NODES, then NEXT, in direction DIR.
+FOLLOW is the character NEXT starts with, or nil."
   (unless nl-jsregexp--cu
     ;; Join the two code units of a character written as one.
     (let (out)
@@ -506,8 +513,7 @@ They also match the whole character in a string that holds it as one."
             (setq nodes (cdr nodes)))))
       (setq nodes (nreverse out))))
   (let ((list (if (> dir 0) (reverse nodes) nodes))
-        (k next)
-        (follow nil))
+        (k next))
     (while list
       (when (>= nl-jsregexp--chain 24)
         (setq k (nl-jsregexp--c-jump k)))
@@ -527,37 +533,59 @@ They also match the whole character in a string that holds it as one."
                 list (cdr list)))))
     k))
 
-(defun nl-jsregexp--c-alt (alternatives next dir)
-  "Compile the ALTERNATIVES, each followed by NEXT, in direction DIR."
+(defun nl-jsregexp--head (node)
+  "Return what a forward match of NODE must start with, or nil if unknown.
+It is a code unit or a test of a character."
+  (let ((nodes (nl-jsregexp--first-nodes node)))
+    (cond
+     ((not nodes) nil)
+     ((and (null (cdr nodes)) (nl-jsregexp--plain-literal-p (car nodes)))
+      (car nodes))
+     ((and (not nl-jsregexp--cu) (< (length nodes) 4))
+      (nl-jsregexp--cached
+       (nl-jsregexp--any-of (mapcar #'nl-jsregexp--node-test nodes)))))))
+
+(defun nl-jsregexp--c-alt (alternatives next dir follow)
+  "Compile the ALTERNATIVES, each followed by NEXT, in direction DIR.
+FOLLOW is the character NEXT starts with, or nil."
   (let* ((x nl-jsregexp--x)
          (n (length alternatives))
          (closures (make-vector n nil))
-         ;; The character an alternative must start with, if it is known.
+         ;; What an alternative must start with, if that is known: a code
+         ;; unit, or a test of one.
          (heads (make-vector n nil))
          (depth 0)
          (chain nl-jsregexp--chain)
          (k 0))
     (dolist (alternative alternatives)
       (setq nl-jsregexp--chain chain)
-      (aset closures k (nl-jsregexp--c-node alternative next dir nil))
+      (aset closures k (nl-jsregexp--c-node alternative next dir follow))
       (setq depth (max depth nl-jsregexp--chain))
-      (let ((head (and (> dir 0) (eq (car-safe alternative) 'seq)
-                       (car (cdr alternative)))))
-        (when (and head (nl-jsregexp--plain-literal-p head))
-          (aset heads k head)))
+      (when (> dir 0)
+        (aset heads k (nl-jsregexp--head alternative)))
       (setq k (1+ k)))
     (setq nl-jsregexp--chain (1+ depth))
-    (letrec ((viable (lambda (from i)
-                       (let ((c (and (< i (aref x 1)) (aref (aref x 0) i))))
-                         (while (and (< from n)
-                                     (aref heads from)
-                                     (not (eq (aref heads from) c)))
-                           (setq from (1+ from)))
-                         (and (< from n) from))))
-             (start (lambda (from i)
-                      (let ((other (funcall viable (1+ from) i)))
-                        (when other (nl-jsregexp--push x retry i other))
-                        (funcall (aref closures from) i))))
+    (letrec ((viable
+              (lambda (from i)
+                (let ((c (and (< i (aref x 1)) (aref (aref x 0) i)))
+                      (begin from)
+                      head)
+                  (while (and (< from n)
+                              (setq head (aref heads from))
+                              (not (if (integerp head)
+                                       (eq head c)
+                                     ;; A whole astral character starts
+                                     ;; two code units.
+                                     (and c (or (> c #xffff) (funcall head c))))))
+                    (setq from (1+ from)))
+                  (when (> (- from begin) 16)
+                    (nl-jsregexp--spend x (ash (- from begin) -4)))
+                  (and (< from n) from))))
+             (start
+              (lambda (from i)
+                (let ((other (funcall viable (1+ from) i)))
+                  (when other (nl-jsregexp--push x retry i other))
+                  (funcall (aref closures from) i))))
              (retry (lambda (i) (funcall start (aref x 8) i))))
       (lambda (i)
         (let ((first (funcall viable 0 i)))
@@ -569,6 +597,8 @@ DIR, MIN, MAX and GREEDY are the direction and the bounds.  FOLLOW is the
 character NEXT starts with, if that is known and DIR is 1."
   (let* ((x nl-jsregexp--x)
          (unicode nl-jsregexp--cu)
+         (table (make-vector 128 nil))
+         (test (nl-jsregexp--cached test table))
          (step (nl-jsregexp--stepper test dir unicode x))
          (back (cond ((and unicode (> dir 0))
                       (lambda (j) (- j (nl-jsregexp--width-before (aref x 0) j))))
@@ -601,8 +631,13 @@ character NEXT starts with, if that is known and DIR is 1."
                   k)
               (if fast
                   (let* ((s (aref x 0))
-                         (limit (if (< max (- (aref x 1) i)) (+ i max) (aref x 1))))
-                    (while (and (< j limit) (funcall test (aref s j)))
+                         (limit (if (< max (- (aref x 1) i)) (+ i max) (aref x 1)))
+                         c v)
+                    (while (and (< j limit)
+                                (progn
+                                  (setq c (aref s j)
+                                        v (and (< c 128) (aref table c)))
+                                  (if v (eq v t) (funcall test c))))
                       (setq j (1+ j)))
                     (setq n (- j i))
                     (when (>= n min) (setq low (+ i min))))
@@ -642,6 +677,8 @@ character NEXT starts with, if that is known and DIR is 1."
       (lambda ()
         (let ((k low)
               (regs (aref x 2)))
+          (when (> (- high low) 32)
+            (nl-jsregexp--spend x (ash (- high low) -5)))
           (while (< k high)
             (when (aref regs k)
               (nl-jsregexp--set-reg x k nil))
@@ -681,35 +718,62 @@ DIR, MIN, MAX, GREEDY, FIRST and END are as in the tree."
          (start (1+ count))
          (clear (nl-jsregexp--c-clear first end))
          (chain nl-jsregexp--chain)
+         ;; An unbounded repetition of what cannot be empty needs neither
+         ;; the counter nor the test for an empty iteration.
+         (star (and (= min 0) (>= max #x7fffffff)
+                    (nl-jsregexp--first-nodes atom)))
          head iterate tail body)
     (setq nl-jsregexp--nregs (+ count 2))
-    (setq tail (lambda (i)
-                 (let* ((regs (aref x 2))
-                        (n (aref regs count)))
-                   (unless (and (>= n min) (= i (aref regs start)))
-                     (nl-jsregexp--set-reg x count (1+ n))
-                     (aset x 5 head)
-                     (aset x 6 i)
-                     'jump))))
+    (setq tail
+          (if star
+              (lambda (i)
+                (aset x 5 head)
+                (aset x 6 i)
+                'jump)
+            (lambda (i)
+              (let* ((regs (aref x 2))
+                     (n (aref regs count)))
+                (unless (and (>= n min) (= i (aref regs start)))
+                  (nl-jsregexp--set-reg x count (1+ n))
+                  (aset x 5 head)
+                  (aset x 6 i)
+                  'jump)))))
     (setq nl-jsregexp--chain 1)
     (setq body (nl-jsregexp--c-node atom tail dir nil))
-    (setq iterate (lambda (i)
-                    (nl-jsregexp--set-reg x start i)
-                    (when clear (funcall clear))
-                    (funcall body i)))
-    (setq head (lambda (i)
-                 (let ((n (aref (aref x 2) count)))
-                   (cond
-                    ((< n min) (funcall iterate i))
-                    ((>= n max) (funcall next i))
-                    (greedy (nl-jsregexp--push x next i nil)
-                            (funcall iterate i))
-                    (t (nl-jsregexp--push x iterate i nil)
-                       (funcall next i))))))
+    (setq iterate (if star
+                      (if clear
+                          (lambda (i)
+                            (funcall clear)
+                            (funcall body i))
+                        body)
+                    (lambda (i)
+                      (nl-jsregexp--set-reg x start i)
+                      (when clear (funcall clear))
+                      (funcall body i))))
+    (setq head
+          (cond
+           ((not star)
+            (lambda (i)
+              (let ((n (aref (aref x 2) count)))
+                (cond
+                 ((< n min) (funcall iterate i))
+                 ((>= n max) (funcall next i))
+                 (greedy (nl-jsregexp--push x next i nil)
+                         (funcall iterate i))
+                 (t (nl-jsregexp--push x iterate i nil)
+                    (funcall next i))))))
+           (greedy (lambda (i)
+                     (nl-jsregexp--push x next i nil)
+                     (funcall iterate i)))
+           (t (lambda (i)
+                (nl-jsregexp--push x iterate i nil)
+                (funcall next i)))))
     (setq nl-jsregexp--chain (+ (max chain nl-jsregexp--chain) 3))
-    (lambda (i)
-      (nl-jsregexp--set-reg x count 0)
-      (funcall head i))))
+    (if star
+        head
+      (lambda (i)
+        (nl-jsregexp--set-reg x count 0)
+        (funcall head i)))))
 
 (defun nl-jsregexp--c-rep (node next dir follow)
   "Compile the repetition NODE, then NEXT, in direction DIR.
@@ -729,7 +793,7 @@ FOLLOW is the character NEXT starts with, or nil."
       (nl-jsregexp--c-optional atom next dir greedy first end))
      (t (nl-jsregexp--c-loop atom next dir min max greedy first end)))))
 
-(defun nl-jsregexp--c-cap (index body next dir)
+(defun nl-jsregexp--c-cap (index body next dir follow)
   "Compile the capture group INDEX around BODY, then NEXT, in direction DIR."
   (let* ((x nl-jsregexp--x)
          (begin (+ (* 2 (1+ nl-jsregexp--ncaps)) (1- index)))
@@ -746,7 +810,7 @@ FOLLOW is the character NEXT starts with, or nil."
                       (nl-jsregexp--set-reg x low i)
                       (nl-jsregexp--set-reg x high (aref (aref x 2) begin))
                       (funcall next i)))))
-         (inner (nl-jsregexp--c-node body close dir nil)))
+         (inner (nl-jsregexp--c-node body close dir follow)))
     (setq nl-jsregexp--chain (1+ nl-jsregexp--chain))
     (lambda (i)
       (nl-jsregexp--set-reg x begin i)
@@ -808,8 +872,8 @@ FOLLOW is the character NEXT starts with, or nil."
     (if (integerp node)
         (nl-jsregexp--c-literal node next dir)
       (pcase (car node)
-        ('seq (nl-jsregexp--c-seq (cdr node) next dir))
-        ('alt (nl-jsregexp--c-alt (cdr node) next dir))
+        ('seq (nl-jsregexp--c-seq (cdr node) next dir follow))
+        ('alt (nl-jsregexp--c-alt (cdr node) next dir follow))
         ('pair (nl-jsregexp--c-pair (nth 1 node) (nth 2 node) next dir))
         ((or 'any 'set) (nl-jsregexp--c-char (nl-jsregexp--node-test node) next dir))
         ('vset (let ((test (nl-jsregexp--node-test node)))
@@ -817,7 +881,7 @@ FOLLOW is the character NEXT starts with, or nil."
                      (nl-jsregexp--c-char test next dir)
                    (nl-jsregexp--c-node (nl-jsregexp--expand-vset node)
                                         next dir follow))))
-        ('cap (nl-jsregexp--c-cap (nth 1 node) (nth 2 node) next dir))
+        ('cap (nl-jsregexp--c-cap (nth 1 node) (nth 2 node) next dir follow))
         ('rep (nl-jsregexp--c-rep node next dir follow))
         ('ref (nl-jsregexp--c-ref (nth 1 node) next dir))
         ('bol (setq nl-jsregexp--chain (1+ nl-jsregexp--chain))
@@ -868,6 +932,29 @@ FOLLOW is the character NEXT starts with, or nil."
 
 ;;; Fast paths
 
+(defun nl-jsregexp--word-node-p (node)
+  "Non-nil if NODE is sure to match only ASCII word characters."
+  (cond
+   ((integerp node) (and (< node 128) (nl-jsregexp--word-char-p node)))
+   ((and (eq (car-safe node) 'set) (not (nth 1 node)))
+    (let ((ok t))
+      (dolist (part (if (eq (car (nth 2 node)) 'or)
+                        (cdr (nth 2 node))
+                      (list (nth 2 node))))
+        (if (eq (car part) 'ranges)
+            (dolist (r (cdr part))
+              (let ((c (car r)))
+                (while (and ok (<= c (cdr r)))
+                  (setq ok (and (< c 128) (nl-jsregexp--word-char-p c))
+                        c (1+ c)))))
+          (setq ok nil)))
+      ok))))
+
+(defun nl-jsregexp--word-char-p (c)
+  "Non-nil if the ASCII character C is a word character of \\w."
+  (or (and (>= c ?a) (<= c ?z)) (and (>= c ?A) (<= c ?Z))
+      (and (>= c ?0) (<= c ?9)) (eq c ?_)))
+
 (defun nl-jsregexp--first-nodes (node)
   "Return the one-character nodes a match of NODE can start with.
 Return nil if that is not known or a match can be empty."
@@ -900,7 +987,7 @@ Return nil if that is not known or a match can be empty."
     (while (and l (nl-jsregexp--plain-literal-p (car l)))
       (push (car l) chars)
       (setq l (cdr l)))
-    (and chars (apply #'string (nreverse chars)))))
+    (and chars (concat (nreverse chars)))))
 
 (defun nl-jsregexp--build (tree ncaps flags x)
   "Compile TREE with NCAPS capture groups under FLAGS for the context X.
@@ -923,9 +1010,19 @@ Return (MAIN REGISTERS PREFIX FIRST ANCHORED)."
                         (eq (car-safe tree) 'seq)
                         (eq (car-safe (nth 1 tree)) 'bol))))
     (when (and nodes (< (length nodes) 12))
-      (setq first (nl-jsregexp--cached
-                   (nl-jsregexp--any-of
-                    (mapcar #'nl-jsregexp--node-test nodes)))))
+      (let ((table (make-vector 128 nil))
+            (boundary
+             ;; A leading \b before word characters: the search can skip
+             ;; positions that follow a word character.
+             (and (eq (car-safe tree) 'seq)
+                  (equal (nth 1 tree) '(wb nil))
+                  (not nl-jsregexp--ci)
+                  (not (memq nil (mapcar #'nl-jsregexp--word-node-p nodes))))))
+        (setq first (vector (nl-jsregexp--cached
+                             (nl-jsregexp--any-of
+                              (mapcar #'nl-jsregexp--node-test nodes))
+                             table)
+                            table boundary))))
     (list main nl-jsregexp--nregs prefix first anchored)))
 
 (provide 'nl-jsregexp-compile)
