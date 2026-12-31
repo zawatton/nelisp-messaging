@@ -302,5 +302,44 @@ new Audio('a.mp3').play(); new Audio('b.mp3').play(); console.log('ok')")
             (should-not (nl-canvas-host-res-read page "sub/a.txt"))))
       (delete-directory top t))))
 
+(ert-deftest nl-canvas-host-named-access ()
+  "Elements with an id are globals below declared ones (HTML, named access)."
+  (nl-canvas-host-test--open
+   "<canvas id=\"c\"></canvas><canvas id=\"d\"></canvas><div id=\"e\"></div><p id=\"f\"></p>
+<script>var d; let e = 1;
+console.log(typeof c, c.tagName, window.c === c, 'c' in window, c === document.getElementById('c'));
+console.log(d, e, typeof nothing);
+function g() { var c = 2; return c; }
+console.log(g(), c.tagName);
+f = 7; console.log(f);
+var x = document.createElement('div'); x.id = 'late';
+console.log(typeof late); document.body.appendChild(x); console.log(late === x);
+x.remove(); console.log(typeof late);</script>")
+  (should-not nl-canvas-host-test--errors)
+  (should (equal (nl-canvas-host-test--lines)
+                 '("object CANVAS true true true" "undefined 1 undefined" "2 CANVAS"
+                   "7" "undefined" "true" "undefined"))))
+
+(ert-deftest nl-canvas-host-wheel-and-double-click ()
+  "The order and `detail' of the events are those of Chromium (UI Events)."
+  (let ((host (nl-canvas-host-test--open
+               "<canvas id=\"c\" width=\"20\" height=\"20\"></canvas><script>
+for (const t of ['mousedown','mouseup','click','dblclick','wheel'])
+  c.addEventListener(t, e => { console.log(t, e.detail, e.deltaY, e.deltaX); if (e.deltaY < 0) e.preventDefault(); });
+</script>")))
+    (nl-canvas-host-mouse host 'down 5 5)
+    (nl-canvas-host-mouse host 'up 5 5)
+    (nl-canvas-host-mouse host 'down 5 5 0 nil 2)
+    (nl-canvas-host-mouse host 'up 5 5 0 nil 2)
+    (should (nl-canvas-host-wheel host 5 5 100 30))
+    (should-not (nl-canvas-host-wheel host 5 5 -100))
+    (should-error (nl-canvas-host-wheel host 5 5 0.0e+NaN) :type 'nl-canvas-host-error)
+    (should-error (nl-canvas-host-mouse host 'up 5 5 0 nil 0) :type 'nl-canvas-host-error)
+    (should (equal (nl-canvas-host-test--lines)
+                   '("mousedown 1 undefined undefined" "mouseup 1 undefined undefined"
+                     "click 1 undefined undefined" "mousedown 2 undefined undefined"
+                     "mouseup 2 undefined undefined" "click 2 undefined undefined"
+                     "dblclick 2 undefined undefined" "wheel 0 100 30" "wheel 0 -100 0")))))
+
 (provide 'nl-canvas-host-test)
 ;;; nl-canvas-host-test.el ends here

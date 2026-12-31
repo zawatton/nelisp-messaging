@@ -856,9 +856,20 @@ prevented the default action."
      (set (nl-js--global-cell "innerHeight") height)))
   (nl-canvas-host-dom-dispatch host nil "resize"))
 
+(defun nl-canvas-host-dom--named (host name)
+  "The JavaScript object of the element of the document of HOST with id NAME.
+Return nil when there is none."
+  (let* ((node (and (not (equal name "")) (gethash name (nl-canvas-host-by-id host))))
+         (p node) (n 0))
+    (while (and p (not (eq p (nl-canvas-host-document host))) (< n 200))
+      (setq p (nl-canvas-host-node-parent p) n (1+ n)))
+    (and p (equal (nl-canvas-host-node-id node) name) (nl-canvas-host-node-object node))))
+
 (defun nl-canvas-host-dom-install (host)
   "Define the DOM of HOST.  Its realm must be current."
   (setf (nl-canvas-host-by-id host) (make-hash-table :test 'equal))
+  (nl-js-set-named-globals (nl-canvas-host-realm host)
+                           (lambda (name) (nl-canvas-host-dom--named host name)))
   (nl-canvas-host-dom--init-events host)
   (let ((element (nl-canvas-host-dom--init-element host)))
     (nl-canvas-host-dom--init-canvas host element)

@@ -46,7 +46,7 @@ four times as fast.")
     nl-js--global nl-js--error-protos nl-js--error-ctors nl-js--global-cells
     nl-js--array-values nl-js--microtasks nl-js--generator-proto nl-js--async-generator-proto
     nl-js--promise-proto nl-js--regexp-proto nl-js--buffer-proto nl-js--typed-protos nl-js--clock
-    nl-js--function-kinds nl-js--eval-forbidden)
+    nl-js--function-kinds nl-js--eval-forbidden nl-js--named-globals)
   "Variables holding the state of a realm.")
 
 (cl-defstruct (nl-js-realm (:constructor nl-js--realm-new))
@@ -138,7 +138,8 @@ to its source text)."
                 (plist-get options :clock)
                 nil
                 (and (plist-member options :function-constructor)
-                     (not (plist-get options :function-constructor)))))
+                     (not (plist-get options :function-constructor)))
+                nil))
     (nl-js--call-in
      realm
      (lambda ()
@@ -373,6 +374,13 @@ functions; `:null' and `:undefined' stay."
                       (lambda (&rest args) (apply #'nl-js-call realm v args))))
         (t (mapcar (lambda (k) (cons (nl-js--from-utf16 k) (nl-js--to-lisp (nl-js--get v k) (1+ depth))))
                    (nl-js--enumerable-keys v)))))
+
+(defun nl-js-set-named-globals (realm function)
+  "Let FUNCTION name the globals of REALM that no script defined.
+It is called with a name and returns the JavaScript value of that name, or nil
+when there is none.  Declared and assigned globals shadow it, as named access
+on the window object does in browsers.  A nil FUNCTION removes it."
+  (nl-js--call-in realm (lambda () (setq nl-js--named-globals function))))
 
 (defun nl-js-get (realm name)
   "Value of the global NAME of REALM."

@@ -12,11 +12,15 @@ caller moves the clock, sends input and takes the picture.
 (nl-canvas-host-frame host 100)              ; run up to 100 ms
 (nl-canvas-host-key host 'down "ArrowLeft")
 (nl-canvas-host-mouse host 'move 40 60)
+(nl-canvas-host-mouse host 'up 40 60 0 nil 2) ; a second click sends dblclick
+(nl-canvas-host-wheel host 40 60 100)
 (nl-canvas-host-frame host 200)
 (nl-canvas-write-png (plist-get (nl-canvas-host-canvas host) :picture) "f.png")
 #+end_src
 A page gets the 2D context, Path2D, Image, OffscreenCanvas, timers,
-requestAnimationFrame, key and mouse events and a small part of the DOM.
+requestAnimationFrame, key, mouse and wheel events and a small part of the DOM.
+An element of the document with an id is a global of the page, below the
+globals that scripts declare or assign.
 
 * What a page can reach
 - =data:= addresses and plain files below its own directory.  Symbolic links

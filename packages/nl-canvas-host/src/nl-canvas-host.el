@@ -468,16 +468,41 @@ listener prevented the default action."
         (setq found n)))
     found))
 
-(defun nl-canvas-host-mouse (host type x y &optional button modifiers)
+(defun nl-canvas-host-wheel (host x y delta-y &optional delta-x modifiers)
+  "Send a wheel event to HOST at X, Y in the page.
+DELTA-Y and DELTA-X are distances in pixels, positive downwards and to the
+right; MODIFIERS as for `nl-canvas-host-key'.  Return nil when a listener
+prevented the default action."
+  (nl-canvas-host--public
+    (let ((dx (or delta-x 0)))
+      (unless (cl-every (lambda (n) (and (numberp n) (nl-canvas-host--finite n)))
+                        (list x y delta-y dx))
+        (nl-canvas-host--error "Bad wheel event"))
+      (let ((ok (nl-canvas-host-dom-dispatch
+                 host (nl-canvas-host--target host x y) "wheel" 'WheelEvent
+                 (append (list "clientX" x "clientY" y "pageX" x "pageY" y "x" x "y" y
+                               "offsetX" x "offsetY" y "screenX" x "screenY" y
+                               "button" 0 "buttons" (nl-canvas-host-buttons host)
+                               "deltaX" dx "deltaY" delta-y "deltaZ" 0 "deltaMode" 0
+                               "detail" 0)
+                         (nl-canvas-host--modifiers modifiers))
+                 t)))
+        (nl-canvas-host--tasks host)
+        ok))))
+
+(defun nl-canvas-host-mouse (host type x y &optional button modifiers count)
   "Send a mouse event to HOST at X, Y in the page.
 TYPE is `move', `down' or `up'; BUTTON is 0 (left), 1 (middle) or 2 (right).
-A press and release on the same element also click it.  Return nil when a
-listener prevented the default action."
+A press and release on the same element also click it.  COUNT says which click
+of a series this is (1 when nil); the release of a second left click also sends
+dblclick.  Return nil when a listener prevented the default action."
   (nl-canvas-host--public
     (unless (and (numberp x) (numberp y) (nl-canvas-host--finite x) (nl-canvas-host--finite y)
-                 (memq type '(move down up)) (memq (or button 0) '(0 1 2)))
+                 (memq type '(move down up)) (memq (or button 0) '(0 1 2))
+                 (or (null count) (and (integerp count) (< 0 count 1000))))
       (nl-canvas-host--error "Bad mouse event"))
     (let* ((button (or button 0))
+           (count (or count 1))
            (bit (pcase button (0 1) (1 4) (_ 2)))
            (mx (- x (nl-canvas-host-mouse-x host)))
            (my (- y (nl-canvas-host-mouse-y host)))
@@ -491,6 +516,11 @@ listener prevented the default action."
                              "button" (if (eq type 'move) 0 button)
                              "buttons" (nl-canvas-host-buttons host)
                              "movementX" mx "movementY" my
+                             "detail" (if (and (eq class 'MouseEvent)
+                                               (member name '("mousedown" "mouseup"
+                                                              "click" "dblclick")))
+                                          count
+                                        0)
                              "pointerId" 1 "pointerType" "mouse" "isPrimary" t)
                        (nl-canvas-host--modifiers modifiers))
                bubbles)))
@@ -527,7 +557,9 @@ listener prevented the default action."
            (setf (nl-canvas-host-node-data target)
                  (assq-delete-all 'pressed (nl-canvas-host-node-data target)))
            (when (= button 0)
-             (funcall send target "click" 'MouseEvent t)))))
+             (funcall send target "click" 'MouseEvent t)
+             (when (= count 2)
+               (funcall send target "dblclick" 'MouseEvent t))))))
       (nl-canvas-host--tasks host)
       ok)))
 

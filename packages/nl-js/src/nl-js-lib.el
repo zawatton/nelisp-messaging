@@ -48,6 +48,8 @@
 
 (defun nl-js--typeof-global (cell)
   (let ((v (symbol-value cell)))
+    (when (eq v :unbound)
+      (setq v (or (nl-js--named-global (symbol-name cell)) v)))
     (if (eq v :unbound) "undefined" (nl-js--typeof v))))
 
 ;;;; Iterators
