@@ -748,3 +748,29 @@
                    (funcall draw)))))
 
 ;;; nl-canvas-test.el ends here
+
+(ert-deftest nl-canvas-test-image-compose-pixels ()
+  "Composing by chunks gives each pixel what `nl-canvas-image--over' gives it."
+  (require 'nl-canvas-image)
+  (let ((seed 7))
+    (dolist (premultiplied '(nil t))
+      (dolist (background '(#xffffff #x102a7f))
+        (let* ((pixels 1163)              ; not a whole number of chunks
+               (bytes (make-string (* 4 pixels) 0 nil))
+               (want (make-string (* 4 pixels) 0 nil))
+               (a 0) (r 0) (g 0) (b 0))
+          (dotimes (i pixels)
+            ;; Runs of equal pixels, runs with one changed part, every alpha.
+            (setq seed (% (+ (* seed 1103) 12345) 65536))
+            (cond ((< i 256) (setq a i r (min 200 i) g (/ i 2) b (/ i 3)))
+                  ((= 0 (% seed 3)) (setq a (% (/ seed 7) 256) r (/ (* a (% seed 256)) 255)))
+                  ((= 0 (% seed 5)) (setq g (/ a 2) b (/ a 3))))
+            (let ((p (if (= a 255) (logior (ash r 16) (ash g 8) b)
+                       (nl-canvas-image--over a r g b premultiplied
+                                              (ash background -16) (logand 255 (ash background -8))
+                                              (logand 255 background))))
+                  (j (* 4 i)))
+              (aset bytes j b) (aset bytes (+ j 1) g) (aset bytes (+ j 2) r) (aset bytes (+ j 3) a)
+              (aset want j (logand p 255)) (aset want (+ j 1) (logand 255 (ash p -8)))
+              (aset want (+ j 2) (logand 255 (ash p -16))) (aset want (+ j 3) 255)))
+          (should (equal want (nl-canvas-image--compose bytes premultiplied background))))))))
