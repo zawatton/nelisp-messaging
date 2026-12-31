@@ -584,7 +584,7 @@ PRE is a declaration statement or nil."
 (defun nl-glsl--check-statement (ast)
   "Check the statement AST; return its typed form or nil."
   (pcase ast
-    (`(block ,_ ,stmts) (nl-glsl--statement-list stmts))
+    (`(block ,_ ,stmts) (nl-glsl--in-scope (nl-glsl--statement-list stmts)))
     (`(empty ,_) nil)
     (`(expr ,_ ,e) (list 'expr (nl-glsl--rvalue e)))
     (`(decl ,line ,quals ,spec ,decls) (nl-glsl--local-decl line quals spec decls))
