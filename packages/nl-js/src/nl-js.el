@@ -1,6 +1,6 @@
 ;;; nl-js.el --- a JavaScript engine in Emacs Lisp -*- lexical-binding: t; -*-
 
-;; Version: 0.1.0
+;; Version: 0.2.0
 
 ;;; Commentary:
 
