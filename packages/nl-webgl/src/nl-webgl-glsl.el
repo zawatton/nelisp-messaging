@@ -310,6 +310,7 @@ environment."
                 (nl-webgl--program-fragment program) (cdr functions)
                 (nl-webgl--program-shape program) nil
                 (nl-webgl--program-linked program) t
+                (nl-webgl--program-ir program) linked
                 (nl-webgl--program-log program) ""
                 (nl-webgl--program-prepare program)
                 (lambda (values)
@@ -320,6 +321,7 @@ environment."
                   (nl-webgl--resolve-shape program shape)))))
     (nl-glsl-error
      (setf (nl-webgl--program-linked program) nil
+           (nl-webgl--program-ir program) nil
            (nl-webgl--program-log program) (format "%s" (cadr err))))))
 
 (provide 'nl-webgl-glsl)

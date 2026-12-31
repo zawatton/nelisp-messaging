@@ -3,6 +3,10 @@
 # drawn by Chromium (SwiftShader, through playwright) and by the Lisp
 # rasterizer, pixel by pixel.  Then a tampered Lisp run must fail.
 # NL_LISP: the Lisp to draw with (default $EMACS or emacs; $NELISP works too).
+# NL_GPU=1 draws with nl-webgl-gpu; NL_GPU_LISP is the lisp directory of
+# nelisp-gpu.
+# NL_CHROME_GPU=1 lets Chrome draw the programs on the GPU as well (default
+# with NL_GPU=1; 0 uses SwiftShader).
 # NL_LOOK=DIR keeps the outputs.  Node must find playwright (NODE_PATH).
 set -u
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P) || exit 1
@@ -17,11 +21,19 @@ fi
 tmp=${NL_LOOK:-$(mktemp -d)} || exit 1
 [ -n "${NL_LOOK:-}" ] || trap 'rm -rf -- "$tmp"' EXIT
 mkdir -p "$tmp/real" "$tmp/tampered"
+gpu=
+if [ "${NL_GPU:-}" = 1 ]; then
+    # The same GPU on both sides: SwiftShader takes its samples elsewhere.
+    NL_CHROME_GPU=${NL_CHROME_GPU:-1}
+    export NL_GPU NL_CHROME_GPU
+    gpu="-L $root/packages/nl-glsl/src -L $root/packages/nl-webgl-gpu/src -L ${NL_GPU_LISP:?}"
+fi
 
 render() { # DIRECTORY TAMPER
     ( ulimit -v 8388608
       NL_SCENES=$pkg/test/webgl-scenes.sexp NL_OUT=$1 NL_TAMPER=$2 \
-          "$lisp" -Q --batch -L "$pkg/src" -l "$pkg/test/webgl-compare.el" )
+          "$lisp" -Q --batch -L "$pkg/src" $gpu -l "$pkg/test/webgl-compare.el"
+          )
 }
 
 render "$tmp/real" 0 || exit 1
@@ -42,7 +54,7 @@ packages=$(dirname "$pkg")
 ( ulimit -v 8388608
   "$lisp" -Q --batch -L "$pkg/src" -L "$packages/nl-glsl/src" -L "$packages/nl-js/src" \
       -L "$packages/nl-jsregexp/src" \
-      -L "$packages/nl-canvas/src" -L "$packages/nl-image/src" -l "$pkg/test/webgl-apps.el" \
+      -L "$packages/nl-canvas/src" -L "$packages/nl-image/src" $gpu -l "$pkg/test/webgl-apps.el" \
       --eval "(nla-main \"$pkg/test/apps\" \"$tmp/apps\" 64)" ) || status=1
 
 # The programs of test/lib-apps use public libraries, downloaded to NL_LIBS.
@@ -53,7 +65,7 @@ if [ -n "${NL_LIBS:-}" ]; then
     ( ulimit -v 8388608
       "$lisp" -Q --batch -L "$pkg/src" -L "$packages/nl-glsl/src" -L "$packages/nl-js/src" \
           -L "$packages/nl-jsregexp/src" -L "$packages/nl-canvas/src" -L "$packages/nl-image/src" \
-          -l "$pkg/test/webgl-apps.el" \
+          $gpu -l "$pkg/test/webgl-apps.el" \
           --eval "(nla-main \"$pkg/test/lib-apps\" \"$tmp/lib-apps\" 64 nil \"$NL_LIBS\" \"$pkg/test/apps\")" ) || status=1
 else
     echo "skip programs with public libraries: set NL_LIBS to a directory to run them"

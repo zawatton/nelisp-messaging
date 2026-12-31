@@ -46,7 +46,9 @@
 ATTRIBUTES is a vector of [name type columns rows slot location]; UNIFORMS a
 vector of [name type size components offset array-p]."
   owner deleted vertex fragment attributes uniforms nvaryings varyings
-  values (generation 0) (linked t) bindings validated shape shaders log prepare)
+  values (generation 0) (linked t) bindings validated shape shaders log prepare
+  ;; The linked `nl-glsl-program', or nil for a program of Lisp functions.
+  ir)
 
 (cl-defstruct (nl-webgl--location (:constructor nl-webgl--location-make) (:copier nil))
   "A uniform location."
