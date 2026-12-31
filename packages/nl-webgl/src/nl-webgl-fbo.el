@@ -312,8 +312,11 @@ the largest level of each (0 for a missing channel)."
                             (cond
                              ((eq (car slot) 'color)
                               (if (consp format)
-                                  (and (memql (car format) (list nl-webgl-RGBA nl-webgl-RGB))
-                                       (not (eql (cdr format) nl-webgl-FLOAT)))
+                                  ;; Of the float textures only RGBA can be
+                                  ;; drawn to.
+                                  (if (eql (cdr format) nl-webgl-FLOAT)
+                                      (eql (car format) nl-webgl-RGBA)
+                                    (memql (car format) (list nl-webgl-RGBA nl-webgl-RGB)))
                                 (memql format (list nl-webgl-RGBA4 nl-webgl-RGB565
                                                     nl-webgl-RGB5_A1))))
                              ;; Textures of WEBGL_depth_texture.
@@ -379,7 +382,7 @@ the largest level of each (0 for a missing channel)."
                         (t 16))
                   (cond (stencil (nl-webgl--renderbuffer-stencil (aref stencil 0)))
                         (both (nl-webgl--stencil-plane both)))
-                  (and color (nl-webgl--quant kind))
+                  (and color (if (eql kind nl-webgl-FLOAT) 'float (nl-webgl--quant kind)))
                   (cond ((consp format) (= (car format) nl-webgl-RGBA))
                         (color (not (= format nl-webgl-RGB565))))))))))
 
@@ -403,8 +406,8 @@ the largest level of each (0 for a missing channel)."
     (list x0 y0 (max x0 x1) (max y0 y1))))
 
 (defun nl-webgl--byte (f)
-  "Return the float F of [0,1] as a byte."
-  (round (* 255.0 f)))
+  "Return the float F, clamped to [0,1], as a byte."
+  (cond ((>= f 1.0) 255) ((> f 0.0) (round (* 255.0 f))) (t 0)))
 
 (defun nl-webgl-clear (gl mask)
   "Clear the buffers selected by MASK (the *_BUFFER_BIT constants)."
@@ -443,10 +446,23 @@ the largest level of each (0 for a missing channel)."
                    (keep (logxor bits #xffffffff))
                    (value 0)
                    (y y0))
-              (when q
+              (when (eq q 'float)
+                (setq value (vector (float (aref cc 0)) (float (aref cc 1))
+                                    (float (aref cc 2)) (float (aref cc 3))))
+                (while (< y y1)
+                  (let ((i (+ (aref target 1) (* y (aref target 2)) x0))
+                        (end (+ (aref target 1) (* y (aref target 2)) x1)))
+                    (while (< i end)
+                      (if (= bits #xffffffff)
+                          (aset color i value)
+                        (nl-webgl--store-float color i value nil bits))
+                      (setq i (1+ i))))
+                  (setq y (1+ y))))
+              (when (and q (not (eq q 'float)))
                 (setq r (aref (aref q 0) r) g (aref (aref q 1) g) b (aref (aref q 2) b)
                       a (if (aref target 9) (aref (aref q 3) a) 255)))
-              (setq value (logand (logior (ash r 24) (ash g 16) (ash b 8) a) bits))
+              (unless (eq q 'float)
+                (setq value (logand (logior (ash r 24) (ash g 16) (ash b 8) a) bits)))
               (while (< y y1)
                 (let ((i (+ (aref target 1) (* y (aref target 2)) x0))
                       (end (+ (aref target 1) (* y (aref target 2)) x1)))
@@ -483,13 +499,14 @@ the largest level of each (0 for a missing channel)."
 
 (defun nl-webgl-read-pixels (gl x y width height format type pixels)
   "Copy a rectangle of the current colour buffer into the Uint8Array PIXELS.
-Rows run from the bottom (GL y) up.  Only FORMAT RGBA with TYPE
-UNSIGNED_BYTE is supported.  Pixels outside the buffer are left alone."
+Rows run from the bottom (GL y) up.  FORMAT is RGBA; TYPE is UNSIGNED_BYTE,
+or FLOAT with a Float32Array for a float colour buffer.  Pixels outside the buffer are left alone."
   (nl-webgl--check gl)
   (setq x (nl-webgl--int x) y (nl-webgl--int y)
         width (nl-webgl--int width) height (nl-webgl--int height))
   (cond
-   ((not (and (eql format nl-webgl-RGBA) (eql type nl-webgl-UNSIGNED_BYTE)))
+   ((not (and (eql format nl-webgl-RGBA)
+              (memql type (list nl-webgl-UNSIGNED_BYTE nl-webgl-FLOAT))))
     (nl-webgl--error gl (if (and (memql format (list nl-webgl-ALPHA nl-webgl-RGB nl-webgl-RGBA))
                                  (memql type (list nl-webgl-UNSIGNED_BYTE
                                                    nl-webgl-UNSIGNED_SHORT_5_6_5
@@ -499,7 +516,7 @@ UNSIGNED_BYTE is supported.  Pixels outside the buffer are left alone."
                           nl-webgl-INVALID_ENUM)))
    ((or (< width 0) (< height 0)) (nl-webgl--error gl nl-webgl-INVALID_VALUE))
    ((not (and (nl-webgl-array-p pixels)
-              (eql (nl-webgl--array-type pixels) nl-webgl-UNSIGNED_BYTE)))
+              (eql (nl-webgl--array-type pixels) type)))
     (nl-webgl--error gl nl-webgl-INVALID_OPERATION))
    (t
     (let* ((out (nl-webgl--array-data pixels))
@@ -509,6 +526,9 @@ UNSIGNED_BYTE is supported.  Pixels outside the buffer are left alone."
       (cond
        ((not target) nil)
        ((not (aref target 0)) (nl-webgl--error gl nl-webgl-INVALID_OPERATION))
+       ;; A buffer is read in its own type.
+       ((not (eq (eql type nl-webgl-FLOAT) (eq (aref target 8) 'float)))
+        (nl-webgl--error gl nl-webgl-INVALID_OPERATION))
        ((and (> width 0) (> height 0)
              (< (length out) (+ (* stride (1- height)) (* 4 width))))
         (nl-webgl--error gl nl-webgl-INVALID_OPERATION))
@@ -523,10 +543,13 @@ UNSIGNED_BYTE is supported.  Pixels outside the buffer are left alone."
                   (at (+ (* stride (- yy y)) (* 4 (- (max 0 x) x)))))
               (while (< xx xmax)
                 (let ((p (aref color (+ from xx))))
-                  (aset out at (ash p -24))
-                  (aset out (+ at 1) (logand (ash p -16) 255))
-                  (aset out (+ at 2) (logand (ash p -8) 255))
-                  (aset out (+ at 3) (logand p 255)))
+                  (if (eql type nl-webgl-FLOAT)
+                      (dotimes (c 4)
+                        (aset out (+ at c) (aref p c)))
+                    (aset out at (ash p -24))
+                    (aset out (+ at 1) (logand (ash p -16) 255))
+                    (aset out (+ at 2) (logand (ash p -8) 255))
+                    (aset out (+ at 3) (logand p 255))))
                 (setq xx (1+ xx) at (+ at 4))))
             (setq yy (1+ yy)))
           nil)))))))
@@ -571,7 +594,7 @@ UNSIGNED_BYTE is supported.  Pixels outside the buffer are left alone."
      ((not (nl-webgl--size-ok gl target level width height border)) nil)
      (t (let ((from (nl-webgl--target gl)))
           (cond ((not from) nil)
-                ((or (not (aref from 0))
+                ((or (not (aref from 0)) (eq (aref from 8) 'float)
                      (and (nl-webgl--needs-alpha internalformat) (not (aref from 9))))
                  (nl-webgl--error gl nl-webgl-INVALID_OPERATION))
                 (t (nl-webgl--store-level
@@ -595,7 +618,7 @@ UNSIGNED_BYTE is supported.  Pixels outside the buffer are left alone."
       (nl-webgl--error gl nl-webgl-INVALID_VALUE))
      (t (let ((from (nl-webgl--target gl)))
           (cond ((not from) nil)
-                ((or (not (aref from 0))
+                ((or (not (aref from 0)) (eq (aref from 8) 'float)
                      (and (nl-webgl--needs-alpha (aref old 2)) (not (aref from 9))))
                  (nl-webgl--error gl nl-webgl-INVALID_OPERATION))
                 (t (nl-webgl--blit (aref old 4) (aref old 0) xoffset yoffset

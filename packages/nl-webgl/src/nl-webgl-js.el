@@ -16,7 +16,7 @@
 ;; parts of `document' that tutorial code uses to find the canvas.
 ;;
 ;; Extensions: OES_element_index_uint and OES_standard_derivatives.
-;; OES_texture_float is not there: textures are stored as bytes.
+;; Float textures are filtered and, when RGBA, can be drawn to.
 ;;
 ;; The drawing buffer is made at the first getContext, with the size the canvas
 ;; has then; later changes of canvas.width and height are not followed.  Read
@@ -402,7 +402,9 @@ LISP is the function to call when it is not the one NAME gives."
      (("vertexAttribDivisorANGLE" nl-webgl-vertex-attrib-divisor 2)
       ("drawArraysInstancedANGLE" nl-webgl-draw-arrays-instanced 4)
       ("drawElementsInstancedANGLE" nl-webgl-draw-elements-instanced 5)))
-    ("WEBGL_depth_texture" (("UNSIGNED_INT_24_8_WEBGL" . #x84FA)) nil))
+    ("WEBGL_depth_texture" (("UNSIGNED_INT_24_8_WEBGL" . #x84FA)) nil)
+    ("OES_texture_float" nil nil)
+    ("OES_texture_float_linear" nil nil))
   "Extension objects: (NAME CONSTANTS METHODS), a method (NAME FUNCTION COUNT).")
 
 (defun nl-webgl-js--extension-object (canvas name)
