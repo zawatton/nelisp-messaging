@@ -62,5 +62,98 @@ value as the source program does."
           (while out (setq tail (cons (car out) tail) out (cdr out)))
           tail)))))
 
+;; The compiler gives each binding of a program its own uninterned symbol,
+;; and a NeLisp takes time quadratic in the number of different symbols to
+;; run a form for the first time: the body of a large library waited most
+;; of its load there.  Bindings of one name can share a symbol as long as
+;; one inside another does not, as lexical scope then finds the same
+;; variable as before.
+
+(defvar nl-js--reuse-pool nil
+  "Table of (NAME . LEVEL) to the symbol standing for it, while renaming.")
+(defvar nl-js--reuse-levels nil
+  "Table of NAME to the number of bindings of that name around a form.")
+(defvar nl-js--reuse-map nil
+  "Table of an uninterned symbol to the stack of symbols standing for it.")
+
+(defun nl-js--reuse-bind (var)
+  "Enter a binding of VAR and return the symbol to bind in its place."
+  (if (or (not (symbolp var)) (eq var (intern-soft (symbol-name var))))
+      var
+    (let* ((name (symbol-name var))
+           (level (gethash name nl-js--reuse-levels 0))
+           (key (cons name level))
+           (new (or (gethash key nl-js--reuse-pool)
+                    (puthash key (make-symbol name) nl-js--reuse-pool))))
+      (puthash name (1+ level) nl-js--reuse-levels)
+      (puthash var (cons new (gethash var nl-js--reuse-map)) nl-js--reuse-map)
+      new)))
+
+(defun nl-js--reuse-unbind (var)
+  "Leave the binding of VAR that `nl-js--reuse-bind' entered."
+  (when (gethash var nl-js--reuse-map)
+    (let ((name (symbol-name var)))
+      (puthash var (cdr (gethash var nl-js--reuse-map)) nl-js--reuse-map)
+      (puthash name (1- (gethash name nl-js--reuse-levels)) nl-js--reuse-levels))))
+
+(defun nl-js--reuse-list (forms)
+  "`nl-js--reuse' on each of FORMS, keeping a dotted tail."
+  (let (out)
+    (while (consp forms)
+      (push (nl-js--reuse (car forms)) out)
+      (setq forms (cdr forms)))
+    (let ((tail (nl-js--reuse forms)))
+      (while out (setq tail (cons (car out) tail) out (cdr out)))
+      tail)))
+
+(defun nl-js--reuse (form)
+  "FORM with its uninterned variables renamed to shared symbols."
+  (cond
+   ((symbolp form) (if form (or (car (gethash form nl-js--reuse-map)) form)))
+   ((not (consp form)) form)
+   ((eq (car form) 'quote) form)
+   ((memq (car form) '(let let*))
+    (let ((sequential (eq (car form) 'let*))
+          vars inits bound)
+      (dolist (b (nth 1 form))
+        (push (if (consp b) (car b) b) vars)
+        ;; `let' evaluates every value outside, `let*' inside those before.
+        (push (and (consp b) (nl-js--reuse (nth 1 b))) inits)
+        (when sequential
+          (push (list (nl-js--reuse-bind (car vars)) (car inits)) bound)))
+      (unless sequential
+        (let ((v (reverse vars))
+              (i (reverse inits)))
+          (while v
+            (push (list (nl-js--reuse-bind (pop v)) (pop i)) bound))))
+      (let ((body (nl-js--reuse-list (nthcdr 2 form))))
+        (mapc #'nl-js--reuse-unbind vars)
+        (cons (car form) (cons (nreverse bound) body)))))
+   ((eq (car form) 'lambda)
+    (let* ((args (mapcar (lambda (v)
+                           (if (memq v '(&rest &optional)) v (nl-js--reuse-bind v)))
+                         (nth 1 form)))
+           (body (nl-js--reuse-list (nthcdr 2 form))))
+      (mapc #'nl-js--reuse-unbind (nth 1 form))
+      (cons 'lambda (cons args body))))
+   ((eq (car form) 'condition-case)
+    (let* ((protected (nl-js--reuse (nth 2 form)))
+           (var (and (nth 1 form) (nl-js--reuse-bind (nth 1 form))))
+           (handlers (mapcar (lambda (h) (cons (car h) (nl-js--reuse-list (cdr h))))
+                             (nthcdr 3 form))))
+      (when var (nl-js--reuse-unbind (nth 1 form)))
+      (cons 'condition-case (cons var (cons protected handlers)))))
+   ;; A macro may bind names of its own, so only its expansion is read.
+   ((and (symbolp (car form)) (macrop (car form)))
+    (nl-js--reuse (macroexpand form)))
+   (t (nl-js--reuse-list form))))
+
+(defun nl-js--reuse-names (form)
+  "FORM, a whole program, using as few symbols as its scopes allow."
+  (let ((nl-js--reuse-pool (make-hash-table :test 'equal))
+        (nl-js--reuse-levels (make-hash-table :test 'equal))
+        (nl-js--reuse-map (make-hash-table :test 'eq)))
+    (nl-js--reuse form)))
+
 (provide 'nl-js-flat)
 ;;; nl-js-flat.el ends here

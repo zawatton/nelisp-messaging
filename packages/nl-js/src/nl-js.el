@@ -241,7 +241,7 @@ mostly fails on the size of their byte code.")
                                   (byte-compile (copy-tree form))
                                 (error nil))))
                (and (functionp compiled) compiled)))
-        (eval (nl-js--plain-form form) t))))
+        (eval (nl-js--reuse-names (nl-js--plain-form form)) t))))
 
 ;;;; Functions made from strings
 
