@@ -27,6 +27,7 @@ var __out = Array.prototype.join.call(__px, \",\");")
     ;; Edges inside a 2D canvas, which nl-canvas antialiases its own way.
     ("canvas2d-texture.js" 76 3)
     ("canvas2d-texture.js.aa" 76 3)
+    ("shadow-map.js.aa" 2 3)            ; 2 pixels on an edge of the box
     ("instances-by-loop.js" 2 3)        ; 2 pixels on edges of rotated squares
     ("instances-by-loop.js.aa" 2 3))
   "List of (NAME PIXELS TOLERANCE) for the programs that need more.")

@@ -32,6 +32,8 @@
 
 ;;;; Attribute fetch.
 
+(defvar nl-webgl--instance 0 "The instance being drawn.")
+
 (defun nl-webgl--fetch-plan (gl program max-index input)
   "Return how to read the attributes of PROGRAM, filling constants into INPUT.
 A plan is a list of [DATA BASE STRIDE SIZE SCALE SLOT].  Return `error' after
@@ -53,7 +55,11 @@ recording it when a buffer is missing or too short for MAX-INDEX."
               (aset input (+ slot 3) 1.0)
               (let ((buffer (nl-webgl--attrib-buffer a))
                     (type (nl-webgl--attrib-type a))
-                    (size (nl-webgl--attrib-size a)))
+                    (size (nl-webgl--attrib-size a))
+                    (divisor (nl-webgl--attrib-divisor a))
+                    (max-index max-index))
+                (when (> divisor 0)
+                  (setq max-index (/ nl-webgl--instance divisor)))
                 (if (or (not buffer) (nl-webgl--buffer-deleted buffer)
                         (and (= (nl-webgl--buffer-size buffer) 0)))
                     (setq bad t)
@@ -64,15 +70,20 @@ recording it when a buffer is missing or too short for MAX-INDEX."
                     (if (> (* unit (+ base (* max-index stride) size))
                            (nl-webgl--buffer-size buffer))
                         (setq bad t)
-                      (push (vector (nl-webgl--view buffer type) base stride size
-                                    (and (nl-webgl--attrib-normalized a)
-                                         (/= type nl-webgl-FLOAT)
-                                         (cond ((= type nl-webgl-UNSIGNED_BYTE) 255.0)
-                                               ((= type nl-webgl-UNSIGNED_SHORT) 65535.0)
-                                               ((= type nl-webgl-BYTE) 127.0)
-                                               (t 32767.0)))
-                                    slot)
-                            plan))))))))))
+                      (let ((data (nl-webgl--view buffer type))
+                            (scale (and (nl-webgl--attrib-normalized a)
+                                        (/= type nl-webgl-FLOAT)
+                                        (cond ((= type nl-webgl-UNSIGNED_BYTE) 255.0)
+                                              ((= type nl-webgl-UNSIGNED_SHORT) 65535.0)
+                                              ((= type nl-webgl-BYTE) 127.0)
+                                              (t 32767.0)))))
+                        (if (= divisor 0)
+                            (push (vector data base stride size scale slot) plan)
+                          ;; The same for every vertex of the instance.
+                          (dotimes (c size)
+                            (let ((v (aref data (+ base (* max-index stride) c))))
+                              (aset input (+ slot c)
+                                    (if scale (max -1.0 (/ v scale)) (float v))))))))))))))))
     (if (not bad) plan
       (nl-webgl--error gl nl-webgl-INVALID_OPERATION)
       'error)))

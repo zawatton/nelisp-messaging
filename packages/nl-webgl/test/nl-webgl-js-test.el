@@ -47,7 +47,7 @@ var out = [px[0], px[1], px[2], px[3], gl.getError(), info.name, info.type === g
 gl.bindBuffer(gl.ARRAY_BUFFER, gl.createTexture()); var out = '';" "out")
                 :type 'nl-js-uncaught)
   (should (equal (nwj-run "var gl = canvas.getContext('webgl');
-var out = '' + gl.getExtension('OES_texture_float') + ' ' + canvas.getContext('2d');
+var out = '' + gl.getExtension('OES_texture_half_float') + ' ' + canvas.getContext('2d');
 gl.enable(12345); out += ' ' + (gl.getError() === gl.INVALID_ENUM);" "out")
                  "null null true")))
 
@@ -137,6 +137,35 @@ image.src = '" nwj-png "';"))
 image.onerror = function () { out = 'error ' + image.naturalWidth; };
 image.src = 'data:image/png;base64,iVBORw0KGgoAAAA=';")
                  "error 0")))
+
+(ert-deftest nl-webgl-js-test-extensions ()
+  ;; What getSupportedExtensions names can be had, and nothing else; the
+  ;; features are off until asked for.
+  (should (equal (nwj-run "var gl = canvas.getContext('webgl'), out = '';
+var names = gl.getSupportedExtensions();
+out = names.length + ' ' + names.every(function (n) { return gl.getExtension(n) === gl.getExtension(n); });
+var ext = gl.getExtension('OES_vertex_array_object');
+var a = ext.createVertexArrayOES();
+out += ' ' + ext.isVertexArrayOES(a);
+ext.bindVertexArrayOES(a);
+gl.enableVertexAttribArray(1);
+out += ' ' + (gl.getParameter(ext.VERTEX_ARRAY_BINDING_OES) === a) + ' ' + ext.isVertexArrayOES(a);
+ext.bindVertexArrayOES(null);
+out += ' ' + gl.getVertexAttrib(1, gl.VERTEX_ATTRIB_ARRAY_ENABLED);
+ext.deleteVertexArrayOES(a);
+ext.bindVertexArrayOES(a);
+out += ' ' + gl.getError();" "out")
+                 "6 true false true true false 1282")))
+
+(ert-deftest nl-webgl-js-test-extensions-off ()
+  (should (equal (nwj-run "var gl = canvas.getContext('webgl'), out = '';
+var t = gl.createTexture();
+gl.bindTexture(gl.TEXTURE_2D, t);
+gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.FLOAT, new Float32Array(4));
+out += gl.getError();
+gl.texImage2D(gl.TEXTURE_2D, 0, gl.DEPTH_COMPONENT, 1, 1, 0, gl.DEPTH_COMPONENT, gl.UNSIGNED_SHORT, null);
+out += ' ' + gl.getError();" "out")
+                 "1280 1281")))
 
 (provide 'nl-webgl-js-test)
 ;;; nl-webgl-js-test.el ends here

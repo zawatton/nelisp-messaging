@@ -131,8 +131,11 @@ What nl-glsl does not give, and what is done instead:
 (nl-webgl-pixels (nl-webgl-js-context canvas))
 #+end_src
 
-Extensions: =OES_element_index_uint= and =OES_standard_derivatives=.  =OES_texture_float= is not there (textures
-are stored as bytes).  The drawing buffer keeps the size the canvas has at the first =getContext=.
+Extensions, each off until =getExtension= asks for it: =ANGLE_instanced_arrays=,
+=OES_element_index_uint=, =OES_standard_derivatives=, =OES_texture_float=, =OES_vertex_array_object= and
+=WEBGL_depth_texture=.  Float textures are sampled with nearest filtering only (there is no
+=OES_texture_float_linear=) and cannot be rendered to: a framebuffer with one is incomplete.
+The drawing buffer keeps the size the canvas has at the first =getContext=.
 
 * Images and 2D canvases
 
@@ -148,9 +151,10 @@ has no effect.
 The 2D context has paths, rectangles, fill and stroke styles, gradients, transforms, =drawImage= and image
 data.  It has no text, patterns, shadows or compositing modes.
 
-The programs of =test/apps= (22, in the manner of tutorials) run unchanged in Chromium and in nl-js;
+The programs of =test/apps= (26, in the manner of tutorials) run unchanged in Chromium and in nl-js;
 =tools/webgl-compare.sh= compares their pictures, 64x64.  Channels may differ by 3; =grid-lines.js= by 8,
-=instances-by-loop.js= in 2 pixels, =canvas2d-texture.js= in 76 pixels on edges inside its 2D canvas.  Each program also runs antialiased.
+=instances-by-loop.js= in 2 pixels, =canvas2d-texture.js= in 76 pixels on edges inside its 2D canvas,
+=shadow-map.js= antialiased in 2.  Each program also runs antialiased.
 
 * Antialiasing
 

@@ -47,7 +47,7 @@
 (require 'nl-webgl)
 
 (cl-defstruct (nl-webgl-js--canvas (:constructor nl-webgl-js--canvas-make) (:copier nil))
-  realm object width height gl context wrappers prototypes)
+  realm object width height gl context wrappers prototypes (extensions nil))
 
 (defconst nl-webgl-js--methods
   '(("activeTexture" 1) ("attachShader" 2) ("bindAttribLocation" 3) ("bindBuffer" 2)
@@ -87,7 +87,7 @@
 
 (defconst nl-webgl-js--classes
   '("WebGLBuffer" "WebGLFramebuffer" "WebGLProgram" "WebGLRenderbuffer" "WebGLShader"
-    "WebGLTexture" "WebGLUniformLocation"))
+    "WebGLTexture" "WebGLUniformLocation" "WebGLVertexArrayObjectOES"))
 
 (defun nl-webgl-js--lisp-name (name)
   "Return the nl-webgl function of the WebGL method NAME."
@@ -272,7 +272,8 @@ It keeps them premultiplied, so translucent colours lose precision."
         ((nl-webgl--renderbuffer-p value) "WebGLRenderbuffer")
         ((nl-webgl--shader-p value) "WebGLShader")
         ((nl-webgl--texture-p value) "WebGLTexture")
-        ((nl-webgl--location-p value) "WebGLUniformLocation")))
+        ((nl-webgl--location-p value) "WebGLUniformLocation")
+        ((nl-webgl--vertex-array-p value) "WebGLVertexArrayObjectOES")))
 
 (defun nl-webgl-js--wrap (canvas value)
   "Return the JavaScript object of the WebGL object VALUE of CANVAS."
@@ -325,7 +326,7 @@ It keeps them premultiplied, so translucent colours lose precision."
    ((null value)
     (let ((pname (car (last arguments))))
       (cond ((and (integerp pname)
-                  (string-suffix-p "Parameter" method)
+                  (or (string-suffix-p "Parameter" method) (equal method "getVertexAttrib"))
                   (cl-some (lambda (n)
                              (eql pname (symbol-value (intern (format "nl-webgl-%s" n)))))
                            nl-webgl-js--boolean-names))
@@ -363,9 +364,10 @@ It keeps them premultiplied, so translucent colours lose precision."
         (nl-js--typed-set-impl target i (aref data i))))
     :undefined))
 
-(defun nl-webgl-js--method (canvas name count)
-  "Return the function of the method NAME of CANVAS taking COUNT arguments."
-  (let ((function (nl-webgl-js--lisp-name name))
+(defun nl-webgl-js--method (canvas name count &optional lisp)
+  "Return the function of the method NAME of CANVAS taking COUNT arguments.
+LISP is the function to call when it is not the one NAME gives."
+  (let ((function (or lisp (nl-webgl-js--lisp-name name)))
         (gl (nl-webgl-js--canvas-gl canvas)))
     (lambda (_this &rest arguments)
       (when (and count (> (length arguments) count))
@@ -386,15 +388,47 @@ It keeps them premultiplied, so translucent colours lose precision."
             (nl-js--throw-error "TypeError" "%s: %s" name problem)
           result)))))
 
+(defconst nl-webgl-js--extensions
+  '(("OES_standard_derivatives"
+     (("FRAGMENT_SHADER_DERIVATIVE_HINT_OES" . #x8B8B)) nil)
+    ("OES_vertex_array_object"
+     (("VERTEX_ARRAY_BINDING_OES" . #x85B5))
+     (("createVertexArrayOES" nl-webgl-create-vertex-array 0)
+      ("bindVertexArrayOES" nl-webgl-bind-vertex-array 1)
+      ("deleteVertexArrayOES" nl-webgl-delete-vertex-array 1)
+      ("isVertexArrayOES" nl-webgl-is-vertex-array 1)))
+    ("ANGLE_instanced_arrays"
+     (("VERTEX_ATTRIB_ARRAY_DIVISOR_ANGLE" . #x88FE))
+     (("vertexAttribDivisorANGLE" nl-webgl-vertex-attrib-divisor 2)
+      ("drawArraysInstancedANGLE" nl-webgl-draw-arrays-instanced 4)
+      ("drawElementsInstancedANGLE" nl-webgl-draw-elements-instanced 5)))
+    ("WEBGL_depth_texture" (("UNSIGNED_INT_24_8_WEBGL" . #x84FA)) nil))
+  "Extension objects: (NAME CONSTANTS METHODS), a method (NAME FUNCTION COUNT).")
+
+(defun nl-webgl-js--extension-object (canvas name)
+  "Return a new object for the extension NAME of CANVAS."
+  (let ((object (nl-js--new-object))
+        (entry (assoc name nl-webgl-js--extensions)))
+    (dolist (c (nth 1 entry))
+      (nl-js--define object (car c) (cdr c) nil t nil))
+    (dolist (m (nth 2 entry))
+      (nl-js--define object (car m)
+                     (nl-js--closure
+                      (nl-webgl-js--method canvas (car m) (nth 2 m) (nth 1 m))
+                      (car m) (nth 2 m))
+                     t nil t))
+    object))
+
 (defun nl-webgl-js--extension (canvas name)
   "Return the extension object NAME of CANVAS, or :null."
   (let ((gl (nl-webgl-js--canvas-gl canvas)))
-    (cond ((nl-webgl-enable-extension gl name)
-           (nl-webgl-js--record
-            (if (equal name "OES_standard_derivatives")
-                (list :FRAGMENT_SHADER_DERIVATIVE_HINT_OES #x8B8B)
-              nil)))
-          (t :null))))
+    (if (not (nl-webgl-enable-extension gl name)) :null
+      ;; Asking again gives the same object.
+      (let ((made (assoc name (nl-webgl-js--canvas-extensions canvas))))
+        (unless made
+          (setq made (cons name (nl-webgl-js--extension-object canvas name)))
+          (push made (nl-webgl-js--canvas-extensions canvas)))
+        (cdr made)))))
 
 (defun nl-webgl-js--constants (object)
   "Define the WebGL constants on the JavaScript OBJECT."
