@@ -145,4 +145,50 @@ requestAnimationFrame(f);</script>"
     (nl-canvas-view--tick state)
     (should-not (nl-canvas-view--state-timer state))))
 
+(declare-function nl-webgl-gpu-attach "nl-webgl-gpu")
+(defvar nl-webgl-gpu-total-draws)
+(defvar nelisp-gpu-server-bin)
+
+(ert-deftest nl-canvas-view-webgl-uses-the-gpu ()
+  (let ((dir (getenv "NELISP_GPU_LISP")))
+    (when dir (add-to-list 'load-path dir)))
+  (unless (condition-case nil (require 'nl-webgl-gpu nil t) (error nil))
+    (ert-skip "no nl-webgl-gpu"))
+  (when (getenv "NELISP_GPU_SERVER")
+    (setq nelisp-gpu-server-bin (getenv "NELISP_GPU_SERVER")))
+  (require 'nl-webgl)
+  (unless (nl-webgl-gpu-attach (nl-webgl-create-context 4 4 nil))
+    (ert-skip "no GPU"))
+  (let ((page "<canvas width=32 height=32></canvas><script>
+var gl = document.querySelector('canvas').getContext('webgl');
+var p = gl.createProgram();
+[[gl.VERTEX_SHADER, 'attribute vec2 a; void main(){gl_Position=vec4(a,0.,1.);}'],
+ [gl.FRAGMENT_SHADER, 'void main(){gl_FragColor=vec4(1.,0.,0.,1.);}']].forEach(function (x) {
+  var s = gl.createShader(x[0]); gl.shaderSource(s, x[1]); gl.compileShader(s); gl.attachShader(p, s); });
+gl.linkProgram(p); gl.useProgram(p);
+gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1, 1,-1, -1,1]), gl.STATIC_DRAW);
+gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+gl.drawArrays(gl.TRIANGLES, 0, 3);
+</script>")
+        (pictures nil))
+    (dolist (gpu '(nil t))
+      (let ((nl-canvas-host-gpu gpu)
+            (before nl-webgl-gpu-total-draws))
+        (nl-canvas-view-test--with state page
+          (nl-canvas-view--render state)
+          (push (copy-sequence
+                 (nl-canvas--canvas-pixels
+                  (nl-canvas-view--state-picture state)))
+                pictures))
+        (should (eq (> nl-webgl-gpu-total-draws before) gpu))))
+    ;; The average of the samples of an edge pixel may be rounded either way.
+    (should (cl-every (lambda (p q)
+                        (cl-every (lambda (at)
+                                    (<= (abs (- (logand (ash p at) 255)
+                                                (logand (ash q at) 255)))
+                                        1))
+                                  '(0 -8 -16 -24)))
+                      (car pictures) (cadr pictures)))))
+
 ;;; nl-canvas-view-test.el ends here

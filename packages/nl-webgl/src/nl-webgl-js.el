@@ -551,24 +551,43 @@ Return a handle."
        (nl-js--define context "drawingBufferWidth" width nil t nil)
        (nl-js--define context "drawingBufferHeight" height nil t nil)))))
 
-(defun nl-webgl-js-picture (handle &optional composite)
-  "The drawing buffer of HANDLE as a new nl-canvas.
+(defun nl-webgl-js-picture (handle &optional composite dest)
+  "The drawing buffer of HANDLE as an nl-canvas.
 With COMPOSITE non-nil, clear the buffer afterwards unless the context
-preserves it, as a browser does when it shows the canvas."
+preserves it, as a browser does when it shows the canvas.  DEST, an earlier
+picture, is overwritten and returned when it has the size of the buffer."
   (require 'nl-canvas)
   (require 'nl-canvas-data)
   (let* ((gl (nl-webgl-js--canvas-gl handle))
          (width (nl-webgl-js--canvas-width handle))
          (height (nl-webgl-js--canvas-height handle))
-         (pixels (if composite
-                     (nl-webgl-present gl)
-                   (let ((live (nl-webgl-pixels gl)))
-                     (if (plist-get (nl-webgl--context-attributes gl) :premultiplied-alpha)
-                         (nl-webgl-js--straight live)
-                       live))))
-         (bytes (make-vector (* width height 4) 0))
-         (i 0) (at 0) (n (* width height))
-         (canvas (nl-canvas-create width height)))
+         (canvas (if (and dest
+                          (= (nl-canvas--canvas-width dest) width)
+                          (= (nl-canvas--canvas-height dest) height)
+                          (not (nl-canvas--canvas-backend dest)))
+                     dest
+                   (nl-canvas-create width height))))
+    (if (nl-canvas--canvas-backend canvas)
+        ;; Its pixels live elsewhere: hand them over as image data.
+        (nl-webgl-js--put-picture canvas (nl-webgl-js--shown gl composite) width height)
+      (if composite
+          (nl-webgl-present gl (nl-canvas--canvas-pixels canvas))
+        (cl-replace (nl-canvas--canvas-pixels canvas) (nl-webgl-js--shown gl nil))))
+    canvas))
+
+(defun nl-webgl-js--shown (gl composite)
+  "Return the straight pixels of GL, composited when COMPOSITE."
+  (if composite
+      (nl-webgl-present gl)
+    (let ((live (nl-webgl-pixels gl)))
+      (if (plist-get (nl-webgl--context-attributes gl) :premultiplied-alpha)
+          (nl-webgl-js--straight live)
+        live))))
+
+(defun nl-webgl-js--put-picture (canvas pixels width height)
+  "Put the packed PIXELS of WIDTH by HEIGHT on CANVAS."
+  (let ((bytes (make-vector (* width height 4) 0))
+        (i 0) (at 0) (n (* width height)))
     (while (< i n)
       (let ((p (aref pixels i)))
         (aset bytes at (ash p -24))
@@ -577,8 +596,7 @@ preserves it, as a browser does when it shows the canvas."
         (aset bytes (+ at 3) (logand p 255)))
       (setq i (1+ i) at (+ at 4)))
     (nl-canvas-put-image-data
-     canvas (nl-canvas--image-data-make :width width :height height :data bytes) 0 0)
-    canvas))
+     canvas (nl-canvas--image-data-make :width width :height height :data bytes) 0 0)))
 
 ;;;; The host side.
 

@@ -4,7 +4,8 @@
 # compare the frames.  Needs node, playwright and the DejaVu fonts (NL_FONT);
 # without node or playwright: SKIPPED.  NL_IMPL=emacs (default) or nelisp;
 # NL_TAMPER=1 must fail; NL_LOOK=DIR keeps the pictures; arguments name the
-# programs to run.
+# programs to run.  NL_GPU=1 draws WebGL with nl-webgl-gpu: NL_GPU_LISP is the
+# lisp directory of nelisp-gpu, NL_GPU_SERVER its server program.
 set -u
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P) || exit 1
 if ! command -v node >/dev/null 2>&1; then

@@ -134,6 +134,7 @@
   (unresolved nil)                      ; non-nil when COLOR is behind SAMPLES
   (extensions nil)
   (errors nil)
+  (backend nil)                         ; nil or a `nl-webgl--backend'
   cull blend depth-test stencil-test scissor-test (dither t) offset-fill a2c sample-cov
   viewport scissor clear-color (clear-depth 1.0) (clear-stencil 0)
   color-mask (depth-mask t) stencil-front stencil-back
@@ -170,6 +171,57 @@
   "A framebuffer object; each attachment is nil or [OBJECT TEXTARGET LEVEL]."
   owner deleted bound color depth stencil depth-stencil)
 
+;;;; The back end.
+
+;; As in nl-canvas, a context may hand its drawing to something else.  A
+;; function of the back end returns non-nil when it has done the work; else
+;; the Lisp vectors are brought up to date and the CPU does it.
+;;
+;; OBJECT below is the symbol `drawing-buffer' (colour, depth, stencil and
+;; samples of the canvas), or a texture, renderbuffer or buffer object.
+
+(cl-defstruct (nl-webgl--backend (:constructor nl-webgl--backend-make) (:copier nil))
+  draw          ; (gl call): one draw call, a `nl-webgl--call'
+  clear         ; (gl target mask color depth stencil)
+  sync          ; (gl object write): make the Lisp vectors of OBJECT current,
+                ;   in place; when WRITE, they are about to be changed
+  discard       ; (gl object): replaced entirely in Lisp, nothing to read back
+  release       ; (gl object): deleted
+  finish        ; (gl)
+  present       ; (gl out): write the shown picture, straight alpha, into the
+                ;   pixel vector OUT and do what compositing does
+  data)
+
+(defvar nl-webgl--instances nil
+  "The instance count of an instanced draw call, or nil.")
+
+(defsubst nl-webgl--sync (gl object write)
+  "Have the back end of GL bring OBJECT up to date; WRITE if it will change."
+  (let ((b (nl-webgl--context-backend gl)))
+    (when (and b (nl-webgl--backend-sync b))
+      (funcall (nl-webgl--backend-sync b) gl object write))))
+
+(defun nl-webgl--discard (gl object)
+  "Tell the back end of GL that OBJECT was replaced."
+  (let ((b (nl-webgl--context-backend gl)))
+    (when (and b (nl-webgl--backend-discard b))
+      (funcall (nl-webgl--backend-discard b) gl object))))
+
+(defun nl-webgl--release (gl object)
+  "Tell the back end of GL that OBJECT was deleted."
+  (let ((b (nl-webgl--context-backend gl)))
+    (when (and b (nl-webgl--backend-release b))
+      (funcall (nl-webgl--backend-release b) gl object))))
+
+(defun nl-webgl-set-backend (gl backend)
+  "Let BACKEND, a `nl-webgl--backend' or nil, draw for GL.
+A back end being replaced is first asked to bring the drawing buffer up to
+date."
+  (nl-webgl--check gl)
+  (nl-webgl--sync gl 'drawing-buffer t)
+  (setf (nl-webgl--context-backend gl) backend)
+  nil)
+
 (defun nl-webgl--check (gl)
   "Signal unless GL is a context."
   (unless (nl-webgl-context-p gl) (nl-webgl--fail "not an nl-webgl context")))
@@ -188,6 +240,9 @@
     (if (null errors) nl-webgl-NO_ERROR
       (setf (nl-webgl--context-errors gl) (cdr errors))
       (car errors))))
+
+(defvar nl-webgl-context-functions nil
+  "Functions called with each new context.")
 
 (defun nl-webgl-create-context (width height &optional attributes)
   "Return a context with a WIDTH by HEIGHT drawing buffer.
@@ -212,7 +267,7 @@ then shaded 4 times."
     (while (< i nl-webgl-max-attribs)
       (aset attribs i (nl-webgl--attrib-make :current (vector 0.0 0.0 0.0 1.0)))
       (setq i (1+ i)))
-    (nl-webgl--context-make
+    (let ((gl (nl-webgl--context-make
      :width width :height height
      :attributes (list :alpha alpha :depth depth :stencil stencil :antialias antialias
                        :premultiplied-alpha (funcall get :premultiplied-alpha t)
@@ -240,6 +295,8 @@ then shaded 4 times."
      :blend-color (vector 0.0 0.0 0.0 0.0)
      :depth-range (vector 0.0 1.0)
      :attribs attribs :units2d units2d :unitscube unitscube)))
+      (run-hook-with-args 'nl-webgl-context-functions gl)
+      gl)))
 
 (defun nl-webgl-resize-drawing-buffer (gl width height)
   "Give GL a new cleared drawing buffer of WIDTH by HEIGHT, as a canvas does.
@@ -265,7 +322,8 @@ The state of GL, the viewport and the scissor box included, stays."
           (aset planes k (vector (make-vector n empty)
                                  (and depth (make-vector n #xffffff))
                                  (and stencil (make-vector n 0)))))
-        (setf (nl-webgl--context-samples gl) planes)))))
+        (setf (nl-webgl--context-samples gl) planes))))
+  (nl-webgl--discard gl 'drawing-buffer))
 
 (defun nl-webgl-get-context-attributes (gl)
   "Return a copy of the attribute plist of GL."
@@ -335,19 +393,31 @@ SwiftShader does so; a comparison with it sets this.")
 It holds #xRRGGBBAA values, row 0 at the top, premultiplied by alpha when
 the context attribute :premultiplied-alpha is on."
   (nl-webgl--check gl)
+  ;; The vector is live: the caller may write to it.
+  (nl-webgl--sync gl 'drawing-buffer t)
   (nl-webgl--resolve gl)
   (nl-webgl--context-color gl))
 
-(defun nl-webgl-present (gl)
-  "Return the picture shown by GL as a new nl-canvas pixel vector.
+(defun nl-webgl-present (gl &optional out)
+  "Return the picture shown by GL as an nl-canvas pixel vector.
 The colours are straight (not premultiplied) alpha.  Unless the context
 preserves its drawing buffer, the buffer and the depth and stencil planes
-are cleared afterwards, as a browser does after compositing."
+are cleared afterwards, as a browser does after compositing.  OUT, when
+given, is a vector of one element per pixel that takes the picture."
   (nl-webgl--check gl)
+  (let ((out (or out (make-vector (length (nl-webgl--context-color gl)) 0)))
+        (b (nl-webgl--context-backend gl)))
+    (unless (and b (nl-webgl--backend-present b)
+                 (funcall (nl-webgl--backend-present b) gl out))
+      (nl-webgl--present-cpu gl out))
+    out))
+
+(defun nl-webgl--present-cpu (gl out)
+  "Do `nl-webgl-present' for GL into OUT from the Lisp buffers."
+  (nl-webgl--sync gl 'drawing-buffer t)
   (nl-webgl--resolve gl)
   (let* ((src (nl-webgl--context-color gl))
          (n (length src))
-         (out (make-vector n 0))
          (attributes (nl-webgl--context-attributes gl))
          (un (and (plist-get attributes :premultiplied-alpha)
                   (plist-get attributes :alpha)))
@@ -375,8 +445,8 @@ are cleared afterwards, as a browser does after compositing."
           (let ((plane (aref (nl-webgl--context-samples gl) k)))
             (fillarray (aref plane 0) (if (plist-get attributes :alpha) 0 255))
             (when (aref plane 1) (fillarray (aref plane 1) #xffffff))
-            (when (aref plane 2) (fillarray (aref plane 2) 0))))))
-    out))
+            (when (aref plane 2) (fillarray (aref plane 2) 0)))))
+      (nl-webgl--discard gl 'drawing-buffer))))
 
 ;;;; Capabilities and state.
 
@@ -669,13 +739,15 @@ are cleared afterwards, as a browser does after compositing."
   nil)
 
 (defun nl-webgl-flush (gl)
-  "Do nothing: every call of GL has completed when it returns."
-  (nl-webgl--check gl)
-  nil)
+  "Let the back end of GL finish; on the CPU every call already has."
+  (nl-webgl-finish gl))
 
 (defun nl-webgl-finish (gl)
-  "Do nothing: every call of GL has completed when it returns."
+  "Let the back end of GL finish; on the CPU every call already has."
   (nl-webgl--check gl)
+  (let ((b (nl-webgl--context-backend gl)))
+    (when (and b (nl-webgl--backend-finish b))
+      (funcall (nl-webgl--backend-finish b) gl)))
   nil)
 
 (provide 'nl-webgl-core)

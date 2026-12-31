@@ -166,6 +166,7 @@ Signal for another type; record INVALID_OPERATION and return nil otherwise."
   "Delete BUFFER and unbind it."
   (nl-webgl--check gl)
   (when (and buffer (nl-webgl--buffer-p buffer) (eq (nl-webgl--buffer-owner buffer) gl))
+    (nl-webgl--release gl buffer)
     (setf (nl-webgl--buffer-deleted buffer) t
           (nl-webgl--buffer-raw buffer) nil
           (nl-webgl--buffer-views buffer) nil)
@@ -216,7 +217,7 @@ USAGE is STREAM_DRAW, STATIC_DRAW or DYNAMIC_DRAW."
                      (nl-webgl--buffer-views buffer) nil
                      (nl-webgl--buffer-size buffer) data
                      (nl-webgl--buffer-usage buffer) usage)
-               nil)))
+               (nl-webgl--discard gl buffer))))
      (t (let* ((source (nl-webgl--source data))
                (size (* (length (cdr source)) (nl-webgl--type-size (car source)))))
           (if (> size nl-webgl--max-array)
@@ -226,6 +227,7 @@ USAGE is STREAM_DRAW, STATIC_DRAW or DYNAMIC_DRAW."
                   (list (cons (car source) (copy-sequence (cdr source))))
                   (nl-webgl--buffer-size buffer) size
                   (nl-webgl--buffer-usage buffer) usage)
+            (nl-webgl--discard gl buffer)
             nil))))))
 
 (defun nl-webgl-buffer-sub-data (gl target offset data)
@@ -259,6 +261,7 @@ USAGE is STREAM_DRAW, STATIC_DRAW or DYNAMIC_DRAW."
                   (aset bytes (+ offset i) (aref new i))
                   (setq i (1+ i)))
                 (setf (nl-webgl--buffer-views buffer) nil))))
+          (nl-webgl--discard gl buffer)
           nil)))))
 
 (defun nl-webgl-get-buffer-parameter (gl target pname)

@@ -110,6 +110,12 @@ function draw(scene) {
   return Array.from(pixels);
 }
 
+// The rule for NL_GPU=1 is in webgl-gpu-diff.js.
+const { gpuPixels } = require('./webgl-gpu-diff.js');
+// Unexplained pixels allowed, each with its cause.
+const GPU_EXCEPTIONS = {
+};
+
 (async () => {
   const [sceneFile, dir] = process.argv.slice(2);
   const scenes = parse(fs.readFileSync(sceneFile, 'utf8'));
@@ -135,10 +141,18 @@ function draw(scene) {
         }
         max = Math.max(max, d);
       }
-      const allowed = Array.isArray(scene[1]) ? scene[1][0] : scene[1];
-      const ok = bad <= allowed && got.length === want.length;
+      let allowed = Array.isArray(scene[1]) ? scene[1][0] : scene[1];
+      let ok = bad <= allowed && got.length === want.length;
+      let gpuNote = '';
+      if (process.env.NL_GPU === '1') {
+        const e = gpuPixels(want, got, 64, 64);
+        allowed = (GPU_EXCEPTIONS[name] || [0])[0];
+        ok = e.unexplained <= allowed && got.length === want.length;
+        bad = e.unexplained;
+        gpuNote = ` [unexplained ${e.unexplained}, on edges ${e.edge}]`;
+      }
       if (!ok) failed++;
-      line = `${ok ? 'ok  ' : 'FAIL'} ${name}: ${bad} differ (allowed ${allowed}), max ${max}, ${drawn} drawn${ok ? '' : first}`;
+      line = `${ok ? 'ok  ' : 'FAIL'} ${name}: ${bad} differ (allowed ${allowed}), max ${max}, ${drawn} drawn${gpuNote}${ok ? '' : first}`;
     } catch (e) {
       failed++;
       line = `FAIL ${name}: ${String(e.message).split('\n')[0]}`;

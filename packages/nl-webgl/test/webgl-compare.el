@@ -18,6 +18,11 @@
 
 (require 'nl-webgl)
 
+(defvar nl-webgl-gpu-auto-attach nil)
+(when (equal (getenv "NL_GPU") "1")
+  (setq nl-webgl-gpu-auto-attach t)
+  (require 'nl-webgl-gpu))
+
 (defun nlc-position (attribs out)
   "Copy the first attribute of ATTRIBS into gl_Position of OUT."
   (aset out 0 (aref attribs 0)) (aset out 1 (aref attribs 1))
@@ -74,6 +79,38 @@
   (when (/= (% (floor (nl-webgl-frag-coord-x env)) 3) 0)
     (dotimes (i 4) (aset out i (aref u i)))
     t))
+
+(defconst nlc-glsl
+  '((flat "" "" "uniform vec4 color; void main(){gl_FragColor=color;}")
+    (holes "" "" "uniform vec4 color; void main(){if(mod(floor(gl_FragCoord.x),3.0)==0.0)discard; gl_FragColor=color;}")
+    (color "attribute vec4 a1; varying vec4 v;\n" "v=a1;" "varying vec4 v; void main(){gl_FragColor=v;}" "a1")
+    (pattern "attribute vec2 a1; varying vec2 v;\n" "v=a1;" "varying vec2 v; void main(){float c=mod(floor(v.x*8.0)+floor(v.y*8.0),2.0); gl_FragColor=vec4(c,v.x,v.y,1.0);}" "a1")
+    (tex "attribute vec2 a1; varying vec2 v;\n" "v=a1;" "uniform sampler2D s; varying vec2 v; void main(){gl_FragColor=texture2D(s,v);}" "a1")
+    (cube "attribute vec3 a1; varying vec3 v;\n" "v=a1;" "uniform samplerCube s; varying vec3 v; void main(){gl_FragColor=textureCube(s,v);}" "a1")
+    (point "uniform float size;\n" "gl_PointSize=size;" "void main(){gl_FragColor=vec4(gl_PointCoord,0.0,1.0);}"))
+  "The GLSL of webgl-compare.js: the GPU draws no programs of Lisp functions.")
+
+(defun nlc-glsl-program (gl name)
+  "Compile and link the GLSL program NAME for GL."
+  (let ((s (assq name nlc-glsl))
+        (p (nl-webgl-create-program gl)))
+    (dolist (part (list (cons nl-webgl-VERTEX_SHADER
+                              (concat "attribute vec4 a0; " (nth 1 s)
+                                      "void main(){gl_Position=a0; " (nth 2 s) "}"))
+                        (cons nl-webgl-FRAGMENT_SHADER
+                              (concat "precision highp float; " (nth 3 s)))))
+      (let ((shader (nl-webgl-create-shader gl (car part))))
+        (nl-webgl-shader-source gl shader (cdr part))
+        (nl-webgl-compile-shader gl shader)
+        (nl-webgl-attach-shader gl p shader)))
+    (let ((i 0))
+      (dolist (a (cons "a0" (nthcdr 4 s)))
+        (nl-webgl-bind-attrib-location gl p i a)
+        (setq i (1+ i))))
+    (nl-webgl-link-program gl p)
+    (unless (nl-webgl-get-program-parameter gl p nl-webgl-LINK_STATUS)
+      (error "%s: %s" name (nl-webgl-get-program-info-log gl p)))
+    p))
 
 (defun nlc-program (gl name)
   "Make the program NAME for GL."
@@ -165,7 +202,9 @@
                  (args (cdr c)))
              (cond
               ((eq op 'program)
-               (setq program (nlc-program gl (car args)))
+               (setq program (if nl-webgl-gpu-auto-attach
+                                 (nlc-glsl-program gl (car args))
+                               (nlc-program gl (car args))))
                (nl-webgl-use-program gl program))
               ((eq op 'attribute)
                (array-attribute (nth 0 args) (nth 1 args) nl-webgl-FLOAT nil
@@ -205,6 +244,8 @@
 
 (defun nlc-main ()
   "Draw every scene into NL_OUT."
+  (when nl-webgl-gpu-auto-attach
+    (add-hook 'kill-emacs-hook (lambda () (princ (concat (nl-webgl-gpu-report) "\n")))))
   (let ((out (getenv "NL_OUT"))
         (tamper (equal (getenv "NL_TAMPER") "1"))
         (scenes (with-temp-buffer

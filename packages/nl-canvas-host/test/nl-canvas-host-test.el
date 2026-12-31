@@ -468,5 +468,68 @@ console.log(x);</script>" spec)
      (should (equal (nl-canvas-host-test--lines) '("2")))
      (should (= (length nl-canvas-host-test--errors) 3)))))
 
+;;;; WebGL on the GPU.
+
+(declare-function nl-webgl-gpu-attach "nl-webgl-gpu")
+(defvar nl-webgl-gpu-total-draws)
+(defvar nelisp-gpu-server-bin)
+
+(defconst nl-canvas-host-test--webgl-page
+  "<canvas id=c width=64 height=48></canvas><script>
+var gl = document.getElementById('c').getContext('webgl');
+function shader(type, text) { var s = gl.createShader(type); gl.shaderSource(s, text);
+  gl.compileShader(s); gl.attachShader(p, s); }
+var p = gl.createProgram();
+shader(gl.VERTEX_SHADER, 'attribute vec2 a; void main(){gl_Position=vec4(a,0.,1.);}');
+shader(gl.FRAGMENT_SHADER, 'precision mediump float; void main(){gl_FragColor=vec4(0.4,0.2,0.,0.6);}');
+gl.linkProgram(p); gl.useProgram(p);
+gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1, 1,-1, -0.3,1]), gl.STATIC_DRAW);
+gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+gl.enable(gl.DEPTH_TEST);
+gl.clearColor(0, 0, 1, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+gl.drawArrays(gl.TRIANGLES, 0, 3);
+</script>"
+  "A page with a context of default attributes and a translucent triangle.")
+
+(defun nl-canvas-host-test--gpu ()
+  "Skip the test unless a GPU can draw."
+  (let ((dir (getenv "NELISP_GPU_LISP")))
+    (when dir (add-to-list 'load-path dir)))
+  (unless (condition-case nil (require 'nl-webgl-gpu nil t) (error nil))
+    (ert-skip "no nl-webgl-gpu"))
+  (when (getenv "NELISP_GPU_SERVER")
+    (setq nelisp-gpu-server-bin (getenv "NELISP_GPU_SERVER")))
+  (require 'nl-webgl)
+  (unless (nl-webgl-gpu-attach (nl-webgl-create-context 4 4 nil))
+    (ert-skip "no GPU")))
+
+(defun nl-canvas-host-test--webgl-picture (gpu)
+  "The pixels of the WebGL test page, drawn with `nl-canvas-host-gpu' GPU."
+  (let* ((nl-canvas-host-gpu gpu)
+         (host (nl-canvas-host-open nl-canvas-host-test--webgl-page)))
+    (copy-sequence (nl-canvas--canvas-pixels
+                    (plist-get (nl-canvas-host-canvas host) :picture)))))
+
+(defun nl-canvas-host-test--close (a b)
+  "Return non-nil when the packed pixels A and B differ by at most 2.
+The average of the four samples of an edge pixel may be rounded either way,
+and unpremultiplying at this alpha doubles that step."
+  (cl-every (lambda (p q)
+              (cl-every (lambda (at) (<= (abs (- (logand (ash p at) 255)
+                                                 (logand (ash q at) 255)))
+                                         2))
+                        '(0 -8 -16 -24)))
+            a b))
+
+(ert-deftest nl-canvas-host-webgl-uses-the-gpu ()
+  (nl-canvas-host-test--gpu)
+  (let* ((before nl-webgl-gpu-total-draws)
+         (cpu (nl-canvas-host-test--webgl-picture nil)))
+    (should (= nl-webgl-gpu-total-draws before))
+    (let ((gpu (nl-canvas-host-test--webgl-picture t)))
+      (should (> nl-webgl-gpu-total-draws before))
+      (should (nl-canvas-host-test--close cpu gpu)))))
+
 (provide 'nl-canvas-host-test)
 ;;; nl-canvas-host-test.el ends here
