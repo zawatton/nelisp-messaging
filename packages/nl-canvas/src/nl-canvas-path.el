@@ -311,7 +311,9 @@ ARGS are [PATH] X Y."
 
 (defun nl-canvas-reset (canvas)
   "Make CANVAS transparent and forget its state, saved states and path."
-  (fillarray (nl-canvas--canvas-pixels canvas) 0)
+  (let ((b (nl-canvas--canvas-backend canvas)))
+    (when b (funcall (nl-canvas--backend-discard b) canvas)))
+  (fillarray (nl-canvas--pixels canvas) 0)
   (setf (nl-canvas--canvas-state canvas) (nl-canvas--state-make)
         (nl-canvas--canvas-stack canvas) nil
         (nl-canvas--canvas-path canvas) nil))

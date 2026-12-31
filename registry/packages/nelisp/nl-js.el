@@ -4,10 +4,10 @@
 
 (nelix-package
  :name "nl-js"
- :version "0.1.0"
+ :version "0.2.1"
  :class 'emacs-package
  :systems
- '((x86_64-linux :source (:type url :url "file://dist/nl-js-0.1.0.tar.gz" :sha256 "sha256-e979f966884e6a24dea63cbf8b2c5f80b47ce4f248ee4a41b31818e411b7b193") :dependencies nil :install (:type build :build-system emacs-package :pname "nl-js" :load-paths ("src") :extra-data-paths ("README.org") :features (nl-js)))
-   (x86_64-windows :source (:type url :url "file://dist/nl-js-0.1.0.tar.gz" :sha256 "sha256-e979f966884e6a24dea63cbf8b2c5f80b47ce4f248ee4a41b31818e411b7b193") :dependencies nil :install (:type build :build-system emacs-package :pname "nl-js" :load-paths ("src") :extra-data-paths ("README.org") :features (nl-js)))))
+ '((x86_64-linux :source (:type url :url "file://dist/nl-js-0.2.1.tar.gz" :sha256 "sha256-d8e62c97072e95bc4c59d612d1c60de5649f089482cf7d27e8ecae764d9c67be") :dependencies nil :install (:type build :build-system emacs-package :pname "nl-js" :load-paths ("src") :extra-data-paths ("README.org") :features (nl-js)))
+   (x86_64-windows :source (:type url :url "file://dist/nl-js-0.2.1.tar.gz" :sha256 "sha256-d8e62c97072e95bc4c59d612d1c60de5649f089482cf7d27e8ecae764d9c67be") :dependencies nil :install (:type build :build-system emacs-package :pname "nl-js" :load-paths ("src") :extra-data-paths ("README.org") :features (nl-js)))))
 
 ;;; nl-js.el ends here

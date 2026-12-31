@@ -1,0 +1,26 @@
+// Run every program of apps/ in Chromium (SwiftShader) and write what it drew.
+'use strict';
+const fs = require('fs');
+const path = require('path');
+const { chromium } = require('playwright');
+const [dir, out, size] = process.argv.slice(2);
+const read = '\nvar __px = new Uint8Array(canvas.width * canvas.height * 4);' +
+  'gl.readPixels(0, 0, canvas.width, canvas.height, gl.RGBA, gl.UNSIGNED_BYTE, __px);' +
+  'var __out = Array.prototype.join.call(__px, ",");';
+(async () => {
+  const browser = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
+  const common = fs.readFileSync(path.join(dir, 'common.js'), 'utf8');
+  for (const name of fs.readdirSync(dir).sort()) {
+    if (name === 'common.js' || !name.endsWith('.js')) continue;
+    const plain = common + fs.readFileSync(path.join(dir, name), 'utf8') + read;
+    // Each program also with the antialiasing that WebGL has by default.
+    for (const [suffix, source] of [['', plain], ['.aa', plain.replace('antialias: false', 'antialias: true')]]) {
+      const page = await browser.newPage();
+      await page.setContent(`<canvas id="c" width="${size}" height="${size}"></canvas>`);
+      const pixels = await page.evaluate((s) => new Function(s + '\nreturn __out;')(), source);
+      fs.writeFileSync(path.join(out, name + suffix + '.pixels'), pixels);
+      await page.close();
+    }
+  }
+  await browser.close();
+})().catch((e) => { console.error(e); process.exit(1); });

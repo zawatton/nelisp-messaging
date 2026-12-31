@@ -177,15 +177,21 @@
 
 (defun nl-canvas--composite (canvas layer lx ly mode)
   "Combine LAYER, whose corner is at LX, LY of CANVAS, with CANVAS by MODE."
+  (let ((b (nl-canvas--canvas-backend canvas)))
+    (unless (and b (funcall (nl-canvas--backend-composite b) canvas layer lx ly mode))
+      (nl-canvas--composite-cpu canvas layer lx ly mode))))
+
+(defun nl-canvas--composite-cpu (canvas layer lx ly mode)
+  "Combine LAYER, whose corner is at LX, LY of CANVAS, with CANVAS by MODE."
   (let* ((st (nl-canvas--st canvas))
          (width (nl-canvas--canvas-width canvas))
-         (pixels (nl-canvas--canvas-pixels canvas))
+         (pixels (nl-canvas--pixels canvas))
          (mask (nl-canvas--state-mask st))
          (bounds (or (nl-canvas--state-bounds st)
                      (vector 0 0 width (nl-canvas--canvas-height canvas))))
          (lw (nl-canvas--canvas-width layer))
          (lh (nl-canvas--canvas-height layer))
-         (source (nl-canvas--canvas-pixels layer))
+         (source (nl-canvas--peek layer))
          (clearing (memq mode nl-canvas--clearing-modes))
          (factors (cdr (assq mode nl-canvas--porter-duff)))
          (fa (car factors))

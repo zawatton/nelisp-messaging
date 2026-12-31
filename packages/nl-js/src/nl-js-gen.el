@@ -18,6 +18,18 @@
 (defvar nl-js--fnc nil "The function being compiled.")
 (defvar nl-js--targets nil "Jump targets: [LABELS BREAK CONT USED-BREAK USED-CONT LOOPP DEPTH CPSP].")
 (defvar nl-js--module-exports nil)
+(defvar nl-js--accumulated nil "Names the program appends to with +=.")
+
+(defun nl-js--find-accumulated (tree out)
+  "Add to the list OUT the names that are targets of += in TREE."
+  (while (consp tree)
+    (let ((x (car tree)))
+      (when (and (eq x 'assign) (equal (car-safe (cdr tree)) "+="))
+        (let ((target (car-safe (cdr (cdr tree)))))
+          (when (eq (car-safe target) 'id) (push (cadr target) out))))
+      (when (consp x) (setq out (nl-js--find-accumulated x out))))
+    (setq tree (cdr tree)))
+  out)
 
 (defun nl-js--sym (name) (make-symbol name))
 
@@ -27,13 +39,14 @@
       (when (or (memq kind '(let const class)) (memq (aref (cdr old) 2) '(let const class)))
         (nl-js--syntax-error "Identifier '%s' has already been declared" name)))
     (if old (cdr old)
-      (let ((b (vector name (nl-js--sym name) kind (or ready 0) nl-js--fnc switch)))
+      (let ((b (vector name (nl-js--sym name) kind (or ready 0) nl-js--fnc switch
+                       (member name nl-js--accumulated))))
         (push (cons name b) (car nl-js--scopes))
         b))))
 
 (defun nl-js--declare-global (name kind &optional ready)
   (let ((b (vector name (nl-js--global-cell name)
-                   (intern (concat "g" (symbol-name kind))) (or ready 0) nl-js--fnc nil)))
+                   (intern (concat "g" (symbol-name kind))) (or ready 0) nl-js--fnc nil nil)))
     (push (cons name b) (car nl-js--scopes))
     b))
 
@@ -71,7 +84,9 @@
                   found)))))
 
 (defun nl-js--has-yield (node)
-  (nl-js--walk node (lambda (n) (memq (car n) '(yield await ystmt lisp-stmt)))))
+  (nl-js--walk node (lambda (n) (or (memq (car n) '(yield await ystmt lisp-stmt))
+                                    ;; for await
+                                    (and (eq (car n) 'forof) (nth 5 n))))))
 
 (defun nl-js--has-closure (node)
   (and (consp node)
@@ -145,7 +160,10 @@ Return the bindings that start in the temporal dead zone."
 
 (defun nl-js--read-binding (b pos)
   (let* ((kind (aref b 2))
-         (v (if (memq kind '(gvar glet gconst gclass gfn)) `(symbol-value ',(aref b 1)) (aref b 1))))
+         (v (cond ((memq kind '(gvar glet gconst gclass gfn)) `(symbol-value ',(aref b 1)))
+                  ((eq kind 'import) `(nl-js--get ,(aref b 1) ,(aref b 3)))
+                  (t (aref b 1)))))
+    (when (aref b 6) (setq v `(nl-js--sread ,v)))
     (if (nl-js--needs-tdz b pos) `(nl-js--tdz ,v ,(aref b 0)) v)))
 
 (defun nl-js--set-binding (b value)
@@ -172,7 +190,7 @@ Return the bindings that start in the temporal dead zone."
 (defun nl-js--id-write (name pos value)
   "Form assigning VALUE (a form) to identifier NAME."
   (let ((b (nl-js--lookup name)))
-    (cond ((and b (memq (aref b 2) '(const gconst)))
+    (cond ((and b (memq (aref b 2) '(const gconst import)))
            `(progn ,(nl-js--read-binding b pos) (nl-js--const-assign ,value)))
           (b (if (nl-js--needs-tdz b pos)
                  (let ((v (make-symbol "v")))
@@ -266,6 +284,7 @@ SETTER is a function from a value form to a form."
 
 (defun nl-js--named (node name)
   "Compile NODE, naming it NAME when it is an anonymous function."
+  (when (equal name "*default*") (setq name "default"))
   (cond ((not (nl-js--anonymous node)) (nl-js--expr node))
         ((eq (car node) 'fn) (nl-js--compile-fn (cadr node) name))
         (t `(nl-js--set-name ,(nl-js--expr node) ,name))))
@@ -455,7 +474,7 @@ SETTER is a function from a value form to a form."
     (`(tmpl ,cooked ,_ ,exprs)
      (when (memq nil cooked) (nl-js--syntax-error "Invalid escape in template"))
      (if (not exprs) (car cooked)
-       `(concat ,(car cooked)
+       `(nl-js--concat ,(car cooked)
                 ,@(cl-loop for e in exprs for s in (cdr cooked)
                            collect (nl-js--with-temps (v)
                                      `(let ((,v ,(nl-js--expr e))) (if (stringp ,v) ,v (nl-js--to-string ,v))))
@@ -526,6 +545,9 @@ SETTER is a function from a value form to a form."
           `(let ((,v ,(nl-js--expr value))) ,@(nl-js--bind target v) ,v)))
        (_ (pcase-let ((`(,binds ,_ ,set) (nl-js--ref target)))
             `(let* ,binds ,(funcall set (nl-js--expr value)))))))
+    ((and `(assign "+=" (id ,name ,pos) ,value)
+          (guard (let ((b (nl-js--lookup name))) (and b (aref b 6) (not (memq (aref b 2) '(const)))))))
+     `(nl-js--sread ,(nl-js--append-form name pos value)))
     (`(assign ,op ,target ,value)
      (pcase-let ((`(,binds ,get ,set) (nl-js--ref target)))
        (let ((o (substring op 0 -1))
@@ -554,6 +576,25 @@ SETTER is a function from a value form to a form."
          `(nl-js--new ,(nl-js--expr callee) ,@(cdr a)))))
     (`(import-call . ,_) (nl-js--syntax-error "dynamic import is not supported"))
     (_ (nl-js--syntax-error "Unsupported expression %S" (car-safe node)))))
+
+(defun nl-js--append-form (name pos value)
+  "Form appending VALUE to the accumulating variable NAME."
+  (let* ((b (nl-js--lookup name))
+         (form `(setq ,(aref b 1) (nl-js--append ,(aref b 1) ,(nl-js--named value name)))))
+    (if (nl-js--needs-tdz b pos) `(progn (nl-js--tdz ,(aref b 1) ,name) ,form) form)))
+
+(defun nl-js--effect (node)
+  "Compile expression NODE, whose value nobody reads."
+  (pcase node
+    ((and `(assign "+=" (id ,name ,pos) ,value)
+          (guard (let ((b (nl-js--lookup name))) (and b (aref b 6) (not (memq (aref b 2) '(const)))))))
+     (nl-js--append-form name pos value))
+    (`(update ,op ,_ ,target)
+     (pcase-let ((`(,binds ,get ,set) (nl-js--ref target)))
+       (let ((form (funcall set `(,(if (equal op "++") 'nl-js--inc 'nl-js--dec) ,get))))
+         (if binds `(let* ,binds ,form) form))))
+    (`(seq ,list) (macroexp-progn (mapcar #'nl-js--effect list)))
+    (_ (nl-js--expr node))))
 
 ;;;; Statements
 
@@ -623,7 +664,7 @@ SETTER is a function from a value form to a form."
                 (lambda (wrap)
                   (let ((test-form (if test (nl-js--test test) t))
                         (body-form (funcall wrap body))
-                        (update-form (and update (nl-js--expr update))))
+                        (update-form (and update (nl-js--effect update))))
                     (if fresh
                         ;; A new set of loop variables for every iteration.
                         (let ((outer (mapcar (lambda (v) (make-symbol (symbol-name v))) vars))
@@ -694,7 +735,9 @@ SETTER is a function from a value form to a form."
 (defun nl-js--try (block param handler finalizer)
   (let ((body (nl-js--stmt block)))
     (when handler
-      (let ((err (make-symbol "err")))
+      ;; Interned on purpose: a plain NeLisp does not bind an uninterned
+      ;; `condition-case' variable in interpreted code.
+      (let ((err 'nl-js--caught))
         (setq body
               `(condition-case ,err ,body
                  ((nl-js-error error)
@@ -727,7 +770,7 @@ SETTER is a function from a value form to a form."
 (defun nl-js--stmt (s)
   (pcase s
     ('nil nil)
-    (`(expr ,e) (nl-js--expr e))
+    (`(expr ,e) (nl-js--effect e))
     (`(tmpset ,sym ,e) `(setq ,sym ,(nl-js--expr e)))
     (`(lisp-stmt ,form) form)
     (`(tmpif ,c ,then ,else)
@@ -762,7 +805,10 @@ SETTER is a function from a value form to a form."
        `(let ((,m (nl-js--import-module ,source)))
           (ignore ,m)
           ,@(cl-loop for (imported . local) in specs
-                     append (nl-js--bind local (if (equal imported "*") m `(nl-js--get ,m ,imported)))))))
+                     for b = (nl-js--lookup (cadr local))
+                     append (cond ((and b (eq (aref b 2) 'import)) `((setq ,(aref b 1) ,m)))
+                                  (t (nl-js--bind local (if (equal imported "*") m
+                                                          `(nl-js--get ,m ,imported)))))))))
     (`(export ,specs ,decl ,source)
      (unless nl-js--module-exports (nl-js--syntax-error "Unexpected token 'export'"))
      (if source
@@ -1163,7 +1209,7 @@ the (LOOP-BODY . CONTINUE-BODY) forms."
          (let ((resume `(lambda () (setq ,tmp (nl-js--gen-received ,gs)) (funcall ,k)))
                (value (if arg (nl-js--expr arg) :undefined)))
            (if delegate
-               `(nl-js--gen-delegate ,gs (nl-js--iterator ,value)
+               `(nl-js--gen-delegate ,gs ,value ,(and (nl-js--fnc-async nl-js--fnc) t)
                                      (lambda (v) (setq ,tmp v) (funcall ,k)))
              `(nl-js--gen-yield ,gs ,value ,resume ,await))))
         (`(expr ,e) `(progn ,(nl-js--expr e) (funcall ,k)))
@@ -1207,6 +1253,28 @@ the (LOOP-BODY . CONTINUE-BODY) forms."
                                              (funcall ,brk))
                                           `(progn ,(and update (nl-js--expr update))
                                                   (aset ,gs 0 ,loop)))))))))
+        (`(forof ,kind ,target ,obj ,body t)
+         (let ((nl-js--scopes (cons nil nl-js--scopes))
+               (next (make-symbol "next")) (x (make-symbol "x")))
+           (when (memq kind '(let const))
+             (dolist (n (nl-js--pattern-names target)) (nl-js--declare n kind)))
+           (let ((vars (mapcar (lambda (b) (aref (cdr b) 1)) (car nl-js--scopes)))
+                 (source (nl-js--expr obj)))
+             `(let ((,next (nl-js--async-iterator ,source))
+                    (,x nil))
+                ,(nl-js--cps-loop
+                  labels k
+                  (lambda (loop cont brk)
+                    (cons (nl-js--cps-seq
+                           (list (list 'ystmt x (list 'lisp `(funcall ,next)) nil t)
+                                 (list 'lisp-stmt
+                                       `(if (nl-js--iter-done-p ,x)
+                                            (funcall ,brk)
+                                          (let ,vars
+                                            ,@(nl-js--bind target `(nl-js--get ,x "value"))
+                                            ,(nl-js--cps-body body cont)))))
+                           cont)
+                          `(aset ,gs 0 ,loop))))))))
         (`(,(and type (or 'forof 'forin)) ,kind ,target ,obj ,body . ,_)
          (let ((nl-js--scopes (cons nil nl-js--scopes))
                (next (make-symbol "next")) (x (make-symbol "x")))
@@ -1302,6 +1370,7 @@ With MODULE, the lambda takes the export namespace object."
          (nl-js--scopes (list nil))
          (nl-js--targets nil)
          (nl-js--module-exports exports)
+         (nl-js--accumulated (nl-js--find-accumulated body nil))
          lets tdz)
     (if module
         (progn
@@ -1309,7 +1378,11 @@ With MODULE, the lambda takes the export namespace object."
           (nl-js--declare-lexical body)
           (dolist (s body)
             (when (eq (car s) 'import)
-              (dolist (spec (nth 1 s)) (nl-js--declare (cadr (cdr spec)) 'var))))
+              (dolist (spec (nth 1 s))
+                (if (equal (car spec) "*") (nl-js--declare (cadr (cdr spec)) 'var)
+                  ;; The binding holds the namespace; reading it looks the
+                  ;; name up there, so exports stay live.
+                  (aset (nl-js--declare (cadr (cdr spec)) 'import) 3 (car spec))))))
           (setq lets (mapcar (lambda (b) (list (aref (cdr b) 1)
                                                (if (memq (aref (cdr b) 2) '(var fn)) :undefined :tdz)))
                              (car nl-js--scopes))))

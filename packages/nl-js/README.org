@@ -7,9 +7,12 @@ only; drawing and input come from host objects the caller defines.
 * How it works
 Source, tokens, syntax tree, scope analysis, Lisp.  Each JavaScript binding
 becomes a Lisp lexical variable, the result is byte-compiled, and nothing
-walks the tree at run time.  Generator and async bodies are rewritten into
+walks the tree at run time (a NeLisp started without its byte compiler
+evaluates the generated code instead, after rewriting it to make fewer
+calls, since there a call costs less than the same work written out).  Generator and async bodies are rewritten into
 continuation closures.  The functions of the engine are byte-compiled when
-the first realm is made.  A loop of two million steps took 2.10 s as an
+the first realm is made, on Emacs only: on NeLisp that takes about 15 s
+(set =nl-js-compile-engine= to t for long programs, about three times as fast).  A loop of two million steps took 2.10 s as an
 evaluated closure and 0.10 s byte-compiled on NeLisp (0.85 s and 0.30 s on
 Emacs), so byte compilation is used.
 
@@ -32,11 +35,32 @@ Functions: =nl-js-run=, =nl-js-run-module=, =nl-js-call=, =nl-js-get=,
 =nl-js-define-object=, =nl-js-define-class=, =nl-js-set-host-data=,
 =nl-js-host-data=, =nl-js-run-timers=, =nl-js-run-frame=, =nl-js-pending-p=.
 An uncaught exception signals =nl-js-uncaught= with (DESCRIPTION VALUE); a
-step or time limit signals =nl-js-limit=, which scripts cannot catch.  Deep
-recursion throws =RangeError= (=:max-depth=, default 1500).
+step or time limit signals =nl-js-limit=, which scripts cannot catch.  It is
+not a subcondition of =error=, so name it in =condition-case=.  =:time-limit=
+is 30 seconds per entry by default (nil for none).  Deep recursion throws
+=RangeError= (=:max-depth=, default 1500), and so does a string longer than
+2^29-24 code units.
 
 Scripts have no access to Lisp, files, processes or the network.  They see
 only the built-in library and what the host defines.
+
+* The browser parts
+=(require 'nl-js-dom)= adds what canvas programs use and draws nothing:
+=window=, =document= with a small tree and simple selectors, events with
+bubbling, keyboard, mouse, pointer and wheel events, =Image=, =localStorage=
+in memory, =navigator=, =location=, =performance.now=.
+#+begin_src emacs-lisp
+(nl-js-dom-install realm :width 800 :height 600 :ratio 1
+                   :canvas-context (lambda (canvas type attributes) my-context)
+                   :image-loader (lambda (image src) '(32 . 32)))
+(nl-js-run realm source)
+(nl-js-dom-ready realm)                        ; DOMContentLoaded, load
+(nl-js-dom-dispatch realm 'window "keydown" :key "a" :code "KeyA")
+(nl-js-run-frame realm 16)
+#+end_src
+The loader returns (WIDTH . HEIGHT), nil for an error, or =pending= with
+=nl-js-dom-image-loaded= called later.  Also =nl-js-dom-add-element= and
+=nl-js-dom-resize=.
 
 * Strings
 A JavaScript string is a Lisp string with one character per UTF-16 code unit;
@@ -49,17 +73,33 @@ They need the separate package =nl-jsregexp=, loaded on first use.  Without it
 any regular expression throws =SyntaxError=, and literals are only checked
 when evaluated.
 
+* Starting on a plain NeLisp
+The first realm and the first program of a process take longer than later
+ones: NeLisp compiles each runtime function natively when it is first used.
+Measured with =NELISP_NO_RUNTIME_DUMP=1= on a 4-core x86-64 machine: loading
+0.3 s, first realm 0.3 s, a second realm 0.012 s.
+
+* Modules and the rest of the language
+=import= and =export= (all forms, live bindings, =import.meta=) work between
+sources given by =:module-loader=.  =for await=, async generators, Proxy,
+Reflect and tagged templates are there.  =Intl= is not; =toLocaleString= of
+numbers, arrays and dates gives the =en-US= form, in UTC.
+
 * Differences and limits
-- No BigInt, =eval=, =Function()=, =with=, Proxy, Reflect, WeakRef, Intl,
-  =for await=, dynamic =import()=.
-- Few early errors are reported: many programs that must be rejected run.
+- No BigInt, =eval=, =Function()=, =with=, WeakRef, =Intl=, dynamic
+  =import()=, top-level =await=.
+- Not every early error is reported.
 - =WeakMap= and =WeakSet= hold their keys strongly.
-- =Math.random= and date formatting are simple; local time is taken as UTC.
+- Local time is taken as UTC.
 - =toUpperCase= / =toLowerCase= are those of Lisp; =normalize= does nothing.
-- A =yield= inside a destructuring default is rejected.  Loops inside
-  generators share one binding per loop for closures made in =for(;;)=.
-  =for-of= inside a generator does not close its iterator on =break=.
-- =import= / =export= work only between sources given by =:module-loader=.
+- A =yield= inside a destructuring default or a computed class member name is
+  rejected.  Loops inside generators share one binding per loop for closures
+  made in =for(;;)=.  =for-of= inside a generator does not close its iterator
+  on =break=.
+- Destructuring and spread of an array do not look at a replaced
+  =Array.prototype[Symbol.iterator]=.
+- On a plain NeLisp, identifiers with letters outside ASCII are recognised by
+  an approximation of the Unicode categories.
 
 * Checks
 - =tools/test.sh= (=NL_TEST_PACKAGES=nl-js=): ERT on both runtimes.

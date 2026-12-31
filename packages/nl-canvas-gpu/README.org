@@ -1,0 +1,67 @@
+#+title: nl-canvas-gpu
+
+[[file:../nl-canvas/README.org][nl-canvas]] drawing on the GPU through nelisp-gpu.  The functions are those of
+nl-canvas and the pixels differ by at most 1 per channel.  A canvas that was not
+made here is not affected.
+
+* Use
+#+begin_src emacs-lisp
+(require 'nl-canvas-gpu)
+(setq c (nl-canvas-gpu-create 800 600 :background "white"))
+(nl-canvas-set-fill-style c "#3366cc")
+(nl-canvas-fill-rect c 10 10 100 50)
+(nl-canvas-gpu-pixels c)   ; unibyte ARGB32 (bytes B G R A), unmultiplied
+#+end_src
+
+- =nl-canvas-gpu-create W H &rest OPTIONS= (=:background=): without the server
+  program, Vulkan or a device that passes a small test it prints one message and
+  returns an ordinary canvas.  So do canvases above 2048x2048 pixels in area.
+- =nl-canvas-gpu-pixels=, =-p=, =-flush=, =-release=, =-compile= (byte compile the loops),
+  =-stats= (batches and operations done on the CPU).
+- =nl-canvas-gpu-memory-limit= (256 MiB): beyond it the least recently used
+  canvases return to the CPU and cached pictures are dropped.
+
+The server program comes from nelisp-gpu (=nelisp-gpu-server-bin=, =make server=).
+
+* What runs where
+Paths, strokes, text, clip and state are computed by nl-canvas.  Drawing is
+collected and submitted as one batch when pixels are needed or a limit is
+reached.  Rectangles, coverage masks, linear and radial gradients, pictures
+(nearest and bilinear), the Porter-Duff composite modes and blurs of 4px or more
+run on the GPU, one dispatch per command.  Coverage is computed on the CPU.
+
+Done on the CPU, reading the canvas back first (counted by =-stats=): blend modes,
+patterns, conic gradients, shadows and colour filters of layers, blurs under 4px,
+cubic or strongly reducing picture scaling, =put-image-data=, the non-rectangular
+case of =clear-rect=.  A read back costs a loop over all pixels in Lisp, so a
+program that mixes these into every frame is faster on an ordinary canvas.
+
+* Times
+Milliseconds per frame as CPU / GPU, on a GeForce GTX 1060, at 800x600 and 1920x1080.
+"Drawn" ends when the batch is done; "read" also returns the ARGB32 bytes.
+| runtime   | picture        | 800 drawn  | 800 read    | 1920 drawn   | 1920 read    |
+|-----------+----------------+------------+-------------+--------------+--------------|
+| GNU Emacs | 1000 particles | 183 / 222  | 253 / 244   | 167 / 242    | 536 / 260    |
+| GNU Emacs | chart and text | 75 / 74    | 181 / 83    | 280 / 232    | 659 / 263    |
+| GNU Emacs | blur 8px       | 3512 / 91  | 3522 / 100  | >55 s / 189  | >55 s / 194  |
+| GNU Emacs | demo           | 230 / 191  | 311 / 186   | 670 / 408    | 1054 / 436   |
+| NeLisp    | 1000 particles | 605 / 584  | 2445 / 843  | 811 / 962    | 7667 / 780   |
+| NeLisp    | chart and text | 159 / 185  | 2184 / 352  | 496 / 286    | 7750 / 341   |
+| NeLisp    | blur 8px       | 4002 / 87  | 6052 / 114  | >55 s / 259  | >55 s / 303  |
+| NeLisp    | demo           | 626 / 903  | 3117 / 799  | 1521 / 1862  | 9809 / 1600  |
+
+Emacs figures are means of 3 frames, NeLisp figures single frames; expect 30% noise.
+The CPU wins when the pixels are never taken as bytes and the frame is many small
+shapes or a mix like the demo.  Whether that is so cannot be told when a canvas
+is made, so there is no automatic choice: use an ordinary canvas in that case.
+
+* A dying server
+The first operation that notices signals =nl-canvas-error= (=gpu-lost=) once.  All
+canvases are ordinary from then on and keep the pixels last read back, so draw
+them again.
+
+* Tests
+=tools/test.sh= runs =test/nl-canvas-gpu-test.el= (GPU tests are skipped with a line
+saying so).  =tools/canvas-gpu-check.sh= draws the 13 canvas scenes and the demo both
+ways and compares every byte; =NL_TAMPER=1= must fail.  =NL_GPU_LISP= and
+=NL_GPU_SERVER= name a nelisp-gpu that is not installed.
