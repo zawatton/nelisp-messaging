@@ -45,7 +45,7 @@ functions (a shader compiler builds the same object).
   =nl-webgl-error=.
 
 * Programs
-=(nl-webgl-program GL :attributes ((NAME TYPE)...) :uniforms ((NAME TYPE [SIZE])...) :varyings COUNT-OR-((NAME TYPE)...)
+=(nl-webgl-program GL :attributes ((NAME TYPE)...) :uniforms ((NAME TYPE [SIZE])...) :varyings COUNT-OR-((NAME TYPE)...) [:shape SHAPE]
 :vertex F :fragment F)=
 
 | function                     | does                                                                          |
@@ -83,13 +83,27 @@ and =nl-webgl-max-draw-fragments= (2^26) covered pixels per draw call; 16 attrib
   compared with the browser's; a tampered run must fail.
 
 * Speed
-=(nl-webgl-compile)= byte compiles the inner loops; compile your shader functions too.  =test/bench.el=, measured
-2026-12-31 on a 4 core cloud machine, NeLisp (prebuilt runtime) and GNU Emacs 31.1:
+=(nl-webgl-compile)= byte compiles the inner loops; compile your shader functions too.  It does nothing where
+NeLisp has no byte compiler (a start without the editor image).  =test/bench.el=, measured 2026-12-31 on a 4 core
+cloud machine, NeLisp (prebuilt runtime, =NELISP_NO_RUNTIME_DUMP=1=) and GNU Emacs 31.1:
 
 | scene, 400x300                                       | NeLisp | Emacs  |
 |------------------------------------------------------+--------+--------|
-| spinning textured cube, linear filter, 56k pixels    | 1.0 s  | 0.14 s |
-| 5,000 small colour triangles, 104k pixels            | 3.1 s  | 0.21 s |
+| spinning textured cube, linear filter, 56k pixels    | 0.30 s | 0.08 s |
+| 5,000 small colour triangles, 104k pixels            | 1.1 s  | 0.15 s |
+
+** Fragment shapes
+
+=:shape= of =nl-webgl-program= declares what the fragment function computes, so that a span loop written for the
+current state can do it without calling the function.  The declaration must be true: it is not checked against
+the function.
+
+- =(texture "s" N)= the 2D texture of sampler uniform =s= at the two varyings from float offset N
+- =(varying N 3)= the three varyings from N, alpha 1; =(varying N 4)= the four
+- =(uniform "c")= the =FLOAT_VEC4= uniform =c=
+
+The loop is used without blending, stencil test, colour mask and 565/4444/5551 targets, and for textures only when
+no level of detail is needed; otherwise the function is called.  =nl-webgl-specialize= nil turns the loops off.
 
 On NeLisp a float operation costs about 0.4 us (every result is allocated) and a =+= or =logior= of more than two
 arguments many times a binary one: write shaders accordingly.

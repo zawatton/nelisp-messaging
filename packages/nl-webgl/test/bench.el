@@ -75,7 +75,8 @@
                               :uniforms (list (list "m" nl-webgl-FLOAT_MAT4)
                                               (list "s" nl-webgl-SAMPLER_2D))
                               :varyings 2 :vertex #'nlb-cube-vertex
-                              :fragment #'nlb-cube-fragment))
+                              :fragment #'nlb-cube-fragment
+                              :shape '(texture "s" 0)))
          (pos nil) (uv nil) (idx nil)
          (tex (nl-webgl-create-texture gl))
          (pixels (nl-webgl-uint8-array (* 64 64 4)))
@@ -124,7 +125,8 @@
          (p (nl-webgl-program gl :attributes (list (list "p" nl-webgl-FLOAT_VEC2)
                                                    (list "c" nl-webgl-FLOAT_VEC3))
                               :varyings 4 :vertex #'nlb-color-vertex
-                              :fragment #'nlb-color-fragment))
+                              :fragment #'nlb-color-fragment
+                              :shape '(varying 0 3)))
          (pos nil) (col nil))
     (dotimes (i 5000)
       (let ((x (- (/ (% i 100) 50.0) 0.99))

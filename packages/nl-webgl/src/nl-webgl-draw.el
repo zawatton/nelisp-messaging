@@ -24,6 +24,7 @@
 (require 'nl-webgl-program)
 (require 'nl-webgl-fbo)
 (require 'nl-webgl-raster)
+(require 'nl-webgl-fast)
 
 (defconst nl-webgl--max-vertices (ash 1 20)
   "Largest number of vertices of one draw call.")
@@ -323,6 +324,8 @@ the same point."
                          0.0 0.0 0.0 nl-webgl-max-draw-fragments 0 (make-vector nv 0.0)))
       (aset st i value)
       (setq i (1+ i)))
+    (aset st 35 #'nl-webgl--span)
+    (nl-webgl--specialize gl program st)
     (vector st (nl-webgl--bounds gl target) (nl-webgl--context-viewport gl)
             (aref range 0) (- (aref range 1) (aref range 0)) (float zmax)
             (and (nl-webgl--context-cull gl)

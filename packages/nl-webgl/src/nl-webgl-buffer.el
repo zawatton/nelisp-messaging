@@ -22,6 +22,25 @@
         ((memql type (list nl-webgl-SHORT nl-webgl-UNSIGNED_SHORT)) 2)
         ((memql type (list nl-webgl-FLOAT nl-webgl-INT nl-webgl-UNSIGNED_INT)) 4)))
 
+;; NeLisp has no `frexp' or `ldexp' without its editor image.  Every step
+;; below multiplies or divides by a power of two inside the range of normal
+;; doubles, so the results are exact.
+
+(defun nl-webgl--scale (x n)
+  "Return the float X times 2 to the power N."
+  (while (> n 30) (setq x (* x 1073741824.0) n (- n 30)))
+  (while (< n -30) (setq x (/ x 1073741824.0) n (+ n 30)))
+  (if (< n 0) (/ x (ash 1 (- n))) (* x (ash 1 n))))
+
+(defun nl-webgl--frexp (x)
+  "Return (F . E) with the positive finite X = F * 2^E and F in [0.5, 1)."
+  (let ((e 0))
+    (while (>= x 1073741824.0) (setq x (/ x 1073741824.0) e (+ e 30)))
+    (while (< x 9.313225746154785e-10) (setq x (* x 1073741824.0) e (- e 30)))
+    (while (>= x 1.0) (setq x (* x 0.5) e (1+ e)))
+    (while (< x 0.5) (setq x (* x 2.0) e (1- e)))
+    (cons x e)))
+
 (defun nl-webgl--float-bits (x)
   "Return the IEEE single precision bits of the float X."
   (cond ((/= x x) #x7fc00000)
@@ -30,12 +49,12 @@
                  (a (abs x)))
              (if (>= a 3.4028235677973366e38)
                  (logior sign #x7f800000)
-               (let* ((fe (frexp a))
+               (let* ((fe (nl-webgl--frexp a))
                       (e (+ (cdr fe) 126)))
                  (if (<= e 0)
                      ;; Denormal; rounding up to 2^23 gives the smallest normal.
-                     (logior sign (round (ldexp a 149)))
-                   (let ((m (round (ldexp (- (* (car fe) 2.0) 1.0) 23))))
+                     (logior sign (round (nl-webgl--scale a 149)))
+                   (let ((m (round (nl-webgl--scale (- (* (car fe) 2.0) 1.0) 23))))
                      (when (= m #x800000) (setq m 0 e (1+ e)))
                      (if (>= e 255) (logior sign #x7f800000)
                        (logior sign (ash e 23) m))))))))))
@@ -44,9 +63,9 @@
   "Return the float whose IEEE single precision bits are BITS."
   (let* ((e (logand (ash bits -23) 255))
          (m (logand bits #x7fffff))
-         (v (cond ((= e 0) (ldexp (float m) -149))
+         (v (cond ((= e 0) (nl-webgl--scale (float m) -149))
                   ((= e 255) (if (= m 0) 1.0e+INF 0.0e+NaN))
-                  (t (ldexp (float (+ m #x800000)) (- e 150))))))
+                  (t (nl-webgl--scale (float (+ m #x800000)) (- e 150))))))
     (if (= (logand bits #x80000000) 0) v (- v))))
 
 (defun nl-webgl--encode (type data)

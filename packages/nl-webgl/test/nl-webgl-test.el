@@ -139,7 +139,7 @@
   (should (= (nl-webgl--float-bits -0.0) #x80000000))
   (should (= (nl-webgl--float-bits 0.1) #x3dcccccd))
   (should (= (nl-webgl--float-bits 1.0e39) #x7f800000))
-  (should (= (nl-webgl--float-bits (ldexp 1.0 -149)) 1))
+  (should (= (nl-webgl--float-bits (nl-webgl--scale 1.0 -149)) 1))
   (should (= (nl-webgl--bits-float #x40490fdb) 3.1415927410125732)))
 
 (ert-deftest nl-webgl-test-attributes-and-ranges ()
@@ -656,6 +656,80 @@
     (nl-webgl-draw-arrays gl nl-webgl-TRIANGLES 0 3)
     ;; Below the diagonal of 8 by 8 pixels: 28, or 36 with the diagonal.
     (should (memq (nwt-count gl (lambda (v) (/= v 0))) '(28 36)))))
+
+;;; Specialized span loops
+
+(defun nwt-shaped (shape specialize state)
+  "Draw two perspective triangles by a program of SHAPE and return the pixels.
+SPECIALIZE is bound to `nl-webgl-specialize'; STATE is (WRAP FILTER ALPHA
+DEPTH-FUNC OPAQUE)."
+  (pcase-let* ((`(,wrap ,filter ,alpha ,dfunc ,opaque) state)
+               (nl-webgl-specialize specialize)
+               (gl (nl-webgl-create-context 24 16 (list :alpha alpha)))
+               (program
+                (nl-webgl-program
+                 gl :attributes (list (list "p" nl-webgl-FLOAT_VEC4)
+                                      (list "c" nl-webgl-FLOAT_VEC4))
+                 :uniforms (list (list "s" nl-webgl-SAMPLER_2D)
+                                 (list "k" nl-webgl-FLOAT_VEC4))
+                 :varyings 4 :shape shape
+                 :vertex (lambda (_u a out _env)
+                           (dotimes (i 4)
+                             (aset out i (aref a i))
+                             (aset out (+ i 4) (aref a (+ i 4))))
+                           t)
+                 :fragment (lambda (u v out env)
+                             (pcase (car shape)
+                               ('texture (nl-webgl-texture2d-varying env (aref u 0) 0 out 0))
+                               ('uniform (dotimes (i 4) (aset out i (aref u (+ 1 i)))))
+                               (_ (pcase-let ((`(,_ ,at ,n) shape))
+                                    (dotimes (i 4) (aset out i (if (< i n) (aref v (+ at i)) 1.0))))))
+                             t)))
+               (texels (nl-webgl-uint8-array (* 4 4 4))))
+    (dotimes (i 64)
+      (aset (nl-webgl-array-data texels) i
+            (if (and opaque (= (% i 4) 3)) 255 (% (+ (* i 37) 11) 256))))
+    (nl-webgl-bind-texture gl nl-webgl-TEXTURE_2D (nl-webgl-create-texture gl))
+    (nl-webgl-tex-image-2d gl nl-webgl-TEXTURE_2D 0 nl-webgl-RGBA 4 4 0 nl-webgl-RGBA
+                           nl-webgl-UNSIGNED_BYTE texels)
+    (dolist (p (list (list nl-webgl-TEXTURE_MIN_FILTER filter)
+                     (list nl-webgl-TEXTURE_MAG_FILTER filter)
+                     (list nl-webgl-TEXTURE_WRAP_S wrap)
+                     (list nl-webgl-TEXTURE_WRAP_T wrap)))
+      (nl-webgl-tex-parameteri gl nl-webgl-TEXTURE_2D (car p) (cadr p)))
+    (nl-webgl-use-program gl program)
+    (nl-webgl-uniform4f gl (nl-webgl-get-uniform-location gl program "k") 0.2 1.5 -1 0.7)
+    (dolist (a (list (list 0 4 '(-1 -1 0 1  2 -2 -1 1  2 -1 0 2  -1 -1 -1 2  0 3 2 3  -1 -1 1 2
+                                 -1 -1 -0.5 1  1 -1 0 1  0 1 0.5 1))
+                     (list 1 4 '(-0.7 -0.2 0 1  1.8 0.1 0.4 0.5  0.3 2.2 1 0.8
+                                 0 0 1 1  1 0 0 1  0 1 0 1
+                                 0.5 0.5 0.5 1  1.5 0.2 0.9 1  -0.5 1.4 0.1 0.2))))
+      (nl-webgl-bind-buffer gl nl-webgl-ARRAY_BUFFER (nl-webgl-create-buffer gl))
+      (nl-webgl-buffer-data gl nl-webgl-ARRAY_BUFFER (nl-webgl-float32-array (nth 2 a))
+                            nl-webgl-STATIC_DRAW)
+      (nl-webgl-enable-vertex-attrib-array gl (nth 0 a))
+      (nl-webgl-vertex-attrib-pointer gl (nth 0 a) (nth 1 a) nl-webgl-FLOAT nil 0 0))
+    (when dfunc
+      (nl-webgl-enable gl nl-webgl-DEPTH_TEST)
+      (nl-webgl-depth-func gl dfunc))
+    (nl-webgl-clear gl (logior nl-webgl-COLOR_BUFFER_BIT nl-webgl-DEPTH_BUFFER_BIT))
+    (nl-webgl-draw-arrays gl nl-webgl-TRIANGLES 0 9)
+    (should (= (nl-webgl-get-error gl) 0))
+    (append (nl-webgl-pixels gl) nil)))
+
+(ert-deftest nl-webgl-test-specialized-spans ()
+  (dolist (shape '((texture "s" 0) (varying 0 4) (varying 1 3) (uniform "k")))
+    (dolist (state (list (list nl-webgl-REPEAT nl-webgl-LINEAR t nil nil)
+                         (list nl-webgl-REPEAT nl-webgl-LINEAR t nl-webgl-LESS t)
+                         (list nl-webgl-CLAMP_TO_EDGE nl-webgl-LINEAR nil nl-webgl-LEQUAL nil)
+                         (list nl-webgl-MIRRORED_REPEAT nl-webgl-NEAREST t nl-webgl-ALWAYS t)
+                         (list nl-webgl-CLAMP_TO_EDGE nl-webgl-NEAREST nil nl-webgl-NEVER t)))
+      (should (equal (nwt-shaped shape t state) (nwt-shaped shape nil state))))))
+
+(ert-deftest nl-webgl-test-shape-errors ()
+  (dolist (shape '((varying 2 3) (texture "k" 0) (uniform "none") (other)))
+    (should-error (nwt-shaped shape t (list nl-webgl-REPEAT nl-webgl-NEAREST t nil t))
+                  :type 'nl-webgl-error)))
 
 (provide 'nl-webgl-test)
 ;;; nl-webgl-test.el ends here

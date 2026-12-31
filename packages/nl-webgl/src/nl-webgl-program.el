@@ -44,7 +44,7 @@
 ATTRIBUTES is a vector of [name type columns rows slot location]; UNIFORMS a
 vector of [name type size components offset array-p]."
   owner deleted vertex fragment attributes uniforms nvaryings varyings
-  values (generation 0) (linked t) bindings validated)
+  values (generation 0) (linked t) bindings validated shape)
 
 (cl-defstruct (nl-webgl--location (:constructor nl-webgl--location-make) (:copier nil))
   "A uniform location."
@@ -161,7 +161,29 @@ vector of [name type size components offset array-p]."
               (dotimes (c (aref a 2)) (aset used (+ found c) t)))))))
     ok))
 
-(cl-defun nl-webgl-program (gl &key attributes uniforms (varyings 0) vertex fragment)
+(defun nl-webgl--shape-uniform (program name type)
+  "Return the value index of the uniform NAME of PROGRAM, which has TYPE."
+  (let ((found nil))
+    (dolist (u (append (nl-webgl--program-uniforms program) nil))
+      (when (and (equal (aref u 0) name) (= (aref u 1) type) (not (aref u 5)))
+        (setq found (aref u 4))))
+    (or found (nl-webgl--fail "the shape names no such uniform"))))
+
+(defun nl-webgl--resolve-shape (program shape)
+  "Check the fragment SHAPE of PROGRAM and replace its names by indices."
+  (let ((nv (nl-webgl--program-nvaryings program)))
+    (pcase shape
+      (`(uniform ,name)
+       (list 'uniform (nl-webgl--shape-uniform program name nl-webgl-FLOAT_VEC4)))
+      (`(varying ,(and at (pred natnump)) ,(and n (or 3 4)))
+       (unless (<= (+ at n) nv) (nl-webgl--fail "the shape exceeds the varyings"))
+       (list 'varying at n))
+      (`(texture ,name ,(and at (pred natnump)))
+       (unless (<= (+ at 2) nv) (nl-webgl--fail "the shape exceeds the varyings"))
+       (list 'texture (nl-webgl--shape-uniform program name nl-webgl-SAMPLER_2D) at))
+      (_ (nl-webgl--fail "bad fragment shape")))))
+
+(cl-defun nl-webgl-program (gl &key attributes uniforms (varyings 0) vertex fragment shape)
   "Return a linked program of the Lisp shaders VERTEX and FRAGMENT for GL.
 ATTRIBUTES is a list of (NAME TYPE), UNIFORMS a list of (NAME TYPE [SIZE]),
 TYPE being FLOAT, FLOAT_VEC2..4, FLOAT_MAT2..4, INT, INT_VEC2..4, BOOL,
@@ -178,6 +200,8 @@ functions are called."
                    :uniforms us :values (nl-webgl--initial-values us)
                    :nvaryings (nl-webgl--count-varyings varyings) :varyings varyings)))
     (nl-webgl--assign-locations program)
+    (when shape
+      (setf (nl-webgl--program-shape program) (nl-webgl--resolve-shape program shape)))
     program))
 
 (defun nl-webgl-bind-attrib-location (gl program index name)

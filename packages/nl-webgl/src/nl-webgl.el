@@ -183,6 +183,7 @@ Worth calling in a long running process: NeLisp runs compiled code much
 faster, after a few seconds spent loading its compiler.  Shader functions
 given to `nl-webgl-program' are not compiled; compile them yourself."
   (when (and (fboundp 'byte-compile) (require 'bytecomp nil t))
+    (setq nl-webgl--compile-spans t)
     (dolist (f nl-webgl--hot-functions)
       (unless (or (not (fboundp f)) (compiled-function-p (symbol-function f)))
         (byte-compile f)))))

@@ -30,7 +30,7 @@
   "Bits of the fraction of a pixel that triangle vertices are snapped to, 0..8.
 Chromium with SwiftShader uses 4.")
 
-(defconst nl-webgl--state-size 36
+(defconst nl-webgl--state-size 38
   "Length of the draw state.
 0 COLOR  1 DEPTH  2 STENCIL  3 DEPTH-FUNC(3 bits) 4 DEPTH-WRITE  5 DEPTH-MAX
 6 STENCIL-SIDE  7 BLEND  8 WRITE-BITS  9 ALPHA  10 QUANT  11 FRAGMENT
@@ -472,7 +472,7 @@ clockwise is the front, OFFSET nil or (FACTOR . UNITS)."
                   ((< s2 0) (setq hi (min hi (floor c2 (- s2)))))
                   ((< c2 0) (setq hi -32768)))
             (when (<= lo hi)
-              (nl-webgl--span st y lo (1+ hi))))
+              (funcall (aref st 35) st y lo (1+ hi))))
           (setq y (1+ y)
                 c0 (+ c0 t0)
                 c1 (+ c1 t1)
@@ -533,7 +533,7 @@ open segment, so the last pixel of a strip segment is the first of the next."
                   (aset values k (/ (+ qa (* tt (- qb qa))) iw)))
                 (setq k (1+ k)))
               (nl-webgl--flat st iw (+ az (* tt (- bz az))) values)
-              (nl-webgl--span st y x (1+ x)))))
+              (funcall (aref st 35) st y x (1+ x)))))
         (setq u (1+ u))))))
 
 (defun nl-webgl--point (st x y z w v size bounds)
@@ -555,7 +555,7 @@ open segment, so the last pixel of a strip segment is the first of the next."
     (aset env 9 size)
     (when (< x0 x1)
       (while (< y0 y1)
-        (nl-webgl--span st y0 x0 x1)
+        (funcall (aref st 35) st y0 x0 x1)
         (setq y0 (1+ y0))))))
 
 (provide 'nl-webgl-raster)

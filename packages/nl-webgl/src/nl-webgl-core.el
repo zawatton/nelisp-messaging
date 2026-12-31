@@ -128,6 +128,7 @@
                                  (:copier nil))
   "A WebGL 1 rendering context."
   width height attributes color depth stencil
+  (spans nil)
   (errors nil)
   cull blend depth-test stencil-test scissor-test (dither t) offset-fill a2c sample-cov
   viewport scissor clear-color (clear-depth 1.0) (clear-stencil 0)

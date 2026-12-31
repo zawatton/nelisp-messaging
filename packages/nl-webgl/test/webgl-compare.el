@@ -81,20 +81,23 @@
     (cond
      ((eq name 'flat)
       (nl-webgl-program gl :attributes (list p4) :uniforms (list (list "color" nl-webgl-FLOAT_VEC4))
-                        :vertex #'nlc-flat-vertex :fragment #'nlc-flat-fragment))
+                        :vertex #'nlc-flat-vertex :fragment #'nlc-flat-fragment
+                        :shape '(uniform "color")))
      ((eq name 'holes)
       (nl-webgl-program gl :attributes (list p4) :uniforms (list (list "color" nl-webgl-FLOAT_VEC4))
                         :vertex #'nlc-flat-vertex :fragment #'nlc-holes-fragment))
      ((eq name 'color)
       (nl-webgl-program gl :attributes (list p4 (list "a1" nl-webgl-FLOAT_VEC4)) :varyings 4
-                        :vertex #'nlc-color-vertex :fragment #'nlc-color-fragment))
+                        :vertex #'nlc-color-vertex :fragment #'nlc-color-fragment
+                        :shape '(varying 0 4)))
      ((eq name 'pattern)
       (nl-webgl-program gl :attributes (list p4 (list "a1" nl-webgl-FLOAT_VEC2)) :varyings 2
                         :vertex #'nlc-uv-vertex :fragment #'nlc-pattern-fragment))
      ((eq name 'tex)
       (nl-webgl-program gl :attributes (list p4 (list "a1" nl-webgl-FLOAT_VEC2)) :varyings 2
                         :uniforms (list (list "s" nl-webgl-SAMPLER_2D))
-                        :vertex #'nlc-uv-vertex :fragment #'nlc-tex-fragment))
+                        :vertex #'nlc-uv-vertex :fragment #'nlc-tex-fragment
+                        :shape '(texture "s" 0)))
      ((eq name 'cube)
       (nl-webgl-program gl :attributes (list p4 (list "a1" nl-webgl-FLOAT_VEC3)) :varyings 3
                         :uniforms (list (list "s" nl-webgl-SAMPLER_CUBE))
