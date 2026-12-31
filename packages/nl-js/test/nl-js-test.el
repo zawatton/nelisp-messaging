@@ -136,5 +136,58 @@ console.log(innerWidth, document.getElementById('c') === c, c.getContext('2d'))"
     (nl-js-dom-dispatch realm 'document "keydown" :key "a" :code "KeyA")
     (should (equal (nreverse lines) '("320 true null" "document KeyA" "window a")))))
 
+(defvar nl-js-test--loaded nil)
+
+(ert-deftest nl-js-cache-trust ()
+  "Only a private file made for these sources and this runtime is loaded."
+  (let* ((dir (make-temp-file "nl-js-cache" t))
+         (nl-js-cache-directory dir)
+         (file (concat dir "/engine-" (nl-js-cache-key) ".elc"))
+         (other (concat dir "/engine-" (nl-js-cache-key "another-runtime") ".elc"))
+         (try (lambda () (setq nl-js-test--loaded nil)
+                (nl-js-cache-load)
+                nl-js-test--loaded)))
+    (unwind-protect
+        (progn
+          (set-file-modes dir #o700)
+          ;; GNU Emacs refuses a .elc it did not write.
+          (let ((source (concat dir "/probe.el")))
+            (with-temp-file source (insert "(setq nl-js-test--loaded t)\n"))
+            (if (not (boundp 'nelisp-version))
+                (progn (byte-compile-file source)
+                       (rename-file (concat source "c") other)
+                       (delete-file source))
+              (rename-file source other)))
+          (should-not (funcall try))
+          (rename-file other file)
+          (set-file-modes file #o600)
+          (should (funcall try))
+          (set-file-modes dir #o755)
+          (should-not (funcall try))
+          (set-file-modes dir #o700)
+          (set-file-modes file #o666)
+          (should-not (funcall try))
+          (set-file-modes file #o600)
+          (rename-file file other)
+          (make-symbolic-link other file)
+          (should-not (funcall try)))
+      (dolist (f (list file other))
+        (when (or (file-exists-p f) (file-symlink-p f)) (delete-file f)))
+      (delete-directory dir))))
+
+(ert-deftest nl-js-function-constructor-forbidden ()
+  "A realm or the package can refuse to make functions from strings."
+  (let ((probe "var r = []; for (const C of [Function, (function* () {}).constructor, (async () => {}).constructor, (async function* () {}).constructor]) { try { C('return 1'); r.push('made') } catch (e) { r.push(e.name) } } r.join()")
+        (refused "EvalError,EvalError,EvalError,EvalError"))
+    (should (equal (nl-js-run (nl-js-make-realm) probe) "made,made,made,made"))
+    (should (equal (nl-js-run (nl-js-make-realm :function-constructor nil) probe) refused))
+    (let ((nl-js-function-constructor nil))
+      (should (equal (nl-js-run (nl-js-make-realm) probe) refused)))
+    ;; The same limits hold inside: a made function cannot run for ever.
+    (should (eq (condition-case nil
+                    (nl-js-run (nl-js-make-realm :step-limit 1000) "Function('for (;;) {}')()")
+                  (nl-js-limit 'stopped))
+                'stopped))))
+
 (provide 'nl-js-test)
 ;;; nl-js-test.el ends here

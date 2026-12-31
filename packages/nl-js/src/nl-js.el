@@ -13,6 +13,7 @@
 
 (require 'nl-js-gen)
 (require 'nl-js-flat)
+(require 'nl-js-cache)
 (require 'nl-js-lib)
 (require 'nl-js-lib2)
 (require 'nl-js-lib3)
@@ -27,6 +28,12 @@
   "Byte-compile generated code.
 Off on NeLisp, whose compiler takes longer than most programs run.")
 
+(defvar nl-js-function-constructor t
+  "Whether scripts may make functions from strings.
+This covers `Function' and the constructors of generator and async
+functions.  A realm can also forbid it with the option
+:function-constructor nil.")
+
 (defvar nl-js-compile-engine t
   "Byte-compile the engine itself when the first realm is made.
 Needs `nl-js-byte-compile'.  Engine files loaded compiled are left alone.
@@ -38,7 +45,8 @@ four times as fast.")
     nl-js--number-proto nl-js--boolean-proto nl-js--symbol-proto nl-js--iterator-proto
     nl-js--global nl-js--error-protos nl-js--error-ctors nl-js--global-cells
     nl-js--array-values nl-js--microtasks nl-js--generator-proto nl-js--async-generator-proto
-    nl-js--promise-proto nl-js--regexp-proto nl-js--buffer-proto nl-js--typed-protos nl-js--clock)
+    nl-js--promise-proto nl-js--regexp-proto nl-js--buffer-proto nl-js--typed-protos nl-js--clock
+    nl-js--function-kinds nl-js--eval-forbidden)
   "Variables holding the state of a realm.")
 
 (cl-defstruct (nl-js-realm (:constructor nl-js--realm-new))
@@ -84,21 +92,26 @@ A plain NeLisp has `byte-compile' as an autoload with no library behind it."
   (and nl-js-byte-compile (fboundp 'byte-compile) (require 'bytecomp nil t)))
 
 (defun nl-js--compile-runtime ()
-  "Byte-compile the functions of the engine that were loaded from source."
-  (when (and nl-js-compile-engine (not nl-js--runtime-compiled) (nl-js--compiler-p))
-    (setq nl-js--runtime-compiled t)
-    (let ((byte-compile-warnings nil)
-          names)
-      (mapatoms (lambda (s)
-                  (when (and (string-prefix-p "nl-js--" (symbol-name s))
-                             (fboundp s)
-                             (let ((f (symbol-function s)))
-                               (and (not (symbolp f)) (not (eq (car-safe f) 'macro))
-                                    (not (byte-code-function-p f))
-                                    (not (subrp f)))))
-                    (push s names))))
-      (dolist (s names)
-        (condition-case nil (let ((inhibit-message t)) (byte-compile s)) (error nil))))))
+  "Make the engine run compiled, from the cache or by compiling it."
+  (unless nl-js--runtime-compiled
+    (cond
+     ((nl-js-cache-load) (setq nl-js--runtime-compiled 'cache))
+     ((and nl-js-compile-engine (nl-js--compiler-p))
+      (setq nl-js--runtime-compiled t)
+      (let ((byte-compile-warnings nil)
+            names)
+        (mapatoms (lambda (s)
+                    (when (and (string-prefix-p "nl-js--" (symbol-name s))
+                               (fboundp s)
+                               (let ((f (symbol-function s)))
+                                 (and (not (symbolp f)) (not (eq (car-safe f) 'macro))
+                                      (not (byte-code-function-p f))
+                                      (not (subrp f)))))
+                      (push s names))))
+        (dolist (s names)
+          (condition-case nil (let ((inhibit-message t)) (byte-compile s)) (error nil)))))
+     ;; Nothing to do, and no need to look again.
+     (t (setq nl-js--runtime-compiled 'no)))))
 
 (defun nl-js-make-realm (&rest options)
   "Create a realm.
@@ -122,7 +135,10 @@ to its source text)."
     (aset fp 6 (vector nil "" 0))
     (setf (nl-js-realm-values realm)
           (list op fp nil nil nil nil nil nil nil nil nil cells nil (list nil) nil nil nil nil nil nil
-                (plist-get options :clock)))
+                (plist-get options :clock)
+                nil
+                (and (plist-member options :function-constructor)
+                     (not (plist-get options :function-constructor)))))
     (nl-js--call-in
      realm
      (lambda ()
@@ -155,7 +171,9 @@ to its source text)."
          (nl-js--init-regexp g)
          (nl-js--init-typed g)
          (nl-js--init-intl)
-         (nl-js--init-reflect g))))
+         (nl-js--init-reflect g)
+         (nl-js--init-species)
+         (nl-js--init-function-kinds))))
     (nl-js--init-host realm (plist-get options :console))
     realm))
 
@@ -194,6 +212,72 @@ An uncaught exception signals `nl-js-uncaught' with (DESCRIPTION VALUE)."
               (lexical-binding t))
           (byte-compile form))
       (eval (nl-js--plain-form form) t))))
+
+;;;; Functions made from strings
+
+(defun nl-js--lone-function (source)
+  "The function node of SOURCE, which must hold one function and nothing else."
+  (let* ((tree (nl-js--parse source))
+         (body (cdr tree))
+         (statement (car body))
+         (node (and (null (cdr body)) (eq (car statement) 'expr) (cadr statement))))
+    (unless (eq (car node) 'fn)
+      (nl-js--syntax-error "Invalid function source"))
+    (cons tree node)))
+
+(defun nl-js--function-from-strings (prefix args)
+  "A function of the kind PREFIX declares, from the constructor's ARGS."
+  (when (or nl-js--eval-forbidden (not nl-js-function-constructor))
+    (nl-js--throw-error "EvalError" "%s" "Code generation from strings is disallowed"))
+  (let* ((strings (mapcar #'nl-js--to-string args))
+         (body (if strings (car (last strings)) ""))
+         (params (mapconcat #'identity (butlast strings) ",")))
+    (nl-js--check-length (+ (length body) (length params)))
+    ;; Each part must stand alone, so that none can close the function and
+    ;; add something of its own.
+    (nl-js--lone-function (concat "(" prefix " anonymous(" params "\n) {\n})"))
+    (nl-js--lone-function (concat "(" prefix " anonymous(\n) {\n" body "\n})"))
+    (let ((whole (nl-js--lone-function
+                  (concat "(" prefix " anonymous(" params "\n) {\n" body "\n})"))))
+      ;; The body does not see the name `anonymous'.
+      (plist-put (cadr (cdr whole)) :name nil)
+      (let ((f (funcall (nl-js--compile (car whole)) nil)))
+        (nl-js--define f "name" "anonymous" nil nil t)
+        f))))
+
+(defun nl-js--function-kind (name prefix proto)
+  "The constructor NAME of the functions PREFIX declares, with PROTO."
+  (let* ((make (lambda (args) (nl-js--function-from-strings prefix args)))
+         (c (nl-js--closure (lambda (_this &rest args) (funcall make args)) name 1)))
+    (aset (aref c 6) 0 (cons 'native (lambda (nt &rest args)
+                                       (let ((f (funcall make args)))
+                                         (unless (eq nt c)
+                                           (aset f 2 (nl-js--proto-for nt proto)))
+                                         f))))
+    (nl-js--define c "prototype" proto nil nil nil)
+    (nl-js--define proto "constructor" c nil nil t)
+    c))
+
+(defun nl-js--init-function-kinds ()
+  "Give `Function' and its three relatives their constructors."
+  (let ((function (nl-js--function-kind "Function" "function" nl-js--function-proto))
+        kinds)
+    (set (nl-js--global-cell "Function") function)
+    ;; `constructor' of Function.prototype is writable, unlike the others.
+    (nl-js--define nl-js--function-proto "constructor" function t nil t)
+    (dolist (spec `(("GeneratorFunction" "function*" ,nl-js--generator-proto)
+                    ("AsyncFunction" "async function" nil)
+                    ("AsyncGeneratorFunction" "async function*" ,nl-js--async-generator-proto)))
+      (pcase-let ((`(,name ,prefix ,made) spec))
+        (let* ((proto (nl-js--make nl-js--function-proto 'Object))
+               (c (nl-js--function-kind name prefix proto)))
+          (aset c 2 function)
+          (nl-js--define proto nl-js--sym-to-string-tag name nil nil t)
+          (when made
+            (nl-js--define proto "prototype" made nil nil t)
+            (nl-js--define made "constructor" proto nil nil t))
+          (push proto kinds))))
+    (setq nl-js--function-kinds (apply #'vector (nreverse kinds)))))
 
 (defun nl-js-run (realm source)
   "Run SOURCE, a script, in REALM; return the value of its last expression."
