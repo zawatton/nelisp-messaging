@@ -375,5 +375,25 @@ for (const t of ['mousedown','mouseup','click','dblclick','wheel'])
                      "mouseup 2 undefined undefined" "click 2 undefined undefined"
                      "dblclick 2 undefined undefined" "wheel 0 100 30" "wheel 0 -100 0")))))
 
+(ert-deftest nl-canvas-host-library-needs ()
+  "What public canvas libraries asked of nl-js and the host."
+  (nl-canvas-host-test--open
+   "<canvas id=\"c\" data-x=\"1\"></canvas><script>
+var p = new Proxy({}, { ownKeys: () => ['x', 'y'],
+  getOwnPropertyDescriptor: () => ({ value: 1, enumerable: true, configurable: true }) });
+console.log(Object.keys(p).join(), JSON.stringify(Object.keys(p)), p.propertyIsEnumerable('x'));
+console.log(new Intl.NumberFormat('en-US').format(1234567.891));
+console.log(document.readyState, c.hasAttribute('data-x'), c.ownerDocument === document);
+c.removeAttribute('data-x'); console.log(c.hasAttribute('data-x'), document.hasFocus());
+console.log(document.createElementNS('http://www.w3.org/1999/xhtml', 'canvas').tagName, screen.width);
+document.addEventListener('DOMContentLoaded', () => console.log(document.readyState));
+window.onload = () => console.log(document.readyState);
+console.log(/\\p{Emoji_Presentation}/u.test('\\u{1F600}'), /\\p{Extended_Pictographic}/u.test('a'));
+</script>")
+  (should-not nl-canvas-host-test--errors)
+  (should (equal (nl-canvas-host-test--lines)
+                 '("x,y [\"x\",\"y\"] true" "1,234,567.891" "loading true true"
+                   "false true" "CANVAS 40" "true false" "interactive" "complete"))))
+
 (provide 'nl-canvas-host-test)
 ;;; nl-canvas-host-test.el ends here

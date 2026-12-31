@@ -35,6 +35,13 @@ globals that scripts declare or assign.
   text) against Chrome through playwright, with a fixed clock and seed;
   =NL_IMPL=nelisp= draws with NeLisp, =NL_TAMPER=1= must fail.
 
+- Public libraries, unchanged: =test/libs/fetch.sh DIR= fetches them by
+  version and SHA-256 and makes pages that
+  =NL_PROGRAMS=DIR tools/canvas-host-compare.sh= compares with Chromium:
+  Chart.js 4.4.9, Konva 9.3.20, Fabric.js 6.7.1 and PixiJS (legacy, canvas
+  renderer) 7.4.3 (MIT), p5.js 1.11.10 (2D, LGPL-2.1).  Loading one takes
+  tens of seconds.  Phaser 3 runs out of the step or time limit while it loads.
+
 * Missing
 CSS layout, HTML other than what canvas pages use, audio, video, network,
 workers, WebGL 2.

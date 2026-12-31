@@ -205,14 +205,40 @@ An uncaught exception signals `nl-js-uncaught' with (DESCRIPTION VALUE)."
        (excessive-lisp-nesting
         (signal 'nl-js-uncaught (list "RangeError: Maximum call stack size exceeded" :undefined)))))))
 
+(defconst nl-js--max-compiled-conses 150000
+  "Largest compiled form, in conses, that is worth byte compiling.
+Minified libraries are beyond it: the compiler takes a minute on them and
+mostly fails on the size of their byte code.")
+
+(defun nl-js--small-p (form)
+  "Non-nil when FORM has at most `nl-js--max-compiled-conses' conses."
+  (let ((left nl-js--max-compiled-conses)
+        (rest (list form))
+        x)
+    (while (and rest (>= left 0))
+      (setq x (pop rest))
+      (while (and (consp x) (>= left 0))
+        (setq left (1- left))
+        (when (consp (car x))
+          (push (car x) rest))
+        (setq x (cdr x))))
+    (>= left 0)))
+
 (defun nl-js--compile (tree &optional module)
   (let ((form (nl-js--compile-program (nl-js--early tree) module)))
-    (if (nl-js--compiler-p)
-        (let ((byte-compile-warnings nil)
-              ;; The host may call from dynamically bound code.
-              (lexical-binding t))
-          (byte-compile form))
-      (eval (nl-js--plain-form form) t))))
+    (or (and (nl-js--compiler-p)
+             (nl-js--small-p form)
+             (let* ((byte-compile-warnings nil)
+                    (inhibit-message t)
+                    ;; The host may call from dynamically bound code.
+                    (lexical-binding t)
+                    ;; A script too large for byte code, as a minified
+                    ;; library can be, gives an error or no function.
+                    (compiled (condition-case nil
+                                  (byte-compile (copy-tree form))
+                                (error nil))))
+               (and (functionp compiled) compiled)))
+        (eval (nl-js--plain-form form) t))))
 
 ;;;; Functions made from strings
 

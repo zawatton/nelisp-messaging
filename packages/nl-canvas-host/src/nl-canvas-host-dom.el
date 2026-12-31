@@ -400,6 +400,10 @@ prevented the default action."
      element "classList"
      (lambda (this) (nl-canvas-host-dom--lazy-object this 'classes #'nl-canvas-host-dom--class-list)))
     (nl-canvas-host--accessor
+     element "ownerDocument"
+     (lambda (_) (nl-canvas-host-node-object
+                  (nl-canvas-host-document nl-canvas-host--current))))
+    (nl-canvas-host--accessor
      element "parentNode"
      (lambda (this) (let ((p (nl-canvas-host-node-parent (nl-canvas-host-dom--node this))))
                       (if p (nl-canvas-host-node-object p) :null))))
@@ -482,6 +486,20 @@ prevented the default action."
        (let ((v (nl-canvas-host-dom-attribute (nl-canvas-host-dom--node this)
                                               (downcase (nl-canvas-host--str name)))))
          (if v (nl-canvas-host--js-string v) :null))))
+    (nl-canvas-host--method
+     element "hasAttribute"
+     (lambda (this &optional name &rest _)
+       (and (nl-canvas-host-dom-attribute (nl-canvas-host-dom--node this)
+                                          (downcase (nl-canvas-host--str name)))
+            t)))
+    (nl-canvas-host--method
+     element "removeAttribute"
+     (lambda (this &optional name &rest _)
+       (let ((node (nl-canvas-host-dom--node this))
+             (n (downcase (nl-canvas-host--str name))))
+         (setf (nl-canvas-host-node-attrs node)
+               (assoc-delete-all n (nl-canvas-host-node-attrs node))))
+       :undefined))
     (nl-canvas-host--method
      element "getBoundingClientRect"
      (lambda (this &rest _) (nl-canvas-host-dom--rect (nl-canvas-host-dom--node this))))
@@ -748,6 +766,12 @@ prevented the default action."
         (nl-canvas-host-dom-create nl-canvas-host--current
                                    (downcase (nl-canvas-host--str tag))))))
     (nl-canvas-host--method
+     proto "createElementNS"
+     (lambda (_this &optional _namespace tag &rest _)
+       (nl-canvas-host-node-object
+        (nl-canvas-host-dom-create nl-canvas-host--current
+                                   (downcase (nl-canvas-host--str tag))))))
+    (nl-canvas-host--method
      proto "createTextNode"
      (lambda (_this &optional text &rest _)
        (let ((n (nl-canvas-host-dom-create nl-canvas-host--current "#text")))
@@ -771,7 +795,9 @@ prevented the default action."
     (nl-canvas-host--accessor proto "body" (lambda (_) (nl-canvas-host-node-object body)))
     (nl-canvas-host--accessor proto "head" (lambda (_) (nl-canvas-host-node-object head)))
     (nl-canvas-host--accessor proto "documentElement" (lambda (_) (nl-canvas-host-node-object html)))
-    (nl-canvas-host--accessor proto "readyState" (lambda (_) "complete"))
+    (nl-canvas-host--accessor
+     proto "readyState" (lambda (_) (nl-canvas-host-ready-state nl-canvas-host--current)))
+    (nl-canvas-host--method proto "hasFocus" (lambda (&rest _) t))
     (nl-canvas-host--accessor proto "hidden" (lambda (_) nil))
     (nl-canvas-host--accessor proto "visibilityState" (lambda (_) "visible"))
     (nl-canvas-host--accessor
@@ -811,6 +837,12 @@ prevented the default action."
     (set (nl-js--global-cell "innerWidth") (nl-canvas-host-window-width host))
     (set (nl-js--global-cell "innerHeight") (nl-canvas-host-window-height host))
     (set (nl-js--global-cell "devicePixelRatio") 1)
+    (let ((width (nl-canvas-host-window-width host))
+          (height (nl-canvas-host-window-height host)))
+      (set (nl-js--global-cell "screen")
+           (nl-canvas-host--plain "width" width "height" height
+                                  "availWidth" width "availHeight" height
+                                  "colorDepth" 24 "pixelDepth" 24)))
     (set (nl-js--global-cell "scrollX") 0)
     (set (nl-js--global-cell "scrollY") 0)
     (nl-canvas-host--function

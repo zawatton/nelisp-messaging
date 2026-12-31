@@ -7,6 +7,7 @@ const { chromium } = require('playwright');
 
 const root = process.argv[2], wanted = process.argv.slice(3);
 const pkg = path.join(root, 'packages', 'nl-canvas-host');
+const programs = process.env.NL_PROGRAMS || path.join(pkg, 'test', 'programs');
 const impl = process.env.NL_IMPL || 'emacs';
 const font = process.env.NL_FONT || '/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf';
 const bold = font.replace(/\.ttf$/, '-Bold.ttf');
@@ -81,8 +82,11 @@ function plan(file) {
 
 async function reference(browser, file, p, out) {
   const source = fs.readFileSync(file, 'utf8');
-  const scripts = [...source.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m => m[1]);
-  const body = source.slice(source.indexOf('<body')).replace(/<script>[\s\S]*?<\/script>/g, '')
+  const tag = /<script(?:\s+src="([^"]*)")?>([\s\S]*?)<\/script>/g;
+  // A script of a file beside the page is put inline.
+  const scripts = [...source.matchAll(tag)]
+    .map(m => m[1] ? fs.readFileSync(path.resolve(path.dirname(file), m[1]), 'utf8') : m[2]);
+  const body = source.slice(source.indexOf('<body')).replace(tag, '')
     .replace(/<\/?body[^>]*>/g, '');
   const faces = [[font, 'normal'], [bold, 'bold']].map(([f, w]) =>
     `@font-face{font-family:NL;font-weight:${w};src:url(data:font/ttf;base64,${fs.readFileSync(f).toString('base64')})}`).join('');
@@ -190,14 +194,14 @@ function compare(a, b, edge) {
 (async () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'nlch-'));
   const look = process.env.NL_LOOK || tmp;
-  const names = fs.readdirSync(path.join(pkg, 'test', 'programs')).filter(f => f.endsWith('.html'))
+  const names = fs.readdirSync(programs).filter(f => f.endsWith('.html'))
     .map(f => f.slice(0, -5)).filter(n => !wanted.length || wanted.includes(n));
   if (!names.length) { console.log('no such program'); process.exit(1); }
   const browser = await chromium.launch({ args: ['--font-render-hinting=none', '--disable-gpu',
     '--disable-accelerated-2d-canvas', '--enable-unsafe-swiftshader', '--use-angle=swiftshader'] });
   const jobs = [];
   for (const name of names) {
-    const file = path.join(pkg, 'test', 'programs', name + '.html'), p = plan(file);
+    const file = path.join(programs, name + '.html'), p = plan(file);
     await reference(browser, file, p, i => path.join(look, `${name}-${i}-chrome.png`));
     jobs.push({ name, file, p });
   }
@@ -207,7 +211,7 @@ function compare(a, b, edge) {
     `(${q(name)} ${q(file)} (${p.times.join(' ')}) (${p.events.map(e =>
       `(${e[0]} ${e[1]} ${e.slice(2).map(x => typeof x === 'string' ? q(x) : x).join(' ')})`).join(' ')}))`).join('\n') + ')';
   fs.writeFileSync(path.join(tmp, 'plan.eld'), lisp);
-  const src = ['nl-js', 'nl-canvas', 'nl-image', 'nl-glsl', 'nl-webgl', 'nl-canvas-host'].flatMap(n => ['-L', path.join(root, 'packages', n, 'src')]);
+  const src = ['nl-js', 'nl-jsregexp', 'nl-canvas', 'nl-image', 'nl-glsl', 'nl-webgl', 'nl-canvas-host'].flatMap(n => ['-L', path.join(root, 'packages', n, 'src')]);
   const nelisp = impl === 'nelisp';
   const extra = nelisp && process.env.NELISP_COMPAT ? ['-L', process.env.NELISP_COMPAT] : [];
   const env = Object.assign({}, process.env, { NL_SEED: String(SEED), NL_EPOCH: String(EPOCH), NL_FONT: font });

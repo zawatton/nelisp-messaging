@@ -376,7 +376,7 @@
   "Raw own property of object O for KEY, or `nl-js--absent'."
   (let ((class (aref o 3)) i)
     (cond
-     ((eq class 'Proxy) (nl-js--own (aref (aref o 6) 3) key))
+     ((eq class 'Proxy) (nl-js--proxy-own o key))
      ((and (eq class 'Array) (setq i (nl-js--index key)))
       (if (< i (aref o 8))
           (let ((v (aref (aref o 6) i))) (if (eq v nl-js--hole) nl-js--absent v))

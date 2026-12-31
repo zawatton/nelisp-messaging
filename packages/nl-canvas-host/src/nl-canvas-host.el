@@ -288,7 +288,9 @@ Signal `nl-canvas-host-error' when it cannot be read."
           (when onload
             (nl-canvas-host--run-script host onload 'classic))))
       (nl-canvas-host--running host
+        (setf (nl-canvas-host-ready-state host) "interactive")
         (nl-canvas-host-dom-dispatch host (nl-canvas-host-document host) "DOMContentLoaded" nil nil t)
+        (setf (nl-canvas-host-ready-state host) "complete")
         (nl-canvas-host-dom-dispatch host nil "load")))
       host)))
 
