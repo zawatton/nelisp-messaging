@@ -17,7 +17,7 @@ nelisp=${NELISP:-nelisp}
 emacs=${EMACS:-emacs}
 mode=${1:-compare}
 [ "$#" -gt 0 ] && shift
-[ "$#" -gt 0 ] || set -- jpeg
+[ "$#" -gt 0 ] || set -- jpeg gif webp svg
 runtimes=${NL_IMAGE_RUNTIMES:-nelisp emacs}
 seed=${NL_IMAGE_SEED:-1}
 paths="-L $root/packages/nl-image/src -L $root/packages/nl-canvas/src -L $test"

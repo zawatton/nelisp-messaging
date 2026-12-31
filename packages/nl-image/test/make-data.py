@@ -74,6 +74,35 @@ def cases():
                                  duration=[30, 60, 90], loop=4, lossless=True)
 
 
+SVG = """<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
+ width="80" height="60" viewBox="0 0 40 30">
+<style>.hot{fill:#c00} #tri{fill:rgb(0,128,0)}</style>
+<defs><linearGradient id="g" x1="0" x2="1" y1="0" y2="0"><stop offset="0" stop-color="blue"/>
+<stop offset="1" stop-color="white"/></linearGradient>
+<radialGradient id="r"><stop offset="0" stop-color="black"/><stop offset="1" stop-color="orange"/></radialGradient>
+<clipPath id="c"><circle cx="31" cy="21" r="7"/></clipPath><rect id="sq" width="6" height="6"/></defs>
+<rect class="hot" x="1" y="1" width="10" height="8"/>
+<rect x="13" y="1" width="26" height="8" fill="url(#g)"/>
+<path id="tri" d="M2 28 L12 12 L22 28 Z" stroke="navy" stroke-width="2"/>
+<g clip-path="url(#c)"><rect x="20" y="10" width="20" height="20" fill="url(#r)"/></g>
+<g transform="translate(14 11)" opacity="0.5" fill="purple"><use xlink:href="#sq"/><use href="#sq" x="3" y="3"/></g>
+<ellipse cx="7" cy="13" rx="5" ry="2.5" style="fill:gold;fill-opacity:.6"/>
+</svg>"""
+
+
+def svg_samples(data):
+    """Pixels of rsvg-convert where the neighbourhood is nearly flat."""
+    png = compare.run("rsvg-convert", stdin=data)
+    im = Image.open(io.BytesIO(png)).convert("RGBA")
+    out = []
+    for y in range(2, im.height - 2, 3):
+        for x in range(2, im.width - 2, 3):
+            around = [im.getpixel((x + i, y + j)) for i in (-1, 0, 1) for j in (-1, 0, 1)]
+            if all(max(c) - min(c) <= 12 for c in zip(*around)):
+                out.append((x, y) + im.getpixel((x, y)))
+    return im.size, out
+
+
 def main():
     lines = [";;; nl-image-data.el --- Test pictures, written by make-data.py  -*- lexical-binding: t; -*-",
              "", ";; SPDX-License-Identifier: GPL-3.0-or-later", "", ";;; Code:", "",
@@ -87,6 +116,13 @@ def main():
         for delay, rgba in frames:
             lines.append('     (%d . "%s")' % (delay, hashlib.sha256(rgba).hexdigest()))
         lines.append("     )")
+    lines += ["    ))", "",
+              ";; (WIDTH HEIGHT DOCUMENT (X Y R G B A)...) with pixels of rsvg-convert.",
+              "(defconst nl-image-data-svg", "  '("]
+    size, samples = svg_samples(SVG.encode())
+    lines.append('    %d %d "%s"' % (size[0], size[1], SVG.replace("\\", "\\\\").replace('"', '\\"')))
+    lines += ["    " + " ".join("(%d %d %d %d %d %d)" % s for s in samples[i:i + 4])
+              for i in range(0, len(samples), 4)]
     lines += ["    ))", "", "(provide 'nl-image-data)", ";;; nl-image-data.el ends here", ""]
     open("nl-image-data.el", "w").write("\n".join(lines))
 

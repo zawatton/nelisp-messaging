@@ -287,21 +287,194 @@ def gen_webp(rng, out):
             os.remove(os.path.join(out, x))
 
 
-GENERATORS = {"jpeg": gen_jpeg, "gif": gen_gif, "webp": gen_webp}
+def color(rng):
+    return rng.choice(["red", "navy", "gold", "teal", "black", "#3a7", "#c04080", "rgb(40,90,200)",
+                       "#%06x" % rng.randrange(1 << 24), "currentColor"])
+
+
+def paint(rng, grads):
+    r = rng.random()
+    if r < 0.15:
+        return "none"
+    if r < 0.4 and grads:
+        return "url(#%s)" % rng.choice(grads)
+    return color(rng)
+
+
+def shape(rng, w, h, attrs):
+    x, y = rng.randrange(w), rng.randrange(h)
+    a, b = rng.randrange(5, w // 2 + 6), rng.randrange(5, h // 2 + 6)
+    kind = rng.randrange(8)
+    if kind == 0:
+        rx = rng.choice(['', ' rx="4"', ' rx="9" ry="5"'])
+        return '<rect x="%d" y="%d" width="%d" height="%d"%s %s/>' % (x - a // 2, y - b // 2, a, b, rx, attrs)
+    if kind == 1:
+        return '<circle cx="%d" cy="%d" r="%d" %s/>' % (x, y, a // 2 + 2, attrs)
+    if kind == 2:
+        return '<ellipse cx="%d" cy="%d" rx="%d" ry="%d" %s/>' % (x, y, a, b // 2 + 2, attrs)
+    if kind == 3:
+        return '<line x1="%d" y1="%d" x2="%d" y2="%d" %s/>' % (x, y, x + a, y + b, attrs)
+    pts = " ".join("%d,%d" % (rng.randrange(w), rng.randrange(h)) for _ in range(rng.randrange(3, 7)))
+    if kind == 4:
+        return '<%s points="%s" %s/>' % (rng.choice(["polyline", "polygon"]), pts, attrs)
+    d = "M%d %d" % (x, y)
+    for _ in range(rng.randrange(2, 7)):
+        n = lambda k: " ".join(str(rng.randrange(-w // 3, w // 3)) for _ in range(k))
+        c = rng.choice("lhvcsqtazm")
+        if c == "a":
+            d += " a%d %d %d %d %d %s" % (a, b, rng.randrange(360), rng.randrange(2), rng.randrange(2), n(2))
+        elif c == "z":
+            d += "z"
+        else:
+            d += " %s%s" % (c, n({"l": 2, "h": 1, "v": 1, "c": 6, "s": 4, "q": 4, "t": 2, "m": 2}[c]))
+    return '<path d="%s" %s/>' % (d, attrs)
+
+
+def style_attrs(rng, grads):
+    out = 'fill="%s"' % paint(rng, grads)
+    if rng.random() < 0.6:
+        out += ' stroke="%s" stroke-width="%s"' % (paint(rng, grads), rng.choice(["0.5", "1", "2.5", "6"]))
+        if rng.random() < 0.4:
+            out += ' stroke-linecap="%s"' % rng.choice(["round", "square", "butt"])
+        if rng.random() < 0.4:
+            out += ' stroke-linejoin="%s"' % rng.choice(["round", "bevel", "miter"])
+        if rng.random() < 0.25:
+            out += ' stroke-dasharray="%s"' % rng.choice(["4", "6 2", "8,3,2", "5 5 1"])
+    if rng.random() < 0.3:
+        out += ' fill-opacity="%.2f"' % rng.random()
+    if rng.random() < 0.2:
+        out += ' stroke-opacity="%.2f"' % rng.random()
+    if rng.random() < 0.2:
+        out += ' fill-rule="evenodd"'
+    if rng.random() < 0.15:
+        out += ' opacity="%.2f"' % rng.random()
+    return out
+
+
+def transform(rng, w, h):
+    return rng.choice(['translate(%d,%d)' % (rng.randrange(-10, 20), rng.randrange(-10, 20)),
+                       'rotate(%d %d %d)' % (rng.randrange(360), w // 2, h // 2),
+                       'scale(%.2f,%.2f)' % (rng.uniform(.5, 1.5), rng.uniform(.5, 1.5)),
+                       'skewX(%d)' % rng.randrange(-30, 30), 'skewY(%d)' % rng.randrange(-20, 20),
+                       'matrix(0.9 0.2 -0.3 1.1 5 -3)', 'translate(10 5) rotate(20) scale(0.8)'])
+
+
+def gradient(rng, name, w, h):
+    stops = "".join('<stop offset="%d%%" stop-color="%s"%s/>'
+                    % (o, color(rng), ' stop-opacity="0.5"' if rng.random() < 0.2 else "")
+                    for o in sorted(rng.sample(range(101), rng.randrange(2, 5))))
+    extra = ""
+    if rng.random() < 0.3:
+        extra = ' gradientTransform="rotate(%d)"' % rng.randrange(-60, 60)
+    if rng.random() < 0.5:
+        if rng.random() < 0.5:
+            geo = 'x1="0" y1="0" x2="%d%%" y2="%d%%"' % (rng.randrange(20, 101), rng.randrange(101))
+        else:
+            geo = 'gradientUnits="userSpaceOnUse" x1="%d" y1="0" x2="%d" y2="%d"' % (w // 4, w, h)
+        return '<linearGradient id="%s" %s%s>%s</linearGradient>' % (name, geo, extra, stops)
+    if rng.random() < 0.5:
+        geo = 'cx="%d%%" cy="%d%%" r="%d%%"' % (rng.randrange(30, 70), rng.randrange(30, 70), rng.randrange(30, 90))
+    else:
+        geo = 'gradientUnits="userSpaceOnUse" cx="%d" cy="%d" r="%d"' % (w // 2, h // 2, w // 2)
+    return '<radialGradient id="%s" %s%s>%s</radialGradient>' % (name, geo, extra, stops)
+
+
+def scene(rng):
+    w, h = rng.randrange(60, 140), rng.randrange(50, 110)
+    grads = ["g%d" % i for i in range(rng.randrange(0, 3))]
+    defs = "".join(gradient(rng, g, w, h) for g in grads)
+    # librsvg joins the children of a clip path into one path, where SVG asks
+    # for their union, so the two children here never overlap.
+    second = rng.choice(['<rect x="0" y="0" width="%d" height="%d"/>' % (w // 8, h),
+                         '<polygon points="0,0 %d,0 0,%d"/>' % (w // 6, h // 2), ""])
+    defs += '<clipPath id="clip"><circle cx="%d" cy="%d" r="%d"/>%s</clipPath>' % (
+        w // 2, h // 2, h // 3 + 3, second)
+    defs += '<symbol id="sym" viewBox="0 0 %d %d">%s</symbol>' % (w, h, shape(rng, w, h, 'fill="teal"'))
+    body = []
+    if rng.random() < 0.3:
+        body.append('<style>.a{fill:%s;stroke:#222} rect{stroke-width:2} #one{fill:%s}</style>'
+                    % (color(rng), color(rng)))
+    for i in range(rng.randrange(3, 9)):
+        r = rng.random()
+        if r < 0.55:
+            extra = ""
+            if rng.random() < 0.25:
+                extra = ' transform="%s"' % transform(rng, w, h)
+            if rng.random() < 0.1:
+                extra += ' class="a"'
+            body.append(shape(rng, w, h, style_attrs(rng, grads) + extra))
+        elif r < 0.75:
+            extra = ' transform="%s"' % transform(rng, w, h) if rng.random() < 0.5 else ""
+            if rng.random() < 0.4:
+                extra += ' opacity="%.2f"' % rng.random()
+            if rng.random() < 0.4:
+                extra += ' clip-path="url(#clip)"'
+            body.append('<g style="color:%s;%s"%s>%s%s</g>' % (
+                rng.choice(["purple", "olive"]), "stroke:#000" if rng.random() < 0.3 else "", extra,
+                shape(rng, w, h, style_attrs(rng, grads)), shape(rng, w, h, "")))
+        elif r < 0.85:
+            body.append('<use href="#sym" x="%d" y="%d" width="%d" height="%d"/>' % (
+                rng.randrange(w // 2), rng.randrange(h // 2), w // 2, h // 2))
+        elif r < 0.93:
+            body.append('<svg x="%d" y="%d" width="%d" height="%d" viewBox="0 0 50 50" '
+                        'preserveAspectRatio="%s">%s</svg>' % (
+                            rng.randrange(w // 2), rng.randrange(h // 2), w // 2, h // 2,
+                            rng.choice(["xMidYMid meet", "xMinYMax slice", "none", "xMaxYMin meet"]),
+                            shape(rng, 50, 50, style_attrs(rng, grads))))
+        else:
+            body.append(shape(rng, w, h, 'id="one" clip-path="url(#clip)"'))
+    box = ' viewBox="0 0 %d %d"' % (w, h)
+    scale = rng.choice([1, 1, 1.5, 2])
+    return ('<svg xmlns="http://www.w3.org/2000/svg" width="%d" height="%d"%s><defs>%s</defs>%s</svg>'
+            % (w * scale, h * scale, box, defs, "".join(body)))
+
+
+def gen_svg(rng, out):
+    documents = [scene(rng) for _ in range(120)]
+    # Text, with one font file for both renderers.
+    for i in range(6):
+        documents.append(
+            '<svg xmlns="http://www.w3.org/2000/svg" width="220" height="80" font-family="DejaVu Sans">'
+            '<text x="%d" y="30" font-size="%d">Sales 2024 (%%)</text>'
+            '<text x="110" y="70" font-size="14" text-anchor="%s" fill="navy">Axis <tspan fill="red">%d</tspan></text>'
+            '</svg>' % (rng.randrange(20), rng.randrange(12, 24), ["start", "middle", "end"][i % 3],
+                        rng.randrange(1000)))
+    for n, text in enumerate(documents):
+        path = os.path.join(out, "%03d.svg" % n)
+        open(path, "w").write(text)
+        png = run("rsvg-convert", path)
+        write_frames(path[:-4] + ".exp", [(Image.open(io.BytesIO(png)), 0)])
+
+
+def close_enough(a, b):
+    """Antialiasing differs between renderers, so compare premultiplied pixels."""
+    def premultiply(x):
+        return np.concatenate([x[:, :, :3] * x[:, :, 3:] // 255, x[:, :, 3:]], -1)
+    d = np.abs(premultiply(a) - premultiply(b)).max(-1)
+    return float(d.mean()), float((d > 48).mean())
+
+
+GENERATORS = {"jpeg": gen_jpeg, "gif": gen_gif, "webp": gen_webp, "svg": gen_svg}
 # Largest allowed difference per channel.
 TOLERANCE = {"jpeg": 1, "gif": 0, "webp": 0}
+# For SVG: largest mean difference and largest share of pixels off by more than 48.
+SVG_MEAN, SVG_SHARE = 2.5, 0.012
 
 
 def check(directory, fmt):
     tamper = os.environ.get("NL_TAMPER")
     total = bad = worst = 0
+    worst_mean = worst_share = 0.0
     names = sorted(x for x in os.listdir(directory) if x.endswith(".exp"))
     for name in names:
         total += 1
         stem = os.path.join(directory, name[:-4])
         expected = read_frames(stem + ".exp")
         if tamper and total == 1:
-            expected[0][0][0, 0] ^= 128
+            if fmt == "svg":
+                expected[0][0][:] = 255 - expected[0][0]
+            else:
+                expected[0][0][0, 0] ^= 128
         try:
             got = read_frames(stem + ".out")
         except OSError:
@@ -312,6 +485,13 @@ def check(directory, fmt):
                 if a.shape != b.shape or da != db:
                     ok = False
                     break
+                if fmt == "svg":
+                    mean, share = close_enough(a, b)
+                    worst_mean, worst_share = max(worst_mean, mean), max(worst_share, share)
+                    if mean > SVG_MEAN or share > SVG_SHARE:
+                        ok = False
+                        print("  %s: mean %.2f, share %.4f" % (name[:-4], mean, share))
+                    continue
                 d = np.abs(a - b)
                 # The colour of a transparent pixel does not matter.
                 d[(a[:, :, 3] == 0) & (b[:, :, 3] == 0)] = 0
@@ -322,6 +502,10 @@ def check(directory, fmt):
             bad += 1
             if bad <= 5:
                 print("  differs: %s (%d/%d frames)" % (name[:-4], len(got), len(expected)))
+    if fmt == "svg":
+        print("compare svg: %d files, %d wrong, largest mean %.2f, largest share %.4f"
+              % (total, bad, worst_mean, worst_share))
+        return 1 if bad or not total else 0
     print("compare %s: %d files, %d wrong, largest difference %d" % (fmt, total, bad, worst))
     return 1 if bad or not total else 0
 

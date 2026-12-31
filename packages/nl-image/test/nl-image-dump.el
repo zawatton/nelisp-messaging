@@ -46,6 +46,12 @@
 (require 'nl-image-webp nil t)
 (require 'nl-image-svg nil t)
 (nl-image-compile)
+(when (fboundp 'nl-canvas-compile)
+  (nl-canvas-compile))
+(defvar nl-image-svg-fonts)
+(let ((font "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"))
+  (when (file-exists-p font)
+    (setq nl-image-svg-fonts (list font))))
 
 (with-temp-buffer
   (insert-file-contents (getenv "NL_IMAGE_LIST"))

@@ -76,6 +76,57 @@
   (should (= (nl-image-loop-count (nl-image-test--bytes 'webp-animation)) 4))
   (should (eq (nl-image-test--code (nl-image-test--bytes 'webp-lossy) :max-pixels 100) 'limit)))
 
+(ert-deftest nl-image-svg-pixels ()
+  (pcase-let ((`(,width ,height ,text . ,samples) nl-image-data-svg))
+    (let* ((bytes (encode-coding-string text 'utf-8))
+           (p (nl-image-decode bytes))
+           (data (nl-image-picture-data p))
+           (wrong 0))
+      (should (equal (nl-image-size bytes) (cons width height)))
+      (should (= (nl-image-picture-width p) width))
+      (should (> (length samples) 100))
+      (dolist (s samples)
+        (let ((at (* 4 (+ (* (nth 1 s) width) (nth 0 s)))))
+          ;; A transparent pixel has no colour.
+          (dotimes (k 4)
+            (when (and (> (abs (- (aref data (+ at k)) (nth (+ 2 k) s))) 6)
+                       (or (= k 3) (> (nth 5 s) 0)))
+              (setq wrong (1+ wrong))))))
+      (should (= wrong 0)))))
+
+(defun nl-image-test--svg (body &rest limits)
+  "Return the error code of an SVG of BODY, or nil when it is drawn."
+  (apply #'nl-image-test--code
+         (encode-coding-string
+          (concat "<svg xmlns='http://www.w3.org/2000/svg' width='8' height='8'>" body "</svg>")
+          'utf-8)
+         limits))
+
+(ert-deftest nl-image-svg-refusals ()
+  (should-not (nl-image-test--svg "<rect width='4' height='4'/>"))
+  (should-not (nl-image-test--svg "<a href='https://example.org/'><rect width='4' height='4'/></a>"))
+  (dolist (body '("<script>x()</script>"
+                  "<rect onload='x()' width='4' height='4'/>"
+                  "<use href='other.svg#a'/>"
+                  "<image href='https://example.org/a.png'/>"
+                  "<rect fill='url(https://example.org/g)' width='4' height='4'/>"
+                  "<style>@import url(x.css);</style>"
+                  "<text>&nbsp;</text>"))
+    (should (eq (nl-image-test--svg body) 'unsupported)))
+  (should (eq (nl-image-test--code "<!DOCTYPE svg [<!ENTITY a 'b'>]><svg/>") 'unsupported))
+  (should (eq (nl-image-test--code "<svg width='100000' height='100000'/>") 'limit)))
+
+(ert-deftest nl-image-svg-bombs ()
+  ;; Ten uses of ten uses of ... must hit a limit, not run for ever.
+  (let ((body "<defs><g id='a0'><rect width='1' height='1'/></g>"))
+    (dotimes (i 8)
+      (setq body (concat body (format "<g id='a%d'>" (1+ i))
+                         (mapconcat #'identity (make-list 10 (format "<use href='#a%d'/>" i)) "")
+                         "</g>")))
+    (should (eq (nl-image-test--svg (concat body "</defs><use href='#a8'/>")) 'limit)))
+  (should (eq (nl-image-test--svg "<g id='s'><use href='#s'/></g>") 'limit))
+  (should (eq (nl-image-test--svg (apply #'concat (make-list 200 "<g>"))) 'limit)))
+
 (ert-deftest nl-image-type-of-bytes ()
   (should (eq (nl-image-type (nl-image-test--bytes 'jpeg-420)) 'jpeg))
   (should (eq (nl-image-type "GIF89a......") 'gif))
