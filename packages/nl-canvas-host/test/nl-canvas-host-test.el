@@ -395,5 +395,78 @@ console.log(/\\p{Emoji_Presentation}/u.test('\\u{1F600}'), /\\p{Extended_Pictogr
                  '("x,y [\"x\",\"y\"] true" "1,234,567.891" "loading true true"
                    "false true" "CANVAS 40" "true false" "interactive" "complete"))))
 
+(defun nl-canvas-host-test--tree (files function)
+  "Call FUNCTION with a page directory holding FILES, a list of (NAME . TEXT).
+A secret module lies beside the directory."
+  (let* ((top (file-name-as-directory (make-temp-file "nl-host" t)))
+         (page (concat top "page/")))
+    (unwind-protect
+        (progn
+          (make-directory (concat page "js/lib") t)
+          (write-region "export default 'SECRET';" nil (concat top "secret.js") nil 'silent)
+          (dolist (f files)
+            (write-region (cdr f) nil (concat page (car f)) nil 'silent))
+          (funcall function page top))
+      (delete-directory top t))))
+
+(ert-deftest nl-canvas-host-scripts ()
+  "Order and `readyState' of scripts, and relative imports, as in Chromium."
+  (nl-canvas-host-test--tree
+   '(("index.html" . "<html><head><script src=\"js/defer.js\" defer></script>
+<script type=\"module\" src=\"js/main.js\"></script><script src=\"js/first.js\"></script>
+</head><body><script type=\"module\">import { n } from './js/lib/count.js';
+console.log('inline', n, document.readyState);</script><script>console.log('classic', document.readyState);
+document.addEventListener('DOMContentLoaded', () => console.log('loaded'));</script></body></html>")
+     ("js/first.js" . "console.log('first', typeof after);")
+     ("js/defer.js" . "console.log('defer', document.readyState);")
+     ("js/main.js" . "import { n, bump } from './lib/count.js';
+import twice from './lib/twice.js';
+bump();
+console.log('main', n, twice(4), document.readyState);")
+     ("js/lib/count.js" . "import twice from '../lib/twice.js';
+export let n = twice(1);
+export function bump() { n++; }
+console.log('count loaded');")
+     ("js/lib/twice.js" . "export default function twice(x) { return 2 * x; }
+console.log('twice loaded');"))
+   (lambda (page _top)
+     (nl-canvas-host-test--open (concat page "index.html"))
+     (should-not nl-canvas-host-test--errors)
+     (should (equal (nl-canvas-host-test--lines)
+                    '("first undefined" "classic loading" "defer interactive"
+                      "twice loaded" "count loaded" "main 3 8 interactive"
+                      "inline 3 interactive" "loaded"))))))
+
+(ert-deftest nl-canvas-host-modules-stay-below-the-page ()
+  "No import, static or of a script element, reaches outside the directory."
+  (when (memq system-type '(windows-nt ms-dos)) (ert-skip "No links"))
+  (nl-canvas-host-test--tree
+   '(("js/a.js" . "export default 1;"))
+   (lambda (page top)
+     (call-process "ln" nil nil nil "-s" "../secret.js" (concat page "link.js"))
+     (call-process "ln" nil nil nil "-s" ".." (concat page "up"))
+     (dolist (spec (list "../secret.js" "./../secret.js" "./js/../../secret.js"
+                         "./%2e%2e/secret.js" "./link.js" "./up/secret.js"
+                         (concat top "secret.js") (concat "file://" top "secret.js")
+                         "secret.js" "/js/a.js" "http://127.0.0.1/a.js" "./js" "./none.js"))
+       (write-region (format "<script type=\"module\">import x from '%s';
+console.log(x);</script>" spec)
+                     nil (concat page "i.html") nil 'silent)
+       (nl-canvas-host-test--open (concat page "i.html"))
+       (should-not nl-canvas-host-test--log)
+       (should (= (length nl-canvas-host-test--errors) 1))
+       (let ((case-fold-search nil))
+         (should-not (string-match-p "SECRET" (car nl-canvas-host-test--errors)))))
+     ;; From below, `..' may climb to the page's directory and no further.
+     (write-region "export default 2;" nil (concat page "top.js") nil 'silent)
+     (write-region "import x from '../top.js'; console.log(x);" nil (concat page "js/b.js") nil 'silent)
+     (write-region "import y from '../../secret.js'; console.log(y);" nil (concat page "js/c.js") nil 'silent)
+     (write-region "<script type=\"module\" src=\"js/b.js\"></script><script type=\"module\" src=\"js/c.js\"></script>
+<script src=\"../secret.js\"></script><script type=\"module\" src=\"up/secret.js\"></script>"
+                   nil (concat page "i.html") nil 'silent)
+     (nl-canvas-host-test--open (concat page "i.html"))
+     (should (equal (nl-canvas-host-test--lines) '("2")))
+     (should (= (length nl-canvas-host-test--errors) 3)))))
+
 (provide 'nl-canvas-host-test)
 ;;; nl-canvas-host-test.el ends here

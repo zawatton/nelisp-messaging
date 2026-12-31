@@ -29,6 +29,13 @@ globals that scripts declare or assign.
 - Anyone who can write to the page's directory while it runs could swap a file
   between the check and the reading; do not open pages in shared directories.
 
+
+* Scripts
+Classic scripts run in document order, from files below the page's directory
+too; =defer= ones and =type="module"= ones run after them.  A module imports
+with =./= or =../= (and =data:=), resolved against its own file and never above
+the page's directory.  Dynamic =import()= and import maps are missing.
+
 * Checks
 - =tools/test.sh= with =NL_TEST_PACKAGES=nl-canvas-host=.
 - =tools/canvas-host-compare.sh=: 27 pages (games, charts, a clock, painting,

@@ -87,6 +87,37 @@ editor image answers wrongly."
                   (setq file (concat file "/"))))
               (and ok file))))))))
 
+(defun nl-canvas-host-res-resolve (specifier base &optional import)
+  "The name that SPECIFIER, found in the script named BASE, stands for, or nil.
+The result is a data: address or a name below the directory of the page, with
+no `.' and `..' parts.  BASE is such a result, or nil for the page itself.
+With IMPORT non-nil SPECIFIER is that of a module import, which has to begin
+with ./ or ../ unless it is a data: address.  Return nil for a name outside
+the directory, an absolute name and every other scheme."
+  (cond
+   ((or (not (stringp specifier)) (= (length specifier) 0)) nil)
+   ((string-prefix-p "data:" specifier) specifier)
+   ((or (> (length specifier) 1000)
+        (and import (not (or (string-prefix-p "./" specifier)
+                             (string-prefix-p "../" specifier))))
+        (and base (string-prefix-p "data:" base)))
+    nil)
+   (t
+    (let* ((end (or (string-match "[?#]" specifier) (length specifier)))
+           (name (substring specifier 0 end))
+           (parts (and base
+                       (cdr (reverse (split-string
+                                      (car (split-string base "[?#]")) "/" t)))))
+           (ok (not (string-match-p "\\`[/\\~]\\|[:\\\\\0]" name))))
+      ;; PARTS holds the directory, innermost first.
+      (dolist (part (split-string name "/" t))
+        (cond ((equal part "."))
+              ((equal part "..") (if parts (pop parts) (setq ok nil)))
+              (t (push part parts))))
+      (and ok parts
+           (concat (mapconcat #'identity (reverse parts) "/")
+                   (substring specifier end)))))))
+
 (defun nl-canvas-host-res-read (root url)
   "The bytes that URL names, a data: address or a file below ROOT, or nil."
   (if (string-prefix-p "data:" url)

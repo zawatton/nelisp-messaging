@@ -125,22 +125,51 @@ globalThis.webkitAudioContext=globalThis.AudioContext;})();"
           ((equal type "module") 'module))))
 
 (defun nl-canvas-host--script-source (host attrs text)
-  "The text of the script element with ATTRS and content TEXT, or nil."
+  "The script element with ATTRS and content TEXT as (TEXT . URL), or nil.
+URL names the file of the src attribute and is nil for an inline script."
   (let ((src (cdr (assoc "src" attrs))))
     (if (not src)
-        text
-      (let ((bytes (nl-canvas-host-res-read (nl-canvas-host-root host) src)))
+        (list text)
+      (let* ((url (nl-canvas-host-res-resolve src nil))
+             (bytes (and url (nl-canvas-host-res-read (nl-canvas-host-root host) url))))
         (if bytes
-            (decode-coding-string bytes 'utf-8)
+            (cons (decode-coding-string bytes 'utf-8) url)
           (nl-canvas-host--report host (format "Script not loaded: %.80s" src))
           nil)))))
 
-(defun nl-canvas-host--run-script (host source kind)
-  "Run SOURCE, a script of KIND, in HOST."
+(defun nl-canvas-host--run-script (host source kind &optional url)
+  "Run SOURCE, a script of KIND from the file named URL, in HOST."
   (nl-canvas-host--running host
     (if (eq kind 'module)
-        (nl-js-run-module (nl-canvas-host-realm host) source)
+        (nl-js-run-module (nl-canvas-host-realm host) source url)
       (nl-js-run (nl-canvas-host-realm host) source))))
+
+(defun nl-canvas-host--run-scripts (host scripts seed)
+  "Run SCRIPTS, a list of (ATTRS . TEXT) in document order, in HOST with SEED.
+Classic scripts run first; module scripts and classic scripts of a file with
+`defer' run after them, when `readyState' is interactive."
+  (let (now later modules)
+    (dolist (s scripts)
+      (let* ((attrs (car s))
+             (kind (nl-canvas-host--script-type attrs))
+             (source (and kind (nl-canvas-host--script-source host attrs (cdr s)))))
+        (when source
+          (let ((entry (list kind (car source) (cdr source))))
+            (cond ((eq kind 'module) (setq modules t) (push entry later))
+                  ((and (cdr source) (assoc "defer" attrs)) (push entry later))
+                  (t (push entry now)))))))
+    (setq now (nreverse now) later (nreverse later))
+    ;; The helpers are chosen by what the scripts name; what modules import is
+    ;; not known yet.
+    (nl-canvas-host--prelude
+     host (concat (mapconcat #'cadr (append now later) "\n")
+                  (if modules " createImageBitmap Audio" ""))
+     seed)
+    (dolist (s now)
+      (nl-canvas-host--run-script host (cadr s) (car s) (nth 2 s)))
+    (setf (nl-canvas-host-ready-state host) "interactive")
+    (dolist (s later)
+      (nl-canvas-host--run-script host (cadr s) (car s) (nth 2 s)))))
 
 ;;;; Opening
 
@@ -249,12 +278,16 @@ Signal `nl-canvas-host-error' when it cannot be read."
              :clock (lambda () (+ epoch (floor (nl-js-realm-time (nl-canvas-host-realm host)))))
              :step-limit (or (plist-get options :step-limit) 100000000)
              :time-limit (or (plist-get options :time-limit) 60)
+             :module-resolver
+             (lambda (specifier base)
+               (let ((spec (nl-js-from-utf16 specifier)))
+                 (or (nl-canvas-host-res-resolve spec base t)
+                     (nl-canvas-host--type-error "Module not found: %.80s" spec))))
              :module-loader
-             (lambda (specifier)
-               (let ((bytes (nl-canvas-host-res-read (nl-canvas-host-root host)
-                                                     (nl-js-from-utf16 specifier))))
+             (lambda (url)
+               (let ((bytes (nl-canvas-host-res-read (nl-canvas-host-root host) url)))
                  (unless bytes
-                   (nl-canvas-host--type-error "Module not found"))
+                   (nl-canvas-host--type-error "Module not found: %.80s" url))
                  (decode-coding-string bytes 'utf-8)))))
       (nl-canvas-host--init host)
       (if (eq type 'js)
@@ -271,20 +304,11 @@ Signal `nl-canvas-host-error' when it cannot be read."
             (nl-canvas-host--prelude host source (plist-get options :seed))
             (nl-canvas-host--run-script host source
                                         (if (and file (string-suffix-p ".mjs" file)) 'module 'classic)))
-        (let* ((scripts (nl-canvas-host--with
-                         host (lambda () (nl-canvas-host--build
-                                          host (nl-canvas-host-html-parse source)))))
-               (sources (delq nil
-                              (mapcar (lambda (s)
-                                        (let* ((kind (nl-canvas-host--script-type (car s)))
-                                               (text (and kind (nl-canvas-host--script-source
-                                                                host (car s) (cdr s)))))
-                                          (and text (cons kind text))))
-                                      scripts)))
-               (onload (nl-canvas-host-dom-attribute (nl-canvas-host-body host) "onload")))
-          (nl-canvas-host--prelude host (mapconcat #'cdr sources "\n") (plist-get options :seed))
-          (dolist (s sources)
-            (nl-canvas-host--run-script host (cdr s) (car s)))
+        (let ((scripts (nl-canvas-host--with
+                        host (lambda () (nl-canvas-host--build
+                                         host (nl-canvas-host-html-parse source)))))
+              (onload (nl-canvas-host-dom-attribute (nl-canvas-host-body host) "onload")))
+          (nl-canvas-host--run-scripts host scripts (plist-get options :seed))
           (when onload
             (nl-canvas-host--run-script host onload 'classic))))
       (nl-canvas-host--running host
