@@ -9,10 +9,15 @@
 (require 'nl-outbox)
 (require 'nl-canvas)
 (require 'nl-canvas-image)
+(require 'nl-js)
+(require 'nl-image)
+(require 'nl-jsregexp)
+(require 'nl-glsl)
+(require 'nl-webgl)
 
 (let ((store (getenv "NL_SCRATCH")))
   (dolist (name '("nl-thrift" "nl-crypto" "nl-qr" "qrencode" "nl-mime" "nl-maildir"
-                  "nl-schedule" "nl-outbox" "nl-canvas"))
+                  "nl-schedule" "nl-outbox" "nl-canvas" "nl-js" "nl-image" "nl-jsregexp" "nl-glsl" "nl-webgl"))
     (let ((file (locate-library name)))
       (unless (and file (string-prefix-p (file-truename store) (file-truename file)))
         (error "%s loaded from %s, not from the store" name file)))))
@@ -26,6 +31,15 @@
                                                (car sealed) (cdr sealed))
                  "text")
     (error "nl-crypto round trip failed")))
+;; The type of a GIF header, and a small program.
+(unless (eq 'gif (nl-image-type (concat "GIF89a" (make-string 7 0))))
+  (error "nl-image-type failed"))
+(let ((realm (nl-js-make-realm)))
+  ;; This one also joins the engine with the matcher.
+  (unless (equal "2024-12" (nl-js-to-lisp realm (nl-js-run realm "'12/2024'.replace(/(?<m>\\d+)\\/(\\d+)/, '$2-$<m>')")))
+    (error "nl-js with nl-jsregexp failed"))
+  (unless (equal 42 (nl-js-to-lisp realm (nl-js-run realm "[40, 2].reduce((a, b) => a + b)")))
+    (error "nl-js failed")))
 (unless (plist-get (cdr (nl-canvas-image (nl-canvas-create 2 2 "#f00"))) :data)
   (error "nl-canvas-image failed"))
 (unless (equal (nl-canvas-get-pixel

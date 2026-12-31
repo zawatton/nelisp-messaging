@@ -1,0 +1,97 @@
+#+TITLE: nl-jsregexp: ECMAScript regular expressions in Lisp
+
+The RegExp matcher of a JavaScript engine, for NeLisp and GNU Emacs.  It has
+its own backtracking matcher because Emacs regexps lack lookbehind, named
+groups, lazy counted quantifiers and JavaScript's order of backtracking.
+
+* Use
+
+#+begin_src elisp
+(require 'nl-jsregexp)
+(let ((re (nl-jsregexp-compile "(?<year>\\d{4})-(\\d\\d)" "")))
+  (nl-jsregexp-exec re "on 2024-03-01" 0))   ; => [3 10 3 7 8 10]
+#+end_src
+
+- =(nl-jsregexp-compile SOURCE &optional FLAGS)= :: flags =dgimsuvy=.
+- =(nl-jsregexp-exec RE STRING START &optional STEP-LIMIT)= :: nil, or
+  =[start0 end0 start1 end1 ...]=, nil for a group that took no part.  Without
+  =y= the match is searched from START; with =y= it must begin there.  =g= and
+  =d= change nothing here: the caller keeps =lastIndex=, and indices are always
+  returned.
+- =nl-jsregexp-source=, =nl-jsregexp-flags=, =nl-jsregexp-group-count= ::
+  what the regexp was made from.
+- =(nl-jsregexp-group-names RE)= :: a vector with the name or nil of each group.
+- =(nl-jsregexp-named-groups RE)= :: =((NAME INDEX...) ...)=; a name used in
+  several alternatives has several indices, of which at most one matches.
+
+* Strings and positions
+
+STRING and SOURCE may hold a character above U+FFFF either as two surrogate
+code units (as JavaScript does) or as one whole character.  Both are accepted,
+and positions count what the string holds.  With =u= or =v= the two forms
+match alike.  Without them a surrogate pair is two characters, as in
+JavaScript, while a whole character is one: =.= takes all of it.  A literal
+written in the pattern matches both forms.
+
+* Errors
+
+All are =nl-jsregexp-error=.
+
+- =nl-jsregexp-syntax-error= :: where JavaScript throws a SyntaxError.
+- =nl-jsregexp-limit= :: the step limit (default
+  =nl-jsregexp-default-step-limit=, ten million), the backtracking stack, or a
+  pattern that is too long or nested too deeply (400 groups, 40 lookarounds).
+- =nl-jsregexp-unsupported= :: a property the runtime has no table for.
+
+* Unicode properties
+
+=\p{...}= knows General_Category, =Script= and =Script_Extensions= (all names
+and aliases), =Any=, =ASCII=, =Assigned=, =ASCII_Hex_Digit=, =Hex_Digit=,
+=Join_Control= and =Regional_Indicator=.  The other binary properties and the
+properties of strings signal =nl-jsregexp-unsupported=.
+
+Nothing is asked of the runtime's Unicode data (a plain NeLisp has none):
+the tables of =src/nl-jsregexp-tables.el=, made by =test/gen-tables.js= from
+node's answers, are loaded when a pattern first needs them.
+Case equivalence under =i= comes from =src/nl-jsregexp-data.el=, made by
+=test/gen-data.js= from node's tables.
+
+* Differences
+
+- From node 22: duplicate group names in different alternatives are accepted
+  (ES2025).  The search with =u= never starts inside a surrogate pair
+  (ECMA-262); V8 does for some patterns such as =\B=.
+- Pattern modifiers =(?i:...)= (ES2025) are a syntax error.
+- Like V8, repetition counts are capped at 2^31-1.
+
+* How it works
+
+The pattern becomes a tree and the tree closures that call their
+continuation.  Choice points are on an explicit stack and long chains go
+through a trampoline, so neither the input nor the pattern makes the Lisp
+stack deep.  There are fast paths for a literal prefix, for the first
+character of a match, for repetitions of one character and for character
+class bitmaps over ASCII.
+
+* Checks
+
+#+begin_src sh
+NL_TEST_PACKAGES=nl-jsregexp tools/test.sh
+tools/jsregexp-compare.sh          # NL_SEED, NL_CASES, NL_PROPS; NL_TAMPER=1 must fail
+node packages/nl-jsregexp/test/bench.mjs
+emacs -Q --batch -L packages/nl-jsregexp/src -l packages/nl-jsregexp/test/bench.el
+#+end_src
+
+* Speed
+
+One pass over about 20,000 characters, all matches, in milliseconds (one
+machine).  NeLisp runs the source; it is 20 to 1300 times slower than node,
+and compiled Emacs 5 to 90 times.
+
+| pattern                            | node  | NeLisp | Emacs, compiled |
+|------------------------------------+-------+--------+-----------------|
+| =needle=                           | 0.003 |   0.06 |           0.015 |
+| =(\d{4})-(\d\d)-(\d\d)=            | 0.09  |     67 |             3.5 |
+| =\b(\w+)@(\w+)\.com\b=             | 0.11  |    142 |             6.1 |
+| =(?:foo\vert{}bar\vert{}baz)\d+=       | 0.03 |     24 |             2.7 |
+| ="((?:[^"\\]\vert{}\\.)*)"=        | 0.06  |     42 |             4.2 |

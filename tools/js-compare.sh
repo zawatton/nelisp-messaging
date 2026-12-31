@@ -5,6 +5,8 @@
 set -u
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P) || exit 1
 node=${NL_NODE:-node}
+# nl-js writes numbers and dates as en-US does; node follows the locale.
+LC_ALL=en_US.UTF-8; export LC_ALL
 bin=${NL_JS_BIN:-${EMACS:-emacs}}
 work=$(mktemp -d) || exit 1
 trap 'rm -rf -- "$work"' EXIT

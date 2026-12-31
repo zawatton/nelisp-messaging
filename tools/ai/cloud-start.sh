@@ -17,6 +17,7 @@ mkdir -p "$W/compat"
 [ -f "$W/nelix/nelix-builder.el" ] || git clone -q --depth 1 https://github.com/zawatton/nelix "$W/nelix"
 cat > "$W/env" <<X
 export LANG=C.UTF-8 LC_ALL=C.UTF-8 EMACS=emacs
+export NELISP_NO_RUNTIME_DUMP=1  # plain start, as users have it: fewer functions than with the editor image
 export NELISP=$W/runtime/target/nelisp NELISP_COMPAT=$W/compat NL_NELIX=$W/nelix
 ulimit -v 8388608
 X
