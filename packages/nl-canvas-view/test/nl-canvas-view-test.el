@@ -235,3 +235,19 @@ gl.drawArrays(gl.TRIANGLES, 0, 3);
       (dolist (x (list a b))
         (when (buffer-live-p x) (kill-buffer x))))))
 
+
+(ert-deftest nl-canvas-view-test-data-type ()
+  "Opaque ready frames go as strings, translucent ones by the setting."
+  (let* ((picture (nl-canvas-create 2 1))
+         (bytes (make-string 8 255 nil))
+         (types (lambda ()
+                  (mapcar (lambda (setting)
+                            (let ((nl-canvas-view-ready-data-type setting)
+                                  (nl-canvas-view-data-type 'vector))
+                              (nl-canvas-view--data-type picture)))
+                          '(vector string opaque)))))
+    (should (equal (funcall types) '(vector vector vector)))
+    (setf (nl-canvas--canvas-frame picture) (list bytes nil t))
+    (should (equal (funcall types) '(vector string string)))
+    (setf (nl-canvas--canvas-frame picture) (list bytes nil nil))
+    (should (equal (funcall types) '(vector string vector)))))

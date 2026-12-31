@@ -32,12 +32,20 @@ In nemacs a vector is converted natively, about 70 times faster than a string."
   :type '(choice (const vector) (const string)))
 
 (defcustom nl-canvas-view-ready-data-type
-  (if (boundp 'nelisp-version) 'vector 'string)
+  (if (boundp 'nelisp-version) 'opaque 'string)
   "Image data used for pictures whose bytes are ready, see `nl-canvas-image'.
 With `string' the frames of the GPU go to the image without a loop over the
-pixels.  nemacs converts vectors natively and strings slowly, so there the
-default is `vector'."
-  :type '(choice (const vector) (const string)))
+pixels.  `opaque' does so only for frames known to be opaque and takes a vector
+for others: putting a translucent frame over its background is slower with
+strings in nemacs, where this is the default."
+  :type '(choice (const vector) (const string) (const opaque)))
+
+(defun nl-canvas-view--data-type (picture)
+  "The image data type for PICTURE, `vector' or `string'."
+  (cond ((not (nl-canvas--ready-p picture)) nl-canvas-view-data-type)
+        ((not (eq nl-canvas-view-ready-data-type 'opaque)) nl-canvas-view-ready-data-type)
+        ((eq t (nth 2 (nl-canvas--canvas-frame picture))) 'string)
+        (t 'vector)))
 
 (defcustom nl-canvas-view-gc-threshold (* 64 1024 1024)
   "`gc-cons-threshold' while a page is opened or playing in a window, or nil.
@@ -233,12 +241,12 @@ At most one animation frame runs; a long gap is not made up."
     (when (and shown (plist-get shown :changed) (buffer-live-p buffer))
       (let* ((picture (plist-get shown :picture))
              (image (nl-canvas-view--state-image state))
-             (data-type (if (nl-canvas--ready-p picture)
-                            nl-canvas-view-ready-data-type
-                          nl-canvas-view-data-type))
+             (data-type (nl-canvas-view--data-type picture))
              (same (and image (eq picture (nl-canvas-view--state-picture state))
                         ;; A string takes either kind of picture.
-                        (or (eq data-type 'vector)
+                        (or (and (eq data-type 'vector)
+                                 (not (and (eq nl-canvas-view-ready-data-type 'opaque)
+                                           (stringp (plist-get (cdr image) :data)))))
                             (stringp (plist-get (cdr image) :data))
                             (not (eq (plist-get (cdr image) :type) 'canvas)))
                         (eql (plist-get (cdr image) :data-width)
