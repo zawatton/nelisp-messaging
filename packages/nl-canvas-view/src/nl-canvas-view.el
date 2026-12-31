@@ -13,10 +13,6 @@
 (require 'nl-canvas-image)
 (require 'nl-canvas-host)
 
-(declare-function nl-webgl-js-canvas "nl-webgl-js")
-(declare-function nl-webgl-js--new-context "nl-webgl-js")
-(declare-function nl-webgl-present "nl-webgl-core")
-(declare-function nl-webgl-js-context "nl-webgl-js")
 
 (defgroup nl-canvas-view nil
   "Canvas pages in a buffer."
@@ -65,8 +61,7 @@ In nemacs a vector is converted natively, about 70 times faster than a string."
   paused stopped errored
   (frames 0)
   releases                              ; (KEY CODE MODIFIERS DEADLINE)
-  click                                 ; (CLOCK X Y) of the last left click
-  webgl)                                ; (NODE . CONTEXT)
+  click)                                ; (CLOCK X Y) of the last left click
 
 (defvar-local nl-canvas-view--state nil)
 (defvar-local nl-canvas-view--source nil
@@ -179,17 +174,8 @@ At most one animation frame runs; a long gap is not made up."
 
 ;;;; Display
 
-(defun nl-canvas-view--present-webgl (state)
-  "Copy the WebGL drawing buffers of STATE to their canvases."
-  (dolist (pair (nl-canvas-view--state-webgl state))
-    (let ((node (car pair)))
-      (cl-replace (nl-canvas--canvas-pixels (nl-canvas-host-node-pic node))
-               (nl-webgl-present (cdr pair)))
-      (setf (nl-canvas-host-node-dirty node) t))))
-
 (defun nl-canvas-view--render (state)
   "Bring the image in the buffer of STATE up to date."
-  (nl-canvas-view--present-webgl state)
   (let ((shown (nl-canvas-host-canvas (nl-canvas-view--state-host state)))
         (buffer (nl-canvas-view--state-buffer state)))
     (when (and shown (plist-get shown :changed) (buffer-live-p buffer))
@@ -215,25 +201,6 @@ At most one animation frame runs; a long gap is not made up."
               (goto-char (point-min)))))
         (when (fboundp 'force-window-update)
           (force-window-update buffer))))))
-
-;;;; WebGL
-
-(defun nl-canvas-view--webgl (state host node attributes)
-  "Return a WebGL context for NODE of HOST, with ATTRIBUTES, or nil."
-  (when (require 'nl-webgl-js nil t)
-    (let* ((canvas (nl-webgl-js-canvas (nl-canvas-host-realm host) "__nlWebGL"
-                                       (nl-canvas-host-node-width node)
-                                       (nl-canvas-host-node-height node)))
-           (context (nl-webgl-js--new-context canvas attributes))
-           (gl (nl-webgl-js-context canvas)))
-      ;; A frame without drawing must not blank the canvas.
-      ;; The type is not a constant: nl-webgl is not loaded at compile time.
-      (let* ((offset (cl-struct-slot-offset (intern "nl-webgl--context")
-                                            'attributes))
-             (plist (aref gl offset)))
-        (aset gl offset (plist-put plist :preserve-drawing-buffer t)))
-      (push (cons node gl) (nl-canvas-view--state-webgl state))
-      context)))
 
 ;;;; Events
 
@@ -442,10 +409,7 @@ nemacs makes no double click events, so they are timed here."
   "Open the page SOURCE with OPTIONS in the current view buffer."
   (let* ((log (get-buffer-create
                (format "*nl-canvas-view log: %s*" (buffer-name))))
-         (state (nl-canvas-view--state-make :buffer (current-buffer) :log log))
-         (nl-canvas-host-webgl-function
-          (lambda (host node attributes)
-            (nl-canvas-view--webgl state host node attributes))))
+         (state (nl-canvas-view--state-make :buffer (current-buffer) :log log)))
     (setq nl-canvas-view--state state
           nl-canvas-view--source (cons source options))
     (with-current-buffer log

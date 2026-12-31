@@ -57,9 +57,9 @@ entry into the page.
 * WebGL
 
 =getContext("webgl")= uses =nl-webgl= when it is on =load-path= (it also
-needs =nl-glsl=).  It is rendered in Lisp and is slow.  =gl.canvas= is not
-the canvas element of the page, the drawing buffer is preserved between
-frames, and a later change of the canvas size is not followed.
+needs =nl-glsl=).  The context is that of
+[[file:../nl-canvas-host/README.org][nl-canvas-host]], which draws on the GPU
+with =nl-canvas-host-gpu= and nl-webgl-gpu, else in Lisp and slowly.
 
 * Limitations
 

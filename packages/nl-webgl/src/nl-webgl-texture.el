@@ -94,6 +94,7 @@ pixel vector of an nl-canvas picture."
   (nl-webgl--check gl)
   (when (and texture (nl-webgl--texture-p texture) (eq (nl-webgl--texture-owner texture) gl)
              (not (nl-webgl--texture-deleted texture)))
+    (nl-webgl--release gl texture)
     (setf (nl-webgl--texture-deleted texture) t)
     (dotimes (i nl-webgl-max-units)
       (when (eq (aref (nl-webgl--context-units2d gl) i) texture)
@@ -405,6 +406,7 @@ error of GL when SOURCE does not fit."
 
 (defun nl-webgl--store-level (bound level width height format type texels &optional stencil)
   "Store TEXELS as LEVEL of the (TEXTURE . FACE) pair BOUND."
+  (nl-webgl--sync (nl-webgl--texture-owner (car bound)) (car bound) t)
   (let ((texture (car bound)))
     (aset (aref (nl-webgl--texture-faces texture) (cdr bound)) level
           (vector width height format type texels stencil))
@@ -499,6 +501,7 @@ ARGS is WIDTH HEIGHT FORMAT TYPE PIXELS, or FORMAT TYPE IMAGE."
                                  (nl-webgl--unpack-float gl width height format pixels))
                                 (t (nl-webgl--unpack gl width height format type pixels)))))
               (when texels
+                (nl-webgl--sync gl (car bound) t)
                 (nl-webgl--blit (aref old 4) (aref old 0) xoffset yoffset texels width height)
                 nil))))))))
 
@@ -642,6 +645,7 @@ ARGS is WIDTH HEIGHT FORMAT TYPE PIXELS, or FORMAT TYPE IMAGE."
               (setq ok nil))))
         (if (not ok)
             (nl-webgl--error gl nl-webgl-INVALID_OPERATION)
+          (nl-webgl--sync gl texture t)
           (dotimes (f (length faces))
             (let* ((levels (aref faces f))
                    (level (aref levels 0))

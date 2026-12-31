@@ -215,6 +215,10 @@ function compare(a, b, edge) {
   const src = ['nl-js', 'nl-jsregexp', 'nl-canvas', 'nl-image', 'nl-glsl', 'nl-webgl', 'nl-canvas-host'].flatMap(n => ['-L', path.join(root, 'packages', n, 'src')]);
   const nelisp = impl === 'nelisp';
   const extra = nelisp && process.env.NELISP_COMPAT ? ['-L', process.env.NELISP_COMPAT] : [];
+  if (process.env.NL_GPU === '1') {
+    if (!process.env.NL_GPU_LISP) throw new Error('NL_GPU=1 needs NL_GPU_LISP');
+    src.push('-L', path.join(root, 'packages', 'nl-webgl-gpu', 'src'), '-L', process.env.NL_GPU_LISP);
+  }
   const env = Object.assign({}, process.env, { NL_SEED: String(SEED), NL_EPOCH: String(EPOCH), NL_FONT: font });
   if (nelisp) env.NELISP_NO_RUNTIME_DUMP = env.NELISP_NO_RUNTIME_DUMP || "1";  // the plain start
   const log = execFileSync(nelisp ? process.env.NELISP || 'nelisp' : process.env.EMACS || 'emacs',

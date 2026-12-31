@@ -196,5 +196,91 @@ gl.readPixels(1, 1, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
 var out = [status, seen.join(' '), ok, gl.getError()].join(' ');" "out")
                  "true 2 -1 0.5 8 0 1282")))
 
+;;;; Back ends.
+
+(defun nwj-recorder (log &optional clears)
+  "Return a back end that writes its calls to the car of LOG.
+It draws nothing; with CLEARS it takes every clear, and does nothing for it."
+  (let ((record (lambda (&rest entry) (push entry (car log)) nil)))
+    (nl-webgl--backend-make
+     :draw (lambda (_gl call) (funcall record 'draw call))
+     :clear (lambda (_gl target mask color depth stencil)
+              (funcall record 'clear target mask color depth stencil)
+              clears)
+     :sync (lambda (_gl object write) (funcall record 'sync object write))
+     :discard (lambda (_gl object) (funcall record 'discard object))
+     :release (lambda (_gl object) (funcall record 'release object))
+     :finish (lambda (_gl) (funcall record 'finish)))))
+
+(defun nwj-named (log name)
+  "Return the entries of LOG called NAME, oldest first."
+  (let (out)
+    (dolist (e (car log))
+      (when (eq (car e) name) (push e out)))
+    out))
+
+(defun nwj-record (clears)
+  "Draw with a recording back end; return (LOG . PIXEL-OF-THE-CENTRE)."
+  (let* ((log (list nil))
+         (gl (nl-webgl-create-context 4 4))
+         (p (nl-webgl-create-program gl))
+         (vs (nl-webgl-create-shader gl nl-webgl-VERTEX_SHADER))
+         (fs (nl-webgl-create-shader gl nl-webgl-FRAGMENT_SHADER))
+         (buffer (nl-webgl-create-buffer gl)))
+    (nl-webgl-set-backend gl (nwj-recorder log clears))
+    (nl-webgl-shader-source gl vs "attribute vec2 a; void main(){ gl_Position = vec4(a, 0., 1.); }")
+    (nl-webgl-shader-source gl fs "precision mediump float; uniform vec4 c; void main(){ gl_FragColor = c; }")
+    (dolist (s (list vs fs))
+      (nl-webgl-compile-shader gl s)
+      (nl-webgl-attach-shader gl p s))
+    (nl-webgl-link-program gl p)
+    (nl-webgl-use-program gl p)
+    (nl-webgl-uniform4f gl (nl-webgl-get-uniform-location gl p "c") 0 1 0 1)
+    (nl-webgl-bind-buffer gl nl-webgl-ARRAY_BUFFER buffer)
+    (nl-webgl-buffer-data gl nl-webgl-ARRAY_BUFFER
+                          (nl-webgl-float32-array '(-1 -1 3 -1 -1 3)) nl-webgl-STATIC_DRAW)
+    (nl-webgl-enable-vertex-attrib-array gl 0)
+    (nl-webgl-vertex-attrib-pointer gl 0 2 nl-webgl-FLOAT nil 0 0)
+    (nl-webgl-clear-color gl 1 0 0 1)
+    (nl-webgl-clear gl nl-webgl-COLOR_BUFFER_BIT)
+    (nl-webgl-draw-arrays-instanced gl nl-webgl-TRIANGLES 0 3 2)
+    (nl-webgl-finish gl)
+    (let ((out (nl-webgl-uint8-array 4)))
+      (nl-webgl-read-pixels gl 1 1 1 1 nl-webgl-RGBA nl-webgl-UNSIGNED_BYTE out)
+      (nl-webgl-delete-buffer gl buffer)
+      (cons log (append (nl-webgl--array-data out) nil)))))
+
+(ert-deftest nl-webgl-js-test-backend-declines ()
+  ;; A back end that does nothing: the CPU draws, after asking for its vectors.
+  (let* ((result (nwj-record nil))
+         (log (car result))
+         (draws (nwj-named log 'draw))
+         (call (nth 1 (car draws))))
+    (should (equal (cdr result) '(0 255 0 255)))
+    ;; An instanced call reaches the back end once.
+    (should (= (length draws) 1))
+    (should (= (nl-webgl--call-instances call) 2))
+    (should (nl-glsl-program-p (nl-webgl--call-ir call)))
+    (should (equal (append (nl-webgl--call-uniforms call) nil) '(0.0 1.0 0.0 1.0)))
+    (should (equal (mapcar (lambda (a) (list (aref a 0) (aref a 3) (aref a 5)))
+                           (nl-webgl--call-attributes call))
+                   '((0 8 2))))
+    (should (eq (plist-get (nl-webgl--call-target call) :format) 'rgba8))
+    (should (= (nth 2 (car (nwj-named log 'clear))) nl-webgl-COLOR_BUFFER_BIT))
+    ;; Written by the clear and the draw, then read.
+    (should (equal (mapcar #'caddr (nwj-named log 'sync)) '(t t nil)))
+    (should (= (length (nwj-named log 'finish)) 1))
+    (should (= (length (nwj-named log 'discard)) 1))
+    (should (= (length (nwj-named log 'release)) 1))))
+
+(ert-deftest nl-webgl-js-test-backend-clears ()
+  ;; A clear the back end takes leaves the Lisp pixels alone.
+  (let* ((result (nwj-record t))
+         (syncs (nwj-named (car result) 'sync)))
+    (should (= (length (nwj-named (car result) 'clear)) 1))
+    (should (equal (mapcar #'caddr syncs) '(t nil)))
+    ;; The draw, declined, still ran on the CPU.
+    (should (equal (cdr result) '(0 255 0 255)))))
+
 (provide 'nl-webgl-js-test)
 ;;; nl-webgl-js-test.el ends here

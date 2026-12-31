@@ -18,6 +18,9 @@ function.  Runs on NeLisp and GNU Emacs.
 - =nl-glsl-program-attributes=, =-uniforms=, =-varyings=: lists of
   vectors, see below.  =nl-glsl-program-attribute-size=, =-uniform-size=,
   =-varying-size=: lengths of the float vectors.
+- =(nl-glsl-spirv PROGRAM &rest OPTIONS)= (=require 'nl-glsl-spirv=): the
+  two SPIR-V 1.0 modules of a GLSL ES 1.00 program for Vulkan, with the
+  layout of their inputs.  The commentary of =nl-glsl-spirv.el= states it.
 
 * The function of a stage
 =(funcall FN INPUT UNIFORMS VARYINGS OUTPUT)= returns =t=, or =nil= when

@@ -40,7 +40,8 @@ the page's directory.  Dynamic =import()= and import maps are missing.
 - =tools/test.sh= with =NL_TEST_PACKAGES=nl-canvas-host=.
 - =tools/canvas-host-compare.sh=: 27 pages (games, charts, a clock, painting,
   text) against Chrome through playwright, with a fixed clock and seed;
-  =NL_IMPL=nelisp= draws with NeLisp, =NL_TAMPER=1= must fail.
+  =NL_IMPL=nelisp= draws with NeLisp, =NL_TAMPER=1= must fail.  =NL_GPU=1=
+  draws WebGL on the GPU, with =NL_GPU_LISP= and =NL_GPU_SERVER=.
 
 - Public libraries, unchanged: =test/libs/fetch.sh DIR= fetches them by
   version and SHA-256 and makes pages that
@@ -59,3 +60,22 @@ workers, WebGL 2.
 the element, a new width or height is followed, and =toDataURL=, =drawImage=
 and =texImage2D= pass pictures both ways.  As in a browser, only a canvas of
 the document loses its drawing buffer after a frame.
+
+** GPU
+With =nl-canvas-host-gpu= (default t) every WebGL context is attached to
+[[file:../nl-webgl-gpu/README.org][nl-webgl-gpu]] when that can be loaded and
+finds a device; else the CPU draws and one message says so.
+
+Milliseconds per shown frame (=nl-canvas-host-frame= and
+=nl-canvas-host-canvas=) of one opaque triangle on a canvas with default
+attributes, at 400x300 / 800x600, GeForce GTX 1060, load average 16 to 24:
+
+| Runtime                              | CPU          | GPU       |
+|--------------------------------------+--------------+-----------|
+| GNU Emacs, sources                   | 1883 / 7264  | 93 / 405  |
+| GNU Emacs, pixel loop byte-compiled  | not measured | 16 / 61   |
+| NeLisp, sources                      | 2760 / 10323 | 146 / 373 |
+
+The GPU time is mostly one Lisp loop over the pixels: an nl-canvas holds a
+vector of packed pixels, and Lisp has no bulk conversion from the bytes read
+back.

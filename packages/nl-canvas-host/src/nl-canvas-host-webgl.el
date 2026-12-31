@@ -18,6 +18,27 @@
 (declare-function nl-webgl-js-context-object "nl-webgl-js")
 (declare-function nl-webgl-js-resize "nl-webgl-js")
 (declare-function nl-webgl-js-picture "nl-webgl-js")
+(declare-function nl-webgl-js--canvas-gl "nl-webgl-js")
+(declare-function nl-webgl-gpu-attach "nl-webgl-gpu")
+
+(defcustom nl-canvas-host-gpu t
+  "Non-nil to draw WebGL pages on the GPU when nl-webgl-gpu finds one.
+The CPU draws when nl-webgl-gpu cannot be loaded or there is no device."
+  :type 'boolean
+  :group 'multimedia)
+
+(defvar nl-canvas-host-webgl--told nil
+  "Non-nil after the message that nl-webgl-gpu cannot be loaded.")
+
+(defun nl-canvas-host-webgl--attach (handle)
+  "Let the GPU draw for the nl-webgl-js HANDLE, if wanted and possible."
+  (when nl-canvas-host-gpu
+    (if (condition-case nil (require 'nl-webgl-gpu nil t) (error nil))
+        ;; Says so itself, once, when there is no device.
+        (nl-webgl-gpu-attach (nl-webgl-js--canvas-gl handle))
+      (unless nl-canvas-host-webgl--told
+        (setq nl-canvas-host-webgl--told t)
+        (message "nl-canvas-host: nl-webgl-gpu cannot be loaded, WebGL on the CPU")))))
 
 (defconst nl-canvas-host-webgl--max-pixels (* 2048 2048)
   "Most pixels of a WebGL canvas: its drawing buffer takes many words each.")
@@ -58,6 +79,7 @@ Return nil when nl-webgl cannot be loaded or the canvas is too large."
                  (let ((source (nl-canvas-host--data object)))
                    (and (nl-canvas-host-node-p source)
                         (nl-canvas-host-webgl-source source)))))))
+        (nl-canvas-host-webgl--attach handle)
         (setf (nl-canvas-host-webgl-classes host) (nl-webgl-js-prototypes handle)
               (nl-canvas-host-webgl--state-handle state) handle
               (nl-canvas-host-node-context-data node) state)
@@ -93,7 +115,8 @@ Only a canvas of the document is shown, and so loses its drawing buffer."
                  (> (nl-canvas-host-node-height node) 0))
         (setf (nl-canvas-host-node-pic node)
               (nl-webgl-js-picture (nl-canvas-host-webgl--state-handle state)
-                                   (nl-canvas-host-webgl--shown-p host node))
+                                   (nl-canvas-host-webgl--shown-p host node)
+                                   (nl-canvas-host-node-pic node))
               (nl-canvas-host-node-dirty node) t
               (nl-canvas-host-webgl--state-drawn state) nil
               (nl-canvas-host-webgl--state-seen state) nil)))))

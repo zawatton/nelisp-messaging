@@ -22,6 +22,7 @@
 (require 'nl-webgl-core)
 (require 'nl-webgl-buffer)
 (require 'nl-webgl-texture)
+(require 'nl-webgl-backend)
 
 (defun nl-webgl--quant-table (max)
   "Return the table rounding 0..255 to multiples of 1/MAX."
@@ -127,6 +128,7 @@ the largest level of each (0 for a missing channel)."
                 (nl-webgl--renderbuffer-stencil rb)
                 (and (memql format (list nl-webgl-STENCIL_INDEX8 nl-webgl-DEPTH_STENCIL))
                      (make-vector n 0))))
+        (nl-webgl--discard gl rb)
         nil))))
 
 (defun nl-webgl-get-renderbuffer-parameter (gl target pname)
@@ -221,6 +223,7 @@ the largest level of each (0 for a missing channel)."
   (nl-webgl--check gl)
   (when (and renderbuffer (nl-webgl--renderbuffer-p renderbuffer)
              (eq (nl-webgl--renderbuffer-owner renderbuffer) gl))
+    (nl-webgl--release gl renderbuffer)
     (setf (nl-webgl--renderbuffer-deleted renderbuffer) t)
     (when (eq (nl-webgl--context-renderbuffer gl) renderbuffer)
       (setf (nl-webgl--context-renderbuffer gl) nil))
@@ -412,12 +415,17 @@ the largest level of each (0 for a missing channel)."
 (defun nl-webgl-clear (gl mask)
   "Clear the buffers selected by MASK (the *_BUFFER_BIT constants)."
   (nl-webgl--check gl)
-  (if (and (not nl-webgl--sample) (nl-webgl--multisample-p gl))
-      (progn
-        (dotimes (k 4)
-          (let ((nl-webgl--sample k)) (nl-webgl-clear gl mask)))
-        (setf (nl-webgl--context-unresolved gl) t))
-    (nl-webgl--clear gl mask)))
+  (cond
+   ((and (nl-webgl--context-backend gl) (nl-webgl--backend-clears gl mask)) nil)
+   (t
+    (when (nl-webgl--context-backend gl) (nl-webgl--sync-target gl t))
+    (if (and (not nl-webgl--sample) (nl-webgl--multisample-p gl))
+        (progn
+          (dotimes (k 4)
+            (let ((nl-webgl--sample k)) (nl-webgl--clear gl mask)))
+          (setf (nl-webgl--context-unresolved gl) t)
+          nil)
+      (nl-webgl--clear gl mask)))))
 
 (defun nl-webgl--clear (gl mask)
   "Clear the buffers of the current target of GL selected by MASK."
@@ -519,6 +527,7 @@ or FLOAT with a Float32Array for a float colour buffer.  Pixels outside the buff
               (eql (nl-webgl--array-type pixels) type)))
     (nl-webgl--error gl nl-webgl-INVALID_OPERATION))
    (t
+    (when (nl-webgl--context-backend gl) (nl-webgl--sync-target gl nil))
     (let* ((out (nl-webgl--array-data pixels))
            (align (nl-webgl--context-pack-alignment gl))
            (stride (* align (/ (+ (* 4 width) (1- align)) align)))
@@ -592,7 +601,8 @@ or FLOAT with a Float32Array for a float colour buffer.  Pixels outside the buff
      ((not bound) nil)
      ((not (nl-webgl--format-p internalformat)) (nl-webgl--error gl nl-webgl-INVALID_ENUM))
      ((not (nl-webgl--size-ok gl target level width height border)) nil)
-     (t (let ((from (nl-webgl--target gl)))
+     (t (when (nl-webgl--context-backend gl) (nl-webgl--sync-target gl nil))
+        (let ((from (nl-webgl--target gl)))
           (cond ((not from) nil)
                 ((or (not (aref from 0)) (eq (aref from 8) 'float)
                      (and (nl-webgl--needs-alpha internalformat) (not (aref from 9))))
@@ -616,12 +626,14 @@ or FLOAT with a Float32Array for a float colour buffer.  Pixels outside the buff
      ((or (< xoffset 0) (< yoffset 0) (< width 0) (< height 0)
           (> (+ xoffset width) (aref old 0)) (> (+ yoffset height) (aref old 1)))
       (nl-webgl--error gl nl-webgl-INVALID_VALUE))
-     (t (let ((from (nl-webgl--target gl)))
+     (t (when (nl-webgl--context-backend gl) (nl-webgl--sync-target gl nil))
+        (let ((from (nl-webgl--target gl)))
           (cond ((not from) nil)
                 ((or (not (aref from 0)) (eq (aref from 8) 'float)
                      (and (nl-webgl--needs-alpha (aref old 2)) (not (aref from 9))))
                  (nl-webgl--error gl nl-webgl-INVALID_OPERATION))
-                (t (nl-webgl--blit (aref old 4) (aref old 0) xoffset yoffset
+                (t (nl-webgl--sync gl (car bound) t)
+                   (nl-webgl--blit (aref old 4) (aref old 0) xoffset yoffset
                                    (nl-webgl--grab gl from x y width height (aref old 2))
                                    width height)
                    nil)))))))
