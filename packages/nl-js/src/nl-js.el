@@ -24,14 +24,15 @@
 (require 'nl-js-intl)
 (require 'nl-js-reflect)
 
-(defvar nl-js-byte-compile t
-  "Byte-compile generated code.")
+(defvar nl-js-byte-compile (not (boundp 'nelisp-version))
+  "Byte-compile generated code.
+Off on NeLisp, whose compiler takes longer than most programs run.")
 
-(defvar nl-js-compile-engine (not (boundp 'nelisp-version))
+(defvar nl-js-compile-engine t
   "Byte-compile the engine itself when the first realm is made.
 Needs `nl-js-byte-compile'.  Engine files loaded compiled are left alone.
-On NeLisp this takes about 15 seconds and makes long programs up to three
-times as fast, so it is off there.")
+On NeLisp this takes about 15 seconds; with it long programs run up to
+four times as fast.")
 
 (defconst nl-js--realm-vars
   '(nl-js--object-proto nl-js--function-proto nl-js--array-proto nl-js--string-proto

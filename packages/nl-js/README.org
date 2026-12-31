@@ -11,8 +11,10 @@ walks the tree at run time (a NeLisp started without its byte compiler
 evaluates the generated code instead, after rewriting it to make fewer
 calls, since there a call costs less than the same work written out).  Generator and async bodies are rewritten into
 continuation closures.  The functions of the engine are byte-compiled when
-the first realm is made, on Emacs only: on NeLisp that takes about 15 s
-(set =nl-js-compile-engine= to t for long programs, about three times as fast).  A loop of two million steps took 2.10 s as an
+the first realm is made.  On NeLisp nothing is byte-compiled unless
+=nl-js-byte-compile= is t: compiling the engine takes about 15 s there and a
+program often longer to compile than to run; long programs gain up to four times.
+A loop of two million steps took 2.10 s as an
 evaluated closure and 0.10 s byte-compiled on NeLisp (0.85 s and 0.30 s on
 Emacs), so byte compilation is used.
 

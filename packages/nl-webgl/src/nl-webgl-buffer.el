@@ -368,6 +368,10 @@ integers, STRIDE bytes apart (0: tightly packed), from byte OFFSET."
   (let ((a (nl-webgl--attrib gl index)))
     (when a
       (cond ((eql pname nl-webgl-VERTEX_ATTRIB_ARRAY_ENABLED) (nl-webgl--attrib-enabled a))
+            ;; VERTEX_ATTRIB_ARRAY_DIVISOR_ANGLE
+            ((and (eql pname #x88FE)
+                  (member "ANGLE_instanced_arrays" (nl-webgl--context-extensions gl)))
+             (nl-webgl--attrib-divisor a))
             ((eql pname nl-webgl-VERTEX_ATTRIB_ARRAY_SIZE) (nl-webgl--attrib-size a))
             ((eql pname nl-webgl-VERTEX_ATTRIB_ARRAY_STRIDE) (nl-webgl--attrib-stride a))
             ((eql pname nl-webgl-VERTEX_ATTRIB_ARRAY_TYPE) (nl-webgl--attrib-type a))

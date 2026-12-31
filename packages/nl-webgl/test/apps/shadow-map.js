@@ -1,0 +1,45 @@
+if (!gl.getExtension('WEBGL_depth_texture')) throw new Error('no depth textures');
+var depthProgram = program('attribute vec3 a; uniform mat4 m; void main(){ gl_Position = m * vec4(a, 1.0); }',
+  precision + 'void main(){ gl_FragColor = vec4(1.0); }');
+var shade = program('attribute vec3 a; uniform mat4 m; uniform mat4 light; varying vec4 l; void main(){ l = light * vec4(a, 1.0); gl_Position = m * vec4(a, 1.0); }',
+  precision + 'uniform sampler2D map; uniform vec3 color; varying vec4 l; void main(){ vec3 q = l.xyz / l.w * 0.5 + 0.5;' +
+  ' float d = texture2D(map, q.xy).r; gl_FragColor = vec4(q.z - 0.01 > d ? color * 0.35 : color, 1.0); }');
+var color = texture(64, null, gl.NEAREST);
+var depth = gl.createTexture();
+gl.bindTexture(gl.TEXTURE_2D, depth);
+gl.texImage2D(gl.TEXTURE_2D, 0, gl.DEPTH_COMPONENT, 64, 64, 0, gl.DEPTH_COMPONENT, gl.UNSIGNED_INT, null);
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+var fb = gl.createFramebuffer();
+gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, color, 0);
+gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, depth, 0);
+if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) throw new Error('incomplete');
+var lightView = multiply(perspective(0.9, 1, 1, 12), multiply(translate(0, 0, -6), multiply(rotateX(0.9), rotateY(0.5))));
+var view = multiply(perspective(0.9, 1, 0.5, 20), multiply(translate(0, 0, -6), rotateX(0.6)));
+var floor = [-2.5, -1, -2.5, 2.5, -1, -2.5, 2.5, -1, 2.5, -2.5, -1, -2.5, 2.5, -1, 2.5, -2.5, -1, 2.5];
+var mesh = cube();
+var box = [];
+mesh.indices.forEach(function (i) { box.push(mesh.positions[3 * i] * 0.6, mesh.positions[3 * i + 1] * 0.6 + 0.1, mesh.positions[3 * i + 2] * 0.6); });
+gl.enable(gl.DEPTH_TEST);
+gl.viewport(0, 0, 64, 64);
+clear(0, 0, 0);
+gl.useProgram(depthProgram);
+gl.uniformMatrix4fv(uniform(depthProgram, 'm'), false, lightView);
+attribute(depthProgram, 'a', box, 3);
+gl.drawArrays(gl.TRIANGLES, 0, 36);
+gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+gl.viewport(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight);
+clear(0.1, 0.1, 0.2);
+gl.useProgram(shade);
+gl.bindTexture(gl.TEXTURE_2D, depth);
+gl.uniformMatrix4fv(uniform(shade, 'm'), false, view);
+gl.uniformMatrix4fv(uniform(shade, 'light'), false, lightView);
+gl.uniform3f(uniform(shade, 'color'), 0.8, 0.8, 0.7);
+attribute(shade, 'a', floor, 3);
+gl.drawArrays(gl.TRIANGLES, 0, 6);
+gl.uniform3f(uniform(shade, 'color'), 0.9, 0.4, 0.2);
+attribute(shade, 'a', box, 3);
+gl.drawArrays(gl.TRIANGLES, 0, 36);
