@@ -63,7 +63,8 @@ the nearest such element around it; other markup is left out.
 
 * Missing
 CSS layout, HTML other than what canvas pages use, audio, video, network,
-workers, WebGL 2.
+workers.  WebGL 2 is off: with =nl-webgl-enable-webgl2= non-nil, =getContext('webgl2')= is nl-webgl's
+incomplete WebGL 2, drawn on the CPU.
 
 =getContext('webgl')= is [[file:../nl-webgl/README.org][nl-webgl]] when it can be loaded, else null: =gl.canvas= is
 the element, a new width or height is followed, and =toDataURL=, =drawImage=

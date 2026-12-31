@@ -289,6 +289,23 @@ console.log(big.getContext('webgl'));
       (should (= (nl-canvas-host-test--pixel host 5 1) #xff0000ff)))))
 
 
+(defvar nl-webgl-enable-webgl2)
+
+(ert-deftest nl-canvas-host-webgl2 ()
+  "With `nl-webgl-enable-webgl2' a page gets a WebGL 2 context."
+  (let* ((nl-webgl-enable-webgl2 t)
+         (host (nl-canvas-host-test--open
+                "<canvas id=\"c\" width=\"4\" height=\"4\"></canvas><script>
+var gl = c.getContext('webgl2');
+console.log(gl instanceof WebGL2RenderingContext, c.getContext('webgl2') === gl,
+  c.getContext('webgl'), typeof gl.texStorage2D);
+gl.clearColor(0, 1, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT);
+</script>")))
+    (nl-canvas-host-frame host 40)
+    (should-not nl-canvas-host-test--errors)
+    (should (equal (nl-canvas-host-test--lines) '("true true null function")))
+    (should (= (nl-canvas-host-test--pixel host 1 1) #x00ff00ff))))
+
 (ert-deftest nl-canvas-host-hostile-input ()
   (dolist (call (list (lambda () (nl-canvas-host-open 5))
                       (lambda () (nl-canvas-host-open "no-such-file.html"))

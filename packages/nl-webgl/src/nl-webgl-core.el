@@ -732,10 +732,16 @@ when every alpha byte is 255."
     "WEBGL_depth_texture")
   "The extensions a context can enable.")
 
+(defvar nl-webgl2-extensions)
+
+(defun nl-webgl--extension-names (gl)
+  "Return the names of the extensions GL can enable."
+  (if (nl-webgl--context-es3 gl) nl-webgl2-extensions nl-webgl-extensions))
+
 (defun nl-webgl-enable-extension (gl name)
   "Enable the extension NAME of GL.  Return nil when there is no such one."
   (nl-webgl--check gl)
-  (when (member name nl-webgl-extensions)
+  (when (member name (nl-webgl--extension-names gl))
     (unless (member name (nl-webgl--context-extensions gl))
       (push name (nl-webgl--context-extensions gl)))
     t))

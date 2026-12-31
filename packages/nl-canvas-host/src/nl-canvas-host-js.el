@@ -260,7 +260,7 @@ Do nothing when FUNCTION is not a function."
   (width 0) (height 0)
   dirty                          ; nil, t (all) or [X0 Y0 X1 Y1]
   context                        ; JavaScript context object
-  context-type                   ; "2d", "webgl", "bitmaprenderer" or nil
+  context-type                   ; "2d", "webgl", "webgl2", "bitmaprenderer" or nil
   context-data                   ; record of the 2d context
   broken                         ; an image that failed to load
   data)                          ; data of the image element

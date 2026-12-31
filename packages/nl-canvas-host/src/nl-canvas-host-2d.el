@@ -723,16 +723,20 @@ Throw when VALUE is not an image source or is broken."
             (have :null)
             (t (nl-canvas-host-2d--context node)
                (nl-canvas-host-node-context node))))
-     ((member name '("webgl" "experimental-webgl"))
-      (cond ((equal have "webgl") (nl-canvas-host-node-context node))
-            (have :null)
-            (nl-canvas-host-webgl-function
-             (let ((object (funcall nl-canvas-host-webgl-function host node
-                                    (if (nl-canvas-host--given attributes) attributes :null))))
-               (if (not object) :null
-                 (setf (nl-canvas-host-node-context-type node) "webgl"
-                       (nl-canvas-host-node-context node) object))))
-            (t (nl-canvas-host--warn-once host "WebGL") :null)))
+     ((or (member name '("webgl" "experimental-webgl"))
+          (and (equal name "webgl2") (nl-canvas-host-webgl2-p)))
+      (let ((kind (if (equal name "webgl2") "webgl2" "webgl")))
+        (cond ((equal have kind) (nl-canvas-host-node-context node))
+              (have :null)
+              (nl-canvas-host-webgl-function
+               (let ((object (let ((nl-canvas-host-webgl-kind kind))
+                               (funcall nl-canvas-host-webgl-function host node
+                                        (if (nl-canvas-host--given attributes) attributes
+                                          :null)))))
+                 (if (not object) :null
+                   (setf (nl-canvas-host-node-context-type node) kind
+                         (nl-canvas-host-node-context node) object))))
+              (t (nl-canvas-host--warn-once host "WebGL") :null))))
      ((member name '("webgl2" "bitmaprenderer" "webgpu"))
       (nl-canvas-host--warn-once host name)
       :null)

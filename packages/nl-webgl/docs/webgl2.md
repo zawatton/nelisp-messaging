@@ -32,7 +32,13 @@ is linked, never by a test per vertex or per pixel.
 ## Left out
 
 - Compressed texture formats (`compressedTexImage*`): three.js uses them only for compressed assets.
-- `RGB9_E5`, `R11F_G11F_B10F` as render targets; `SRGB8_ALPHA8` render targets keep 8 bit storage.
+- `RGB9_E5`, `R11F_G11F_B10F`, `SRGB8_ALPHA8` and the integer formats as render targets (the framebuffer
+  is reported incomplete).
+- `gl_FragDepth`: the rasterizer tests depth before it shades, so a program that writes it does not link.
+- A layer of an array or 3D texture as a depth or stencil attachment.
+- `R` and `RG` render targets keep all the colour channels a shader writes.
+- `textureOffset` and the other offset functions of GLSL ES 3.00, `pack*`, `unpack*`, `modf`.
+- Uploads from a `PIXEL_UNPACK_BUFFER`, and a part of a picture (a `texImage2D` of another size).
 - `texElementSubImage2D` and other calls of no published WebGL 2 specification.
 - WebXR (`makeXRCompatible` answers a resolved promise at most).
 - More than 4 colour attachments, more than 4 samples.

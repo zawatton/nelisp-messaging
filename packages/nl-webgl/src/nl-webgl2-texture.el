@@ -352,6 +352,10 @@ for two dimensional images apply.  Records the GL error when DATA does not fit."
     (cond
      ((not info) (nl-webgl--error gl nl-webgl-INVALID_VALUE))
      ((not (nl-webgl2--size-ok gl level width height depth)) nil)
+     ((and (nl-webgl--image-p source)    ; no sub-rectangle of a picture
+           (not (and (= width (nl-webgl--image-width source))
+                     (= height (nl-webgl--image-height source)))))
+      (nl-webgl--error gl nl-webgl-INVALID_VALUE))
      ((not (nl-webgl2--mutable-p gl (car bound))) nil)
      (t (let ((made (if (nl-webgl--image-p source)
                         (nl-webgl2--image-texels gl info format type source)

@@ -44,10 +44,20 @@
 (declare-function nl-canvas-get-image-data "nl-canvas-data")
 (declare-function nl-canvas-image-data-data "nl-canvas-data")
 (declare-function nl-webgl-js-2d-context "nl-webgl-js-2d")
+(declare-function nl-webgl2-create-context "nl-webgl2")
+(declare-function nl-webgl2--slice "nl-webgl2")
+(declare-function nl-webgl2-get-buffer-sub-data "nl-webgl2")
 (require 'nl-webgl)
+(defvar nl-webgl2--constant-names)
+
+(defvar nl-webgl-enable-webgl2 nil
+  "Non-nil lets `getContext' of \"webgl2\" make a WebGL 2 context.
+It is off because WebGL 2 is not complete: libraries that find it choose it
+over WebGL 1.  Set it before the canvas or the document is made.")
 
 (cl-defstruct (nl-webgl-js--canvas (:constructor nl-webgl-js--canvas-make) (:copier nil))
-  realm object width height gl context wrappers prototypes (extensions nil) on-draw source-function)
+  realm object width height gl context wrappers prototypes (extensions nil) on-draw source-function
+  (kind nil))                           ; "webgl" or "webgl2"
 
 (defvar nl-webgl-js-source-function nil
   "Function (OBJECT) returning the nl-canvas of an element of the host, or nil.
@@ -89,6 +99,41 @@
     ("vertexAttribPointer" 6) ("viewport" 4))
   "The methods of WebGL 1 and how many arguments each takes (nil: it varies).")
 
+(defconst nl-webgl-js--methods2
+  '(("beginQuery" 2) ("beginTransformFeedback" 1) ("bindBufferBase" 3) ("bindBufferRange" 5)
+    ("bindSampler" 2) ("bindTransformFeedback" 2) ("bindVertexArray" 1) ("blitFramebuffer" 10)
+    ("bufferData" 5) ("bufferSubData" 5) ("clearBufferfi" 4) ("clearBufferfv" 3)
+    ("clearBufferiv" 3) ("clearBufferuiv" 3) ("clientWaitSync" 3) ("copyBufferSubData" 5)
+    ("copyTexSubImage3D" 9) ("createQuery" 0) ("createSampler" 0) ("createTransformFeedback" 0)
+    ("createVertexArray" 0) ("deleteQuery" 1) ("deleteSampler" 1) ("deleteSync" 1)
+    ("deleteTransformFeedback" 1) ("deleteVertexArray" 1) ("drawArraysInstanced" 4)
+    ("drawBuffers" 1) ("drawElementsInstanced" 5) ("drawRangeElements" 6) ("endQuery" 1)
+    ("endTransformFeedback" 0) ("fenceSync" 2) ("framebufferTextureLayer" 5)
+    ("getActiveUniformBlockName" 2) ("getActiveUniformBlockParameter" 3)
+    ("getActiveUniforms" 3) ("getBufferSubData" 5) ("getIndexedParameter" 2)
+    ("getInternalformatParameter" 3) ("getQuery" 2) ("getQueryParameter" 2)
+    ("getSamplerParameter" 2) ("getSyncParameter" 2) ("getTransformFeedbackVarying" 2)
+    ("getUniformBlockIndex" 2) ("getUniformIndices" 2) ("invalidateFramebuffer" 2)
+    ("invalidateSubFramebuffer" 6) ("isQuery" 1) ("isSampler" 1) ("isSync" 1)
+    ("isTransformFeedback" 1) ("isVertexArray" 1) ("pauseTransformFeedback" 0)
+    ("readBuffer" 1) ("renderbufferStorageMultisample" 5) ("resumeTransformFeedback" 0)
+    ("samplerParameterf" 3) ("samplerParameteri" 3) ("texImage3D" nil) ("texStorage2D" 5)
+    ("texStorage3D" 6) ("texSubImage3D" nil) ("transformFeedbackVaryings" 3)
+    ("uniform1fv" 4) ("uniform2fv" 4) ("uniform3fv" 4) ("uniform4fv" 4) ("uniform1iv" 4)
+    ("uniform2iv" 4) ("uniform3iv" 4) ("uniform4iv" 4) ("uniform1ui" 2) ("uniform2ui" 3)
+    ("uniform3ui" 4) ("uniform4ui" 5) ("uniform1uiv" 4) ("uniform2uiv" 4)
+    ("uniform3uiv" 4) ("uniform4uiv" 4) ("uniformBlockBinding" 3) ("uniformMatrix2fv" 5)
+    ("uniformMatrix3fv" 5) ("uniformMatrix4fv" 5) ("uniformMatrix2x3fv" 5)
+    ("uniformMatrix3x2fv" 5) ("uniformMatrix2x4fv" 5) ("uniformMatrix4x2fv" 5)
+    ("uniformMatrix3x4fv" 5) ("uniformMatrix4x3fv" 5) ("vertexAttribDivisor" 2)
+    ("vertexAttribI4i" 5) ("vertexAttribI4iv" 2) ("vertexAttribI4ui" 5)
+    ("vertexAttribI4uiv" 2) ("vertexAttribIPointer" 5) ("waitSync" 3))
+  "What WebGL 2 adds to `nl-webgl-js--methods', or takes more arguments for.")
+
+(defconst nl-webgl-js--classes2
+  '("WebGLSampler" "WebGLQuery" "WebGLSync" "WebGLTransformFeedback" "WebGLVertexArrayObject")
+  "The object classes WebGL 2 adds.")
+
 (defconst nl-webgl-js--classes
   '("WebGLBuffer" "WebGLFramebuffer" "WebGLProgram" "WebGLRenderbuffer" "WebGLShader"
     "WebGLTexture" "WebGLUniformLocation" "WebGLVertexArrayObjectOES"))
@@ -99,7 +144,17 @@
     (intern (concat "nl-webgl-"
                     (downcase (replace-regexp-in-string
                                "\\([A-Z]\\)" "-\\1"
-                               (replace-regexp-in-string "2D" "-2d" name t t)))))))
+                               (replace-regexp-in-string
+                                "3D" "-3d" (replace-regexp-in-string "2D" "-2d" name t t)
+                                t t)))))))
+
+(defun nl-webgl-js--function (name kind)
+  "Return the Lisp function of the method NAME of a context of KIND."
+  (let ((plain (nl-webgl-js--lisp-name name)))
+    (or (and (equal kind "webgl2")
+             (let ((two (intern (concat "nl-webgl2-" (substring (symbol-name plain) 9)))))
+               (and (fboundp two) two)))
+        plain)))
 
 ;;;; Values from JavaScript.
 
@@ -282,14 +337,25 @@ It keeps them premultiplied, so translucent colours lose precision."
         ((nl-webgl--shader-p value) "WebGLShader")
         ((nl-webgl--texture-p value) "WebGLTexture")
         ((nl-webgl--location-p value) "WebGLUniformLocation")
-        ((nl-webgl--vertex-array-p value) "WebGLVertexArrayObjectOES")))
+        ((nl-webgl--vertex-array-p value) "WebGLVertexArrayObjectOES")
+        ;; The predicates of nl-webgl2, which only a WebGL 2 page has loaded.
+        ((and (recordp value)
+              (cdr (assq (aref value 0) '((nl-webgl2--sampler . "WebGLSampler")
+                                          (nl-webgl2--query . "WebGLQuery")
+                                          (nl-webgl2--sync-object . "WebGLSync")
+                                          (nl-webgl2--feedback . "WebGLTransformFeedback"))))))))
 
 (defun nl-webgl-js--wrap (canvas value)
   "Return the JavaScript object of the WebGL object VALUE of CANVAS."
   (or (gethash value (nl-webgl-js--canvas-wrappers canvas))
-      (let ((object (nl-js--make (cdr (assoc (nl-webgl-js--class-of value)
-                                             (nl-webgl-js--canvas-prototypes canvas)))
-                                 'Object)))
+      (let ((object (nl-js--make
+                     (cdr (assoc (let ((class (nl-webgl-js--class-of value)))
+                                   (if (and (equal class "WebGLVertexArrayObjectOES")
+                                            (equal (nl-webgl-js--canvas-kind canvas) "webgl2"))
+                                       "WebGLVertexArrayObject"
+                                     class))
+                                 (nl-webgl-js--canvas-prototypes canvas)))
+                     'Object)))
         (nl-js-set-host-data object value)
         (puthash value object (nl-webgl-js--canvas-wrappers canvas)))))
 
@@ -325,12 +391,17 @@ It keeps them premultiplied, so translucent colours lose precision."
           VERTEX_ATTRIB_ARRAY_ENABLED VERTEX_ATTRIB_ARRAY_NORMALIZED)
   "The parameters whose value is a boolean.")
 
+(defconst nl-webgl-js--boolean-names2
+  '(RASTERIZER_DISCARD TRANSFORM_FEEDBACK_ACTIVE TRANSFORM_FEEDBACK_PAUSED
+                       QUERY_RESULT_AVAILABLE TEXTURE_IMMUTABLE_FORMAT)
+  "The further boolean parameters of WebGL 2.")
+
 (defun nl-webgl-js--result (canvas method value arguments)
   "Return for CANVAS the JavaScript result VALUE of METHOD with ARGUMENTS."
   (cond
    ((string-prefix-p "is" method) (and value t))
    ((not (or (string-prefix-p "get" method) (string-prefix-p "create" method)
-             (equal method "checkFramebufferStatus")))
+             (member method '("checkFramebufferStatus" "fenceSync" "clientWaitSync"))))
     :undefined)
    ((null value)
     (let ((pname (car (last arguments))))
@@ -338,7 +409,9 @@ It keeps them premultiplied, so translucent colours lose precision."
                   (or (string-suffix-p "Parameter" method) (equal method "getVertexAttrib"))
                   (cl-some (lambda (n)
                              (eql pname (symbol-value (intern (format "nl-webgl-%s" n)))))
-                           nl-webgl-js--boolean-names))
+                           (if (equal (nl-webgl-js--canvas-kind canvas) "webgl2")
+                               (append nl-webgl-js--boolean-names nl-webgl-js--boolean-names2)
+                             nl-webgl-js--boolean-names)))
              nil)
             ((member method '("getAttachedShaders")) (nl-js--array nil))
             (t :null))))
@@ -355,7 +428,9 @@ It keeps them premultiplied, so translucent colours lose precision."
             (t (nl-js--array list)))))
    ((keywordp (car-safe value)) (nl-webgl-js--record value))
    ((consp value)
-    (nl-js--array (mapcar (lambda (v) (nl-webgl-js--wrap canvas v)) value)))
+    (nl-js--array (mapcar (lambda (v)
+                            (if (nl-webgl-js--class-of v) (nl-webgl-js--wrap canvas v) v))
+                          value)))
    (t value)))
 
 ;;;; The context object.
@@ -373,11 +448,45 @@ It keeps them premultiplied, so translucent colours lose precision."
         (nl-js--typed-set-impl target i (aref data i))))
     :undefined))
 
+(defun nl-webgl-js--get-buffer-sub-data (gl arguments)
+  "Run getBufferSubData on GL with the JavaScript ARGUMENTS."
+  (let ((target (nth 2 arguments)))
+    (unless (and (nl-js--objectp target) (eq (aref target 3) 'TypedArray))
+      (nl-js--throw-error "TypeError" "getBufferSubData needs a typed array"))
+    (let* ((array (nl-webgl-js--typed target))
+           (data (nl-webgl-array-data array)))
+      (apply #'nl-webgl2-get-buffer-sub-data gl
+             (nl-webgl-js--value (car arguments)) (nl-webgl-js--value (cadr arguments))
+             array (mapcar #'nl-webgl-js--value (nthcdr 3 arguments)))
+      (dotimes (i (length data))
+        (nl-js--typed-set-impl target i (aref data i))))
+    :undefined))
+
+(defun nl-webgl-js--ranged (name arguments)
+  "Apply the source offset and length of the uniform call NAME to ARGUMENTS."
+  (let* ((at (if (string-prefix-p "uniformMatrix" name) 2 1))
+         (more (nthcdr (1+ at) arguments)))
+    (if (not more)
+        arguments
+      (let* ((data (nth at arguments))
+             (start (car more))
+             (length (or (cadr more) 0))
+             (cut (if (vectorp data)
+                      (let ((end (if (= length 0) (length data) (+ start length))))
+                        (unless (<= 0 start end (length data))
+                          (nl-js--throw-error "TypeError" "%s: range outside the data" name))
+                        (cl-subseq data start end))
+                    (nl-webgl2--slice data start length))))
+        (append (cl-subseq arguments 0 at) (list cut))))))
+
 (defun nl-webgl-js--method (canvas name count &optional lisp)
   "Return the function of the method NAME of CANVAS taking COUNT arguments.
 LISP is the function to call when it is not the one NAME gives."
-  (let ((function (or lisp (nl-webgl-js--lisp-name name)))
-        (gl (nl-webgl-js--canvas-gl canvas)))
+  (let* ((kind (nl-webgl-js--canvas-kind canvas))
+         (function (or lisp (nl-webgl-js--function name kind)))
+         (ranged (and (equal kind "webgl2")
+                      (string-match-p "\\`uniform\\(?:Matrix.+\\|[1-4]u?[fi]\\)v\\'" name)))
+         (gl (nl-webgl-js--canvas-gl canvas)))
     (lambda (_this &rest arguments)
       (when (and count (> (length arguments) count))
         (setq arguments (butlast arguments (- (length arguments) count))))
@@ -386,18 +495,24 @@ LISP is the function to call when it is not the one NAME gives."
       (let* ((problem nil)
              (result
               (condition-case err
-                  (if (equal name "readPixels")
-                      (nl-webgl-js--read-pixels gl arguments)
+                  (cond
+                   ((equal name "readPixels")
+                    (nl-webgl-js--read-pixels gl arguments))
+                   ((equal name "getBufferSubData")
+                    (nl-webgl-js--get-buffer-sub-data gl arguments))
+                   (t
                     (let* ((nl-webgl-js-source-function
                             (or (nl-webgl-js--canvas-source-function canvas)
                                 nl-webgl-js-source-function))
                            (converted (mapcar #'nl-webgl-js--value arguments)))
                       ;; A script's true, false and null are numbers to GL.
                       (when (and converted
-                                 (string-match-p "\\`\\(?:uniform[1-4][fi]\\|vertexAttrib[1-4]f\\)\\'" name))
+                                 (string-match-p "\\`\\(?:uniform[1-4]u?[fi]\\|vertexAttrib[1-4]f\\)\\'" name))
                         (setcdr converted (mapcar (lambda (v) (pcase v ('t 1) ('nil 0) (_ v)))
                                                   (cdr converted))))
-                      (nl-webgl-js--result canvas name (apply function gl converted) converted)))
+                      (when ranged
+                        (setq converted (nl-webgl-js--ranged name converted)))
+                      (nl-webgl-js--result canvas name (apply function gl converted) converted))))
                 (nl-webgl-error (setq problem (format "%s" (car (cdr err)))) nil)
                 (wrong-number-of-arguments (setq problem "wrong number of arguments") nil)
                 (wrong-type-argument (setq problem "bad argument") nil))))
@@ -452,14 +567,31 @@ LISP is the function to call when it is not the one NAME gives."
           (push made (nl-webgl-js--canvas-extensions canvas)))
         (cdr made)))))
 
-(defun nl-webgl-js--constants (object)
-  "Define the WebGL constants on the JavaScript OBJECT."
-  (dolist (n nl-webgl--constant-names)
+(defun nl-webgl-js--constants (object &optional two)
+  "Define the WebGL constants on the JavaScript OBJECT, those of WebGL 2 when TWO."
+  (dolist (n (if two
+                 (append nl-webgl--constant-names nl-webgl2--constant-names)
+               nl-webgl--constant-names))
     (nl-js--define object (nl-js-to-utf16 (symbol-name n))
                    (symbol-value (intern (format "nl-webgl-%s" n))) nil t nil)))
 
-(defun nl-webgl-js--new-context (canvas attributes)
-  "Make the context of CANVAS with the JavaScript ATTRIBUTES."
+(defun nl-webgl-js--kind (kind)
+  "Return the context kind that getContext of KIND makes, or nil."
+  (cond ((member kind '("webgl" "experimental-webgl")) "webgl")
+        ((and nl-webgl-enable-webgl2 (equal kind "webgl2")) "webgl2")))
+
+(defun nl-webgl-js--get-context (canvas kind attributes)
+  "Return the context of CANVAS for getContext of KIND with ATTRIBUTES, or :null."
+  (let ((kind (nl-webgl-js--kind kind)))
+    (cond ((not kind) :null)
+          ((not (nl-webgl-js--canvas-context canvas))
+           (nl-webgl-js--new-context canvas attributes kind))
+          ((equal kind (nl-webgl-js--canvas-kind canvas))
+           (nl-webgl-js--canvas-context canvas))
+          (t :null))))
+
+(defun nl-webgl-js--new-context (canvas attributes &optional kind)
+  "Make the context of CANVAS with the JavaScript ATTRIBUTES, of KIND."
   (let ((plist nil))
     (when (nl-js--objectp attributes)
       (dolist (a '(("alpha" . :alpha) ("depth" . :depth) ("stencil" . :stencil)
@@ -470,15 +602,24 @@ LISP is the function to call when it is not the one NAME gives."
             (setq plist (cons (cdr a) (cons (nl-js--truthy v) plist)))))))
     (unless (plist-member plist :antialias)
       (setq plist (cons :antialias (cons t plist))))
-    (let ((gl (nl-webgl-create-context (nl-webgl-js--canvas-width canvas)
-                                       (nl-webgl-js--canvas-height canvas) plist))
-          (context (nl-js--make (cdr (assoc "WebGLRenderingContext"
-                                            (nl-webgl-js--canvas-prototypes canvas)))
-                                'Object)))
+    (let* ((two (equal kind "webgl2"))
+           (gl (progn
+                 (when two (require 'nl-webgl2))
+                 (funcall (if two #'nl-webgl2-create-context #'nl-webgl-create-context)
+                          (nl-webgl-js--canvas-width canvas)
+                          (nl-webgl-js--canvas-height canvas) plist)))
+           (context (nl-js--make
+                     (cdr (assoc (if two "WebGL2RenderingContext" "WebGLRenderingContext")
+                                 (nl-webgl-js--canvas-prototypes canvas)))
+                     'Object)))
       (setf (nl-webgl-js--canvas-gl canvas) gl
-            (nl-webgl-js--canvas-context canvas) context)
-      (nl-webgl-js--constants context)
-      (dolist (m nl-webgl-js--methods)
+            (nl-webgl-js--canvas-context canvas) context
+            (nl-webgl-js--canvas-kind canvas) (if two "webgl2" "webgl"))
+      (nl-webgl-js--constants context two)
+      ;; A later entry of the same name replaces the WebGL 1 one.
+      (dolist (m (if two
+                     (append nl-webgl-js--methods nl-webgl-js--methods2)
+                   nl-webgl-js--methods))
         (nl-js--define context (nl-js-to-utf16 (car m))
                        (nl-js--closure
                         (let ((f (nl-webgl-js--method canvas (car m) (cadr m))))
@@ -494,7 +635,8 @@ LISP is the function to call when it is not the one NAME gives."
       (nl-js--define context "getSupportedExtensions"
                      (nl-js--closure
                       (lambda (_this &rest _)
-                        (nl-js--array (mapcar #'nl-js-to-utf16 nl-webgl-extensions)))
+                        (nl-js--array (mapcar #'nl-js-to-utf16
+                                              (nl-webgl--extension-names gl))))
                       "getSupportedExtensions" 0)
                      t nil t)
       (nl-js--define context "canvas" (nl-webgl-js--canvas-object canvas) nil t nil)
@@ -504,14 +646,28 @@ LISP is the function to call when it is not the one NAME gives."
 
 ;;;; A canvas element of a host that has its own document.
 
+(defun nl-webgl-js--class-names ()
+  "Return the names of the classes a realm gets, the context class first."
+  (let ((one (cons "WebGLRenderingContext" nl-webgl-js--classes)))
+    (if nl-webgl-enable-webgl2
+        (progn (require 'nl-webgl2)
+               (append one (cons "WebGL2RenderingContext" nl-webgl-js--classes2)))
+      one)))
+
+(defun nl-webgl-js--class-constants (classes)
+  "Put the constants on the context classes among CLASSES."
+  (nl-webgl-js--constants (cdr (car classes)))
+  (let ((two (assoc "WebGL2RenderingContext" classes)))
+    (when two (nl-webgl-js--constants (cdr two) t))))
+
 (defun nl-webgl-js--classes-of (realm)
   "Define the WebGL classes in REALM and return the alist of their prototypes."
   (let ((classes (mapcar (lambda (name) (cons name (nl-js-define-class realm name)))
-                         (cons "WebGLRenderingContext" nl-webgl-js--classes))))
+                         (nl-webgl-js--class-names))))
     (nl-js--call-in
      realm
      (lambda ()
-       (nl-webgl-js--constants (cdr (car classes)))
+       (nl-webgl-js--class-constants classes)
        (mapcar (lambda (c)
                  (let ((prototype (nl-js--get (cdr c) "prototype")))
                    (nl-js--define prototype nl-js--sym-to-string-tag
@@ -520,20 +676,24 @@ LISP is the function to call when it is not the one NAME gives."
                classes)))))
 
 (defun nl-webgl-js-attach (realm element width height attributes
-                                 &optional prototypes on-draw source)
+                                 &optional prototypes on-draw source kind)
   "Make the WebGL context of ELEMENT, a canvas object of REALM.
 WIDTH and HEIGHT size the drawing buffer and ATTRIBUTES is the JavaScript
 argument of getContext.  PROTOTYPES is `nl-webgl-js-prototypes' of an earlier
 handle of REALM, so that the classes are defined once.  ON-DRAW is called
 after each call that draws or clears.  SOURCE is used as
-`nl-webgl-js-source-function` in the calls of this context.
+`nl-webgl-js-source-function` in the calls of this context.  KIND is the
+first argument of getContext, \"webgl\" when nil; the caller checks it with
+`nl-webgl-js--kind'.
 Return a handle."
   (let ((canvas (nl-webgl-js--canvas-make
                  :realm realm :object element :width width :height height
                  :wrappers (make-hash-table :test 'eq :weakness 'key)
                  :on-draw on-draw :source-function source
                  :prototypes (or prototypes (nl-webgl-js--classes-of realm)))))
-    (nl-js--call-in realm (lambda () (nl-webgl-js--new-context canvas attributes)))
+    (nl-js--call-in realm (lambda ()
+                            (nl-webgl-js--new-context canvas attributes
+                                                      (nl-webgl-js--kind (or kind "webgl")))))
     canvas))
 
 (defun nl-webgl-js-define-classes (realm)
@@ -627,7 +787,7 @@ picture, is overwritten and returned when it has the size of the buffer."
 (defun nl-webgl-js--realm-setup (canvas)
   "Give the realm of CANVAS the WebGL classes and constants."
   (let* ((realm (nl-webgl-js--canvas-realm canvas))
-         (names (cons "WebGLRenderingContext" nl-webgl-js--classes))
+         (names (nl-webgl-js--class-names))
          (classes (mapcar (lambda (name) (cons name (nl-js-define-class realm name)))
                           names)))
     ;; Libraries tell the objects apart by their class tags.
@@ -637,7 +797,7 @@ picture, is overwritten and returned when it has the size of the buffer."
     (nl-js--call-in
      realm
      (lambda ()
-       (nl-webgl-js--constants (cdr (car classes)))
+       (nl-webgl-js--class-constants classes)
        (setf (nl-webgl-js--canvas-prototypes canvas)
              (mapcar (lambda (c) (cons (car c) (nl-js--get (cdr c) "prototype")))
                      classes))))))
@@ -667,11 +827,8 @@ Return a handle for `nl-webgl-js-context' and `nl-webgl-js-document'."
                             (cons "clientHeight" (list (car (funcall size 'height)) nil)))
            :methods (list (cons "getContext"
                                 (lambda (_this &rest a)
-                                  (let ((kind (and a (nl-webgl-js--value (car a)))))
-                                    (if (not (member kind '("webgl" "experimental-webgl")))
-                                        :null
-                                      (or (nl-webgl-js--canvas-context canvas)
-                                          (nl-webgl-js--new-context canvas (cadr a))))))))))
+                                  (nl-webgl-js--get-context
+                                   canvas (and a (nl-webgl-js--value (car a))) (cadr a)))))))
     (nl-webgl-js--realm-setup canvas)
     canvas))
 
@@ -778,7 +935,7 @@ those of `nl-js-dom-install'."
          (nl-webgl-js-2d-context realm element
                                  (lambda () (nl-webgl-js--surface element))
                                  #'nl-webgl-js--canvas-source))
-        ((equal type "webgl")
+        ((nl-webgl-js--kind type)
          (let ((canvas (nl-webgl-js--canvas-make
                         :realm realm
                         :width (max 1 (nl-webgl-js--element-size element "width"))
@@ -787,7 +944,8 @@ those of `nl-js-dom-install'."
                         :prototypes (nl-webgl-js--canvas-prototypes shared)
                         :wrappers (make-hash-table :test 'eq :weakness 'key))))
            (puthash element (cons 'webgl canvas) nl-webgl-js--sources)
-           (nl-webgl-js--new-context canvas (or attributes :undefined))))))
+           (nl-webgl-js--new-context canvas (or attributes :undefined)
+                                     (nl-webgl-js--kind type))))))
      plist)
     (setq shared (nl-webgl-js--canvas-make :realm realm))
     (nl-webgl-js--realm-setup shared)
