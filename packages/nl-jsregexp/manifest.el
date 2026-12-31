@@ -1,1 +1,1 @@
-(:name "nl-jsregexp" :version "0.1.0" :requires ())
+(:name "nl-jsregexp" :version "0.1.1" :requires ())

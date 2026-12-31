@@ -70,6 +70,27 @@
             (progn (when strict (nl-js--type-error "'deleteProperty' on proxy: trap returned falsish")) nil))
       (nl-js--delete target key strict))))
 
+(defun nl-js--proxy-own (p key)
+  "Raw own property KEY of the proxy P, as `nl-js--own' gives it."
+  (let ((trap (nl-js--trap p "getOwnPropertyDescriptor"))
+        (target (nl-js--proxy-target p)))
+    (if (not trap) (nl-js--own target key)
+      (let ((d (funcall (car trap) (cdr trap) target
+                        (if (stringp key) key
+                          (if (numberp key) (nl-js--to-key key) key)))))
+        (cond ((eq d :undefined) nl-js--absent)
+              ((not (nl-js--objectp d))
+               (nl-js--type-error "getOwnPropertyDescriptor trap returned no object"))
+              (t (let* ((getter (nl-js--get d "get"))
+                        (setter (nl-js--get d "set"))
+                        (accessor (not (and (eq getter :undefined) (eq setter :undefined)))))
+                   (vector (if accessor getter (nl-js--get d "value"))
+                           (and accessor setter)
+                           accessor
+                           (nl-js--truthy (nl-js--get d "writable"))
+                           (nl-js--truthy (nl-js--get d "enumerable"))
+                           (nl-js--truthy (nl-js--get d "configurable"))))))))))
+
 (defun nl-js--proxy-own-keys (p)
   (let ((trap (nl-js--trap p "ownKeys")) (target (nl-js--proxy-target p)))
     (if trap (nl-js--like-list (funcall (car trap) (cdr trap) target))

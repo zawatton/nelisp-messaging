@@ -180,6 +180,28 @@
             (t (or date time))))))
 
 (defun nl-js--init-intl ()
+  ;; Intl has NumberFormat only, with the formatting of toLocaleString.
+  (let ((intl (nl-js--new-object))
+        (proto (nl-js--new-object)))
+    (nl-js--defn proto "format" 1 (this x)
+      (let ((options (nl-js--get this "__options")))
+        (nl-js--utf16 (nl-js--locale-number (nl-js--to-number x) options))))
+    (nl-js--defn proto "resolvedOptions" 0 (_this)
+      (nl-js--new-object))
+    (let ((make (lambda (&optional _locales options &rest _)
+                  (let ((o (nl-js--make proto 'Object)))
+                    (nl-js--define o "__options"
+                                   (if (nl-js--objectp options) options :undefined)
+                                   nil nil nil)
+                    o))))
+      (nl-js--define
+       intl "NumberFormat"
+       (let ((c (nl-js--closure (lambda (_this &rest a) (apply make a)) "NumberFormat" 0)))
+         (aset (aref c 6) 0 (cons 'native (lambda (_new-target &rest a) (apply make a))))
+         (nl-js--define c "prototype" proto nil nil nil)
+         c)
+       t nil t))
+    (set (nl-js--global-cell "Intl") intl))
   (let ((np nl-js--number-proto))
     (nl-js--defn np "toLocaleString" 0 (this _locales options)
       (nl-js--utf16 (nl-js--locale-number

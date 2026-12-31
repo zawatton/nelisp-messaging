@@ -12,11 +12,15 @@ caller moves the clock, sends input and takes the picture.
 (nl-canvas-host-frame host 100)              ; run up to 100 ms
 (nl-canvas-host-key host 'down "ArrowLeft")
 (nl-canvas-host-mouse host 'move 40 60)
+(nl-canvas-host-mouse host 'up 40 60 0 nil 2) ; a second click sends dblclick
+(nl-canvas-host-wheel host 40 60 100)
 (nl-canvas-host-frame host 200)
 (nl-canvas-write-png (plist-get (nl-canvas-host-canvas host) :picture) "f.png")
 #+end_src
 A page gets the 2D context, Path2D, Image, OffscreenCanvas, timers,
-requestAnimationFrame, key and mouse events and a small part of the DOM.
+requestAnimationFrame, key, mouse and wheel events and a small part of the DOM.
+An element of the document with an id is a global of the page, below the
+globals that scripts declare or assign.
 
 * What a page can reach
 - =data:= addresses and plain files below its own directory.  Symbolic links
@@ -25,13 +29,31 @@ requestAnimationFrame, key and mouse events and a small part of the DOM.
 - Anyone who can write to the page's directory while it runs could swap a file
   between the check and the reading; do not open pages in shared directories.
 
+
+* Scripts
+Classic scripts run in document order, from files below the page's directory
+too; =defer= ones and =type="module"= ones run after them.  A module imports
+with =./= or =../= (and =data:=), resolved against its own file and never above
+the page's directory.  Dynamic =import()= and import maps are missing.
+
 * Checks
 - =tools/test.sh= with =NL_TEST_PACKAGES=nl-canvas-host=.
 - =tools/canvas-host-compare.sh=: 27 pages (games, charts, a clock, painting,
   text) against Chrome through playwright, with a fixed clock and seed;
   =NL_IMPL=nelisp= draws with NeLisp, =NL_TAMPER=1= must fail.
 
+- Public libraries, unchanged: =test/libs/fetch.sh DIR= fetches them by
+  version and SHA-256 and makes pages that
+  =NL_PROGRAMS=DIR tools/canvas-host-compare.sh= compares with Chromium:
+  Chart.js 4.4.9, Konva 9.3.20, Fabric.js 6.7.1 and PixiJS (legacy, canvas
+  renderer) 7.4.3 (MIT), p5.js 1.11.10 (2D, LGPL-2.1).  Loading one takes
+  tens of seconds.  Phaser 3 runs out of the step or time limit while it loads.
+
 * Missing
 CSS layout, HTML other than what canvas pages use, audio, video, network,
-workers.  =getContext('webgl')= returns null unless
-=nl-canvas-host-webgl-function= supplies a context ([[file:../nl-webgl/README.org][nl-webgl]] is not joined yet).
+workers, WebGL 2.
+
+=getContext('webgl')= is [[file:../nl-webgl/README.org][nl-webgl]] when it can be loaded, else null: =gl.canvas= is
+the element, a new width or height is followed, and =toDataURL=, =drawImage=
+and =texImage2D= pass pictures both ways.  As in a browser, only a canvas of
+the document loses its drawing buffer after a frame.
