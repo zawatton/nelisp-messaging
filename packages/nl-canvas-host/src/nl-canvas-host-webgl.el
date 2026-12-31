@@ -14,6 +14,7 @@
 (require 'nl-canvas-host-js)
 
 (declare-function nl-webgl-js-attach "nl-webgl-js")
+(declare-function nl-webgl-js-define-classes "nl-webgl-js")
 (declare-function nl-webgl-js-prototypes "nl-webgl-js")
 (declare-function nl-webgl-js-context-object "nl-webgl-js")
 (declare-function nl-webgl-js-resize "nl-webgl-js")
@@ -56,6 +57,17 @@ The CPU draws when nl-webgl-gpu cannot be loaded or there is no device."
     (when (> (* width height) nl-canvas-host-webgl--max-pixels)
       (nl-canvas-host--range-error "WebGL canvas of %dx%d is too large" width height))
     (cons width height)))
+
+(defun nl-canvas-host-webgl-global (host name)
+  "The global NAME of HOST when it is WebGLRenderingContext, made now; else nil.
+Libraries look for it before they ask any canvas for a context."
+  (when (and (equal name "WebGLRenderingContext")
+             (nl-canvas-host-webgl host)
+             (require 'nl-webgl-js nil t))
+    (unless (nl-canvas-host-webgl-classes host)
+      (setf (nl-canvas-host-webgl-classes host)
+            (nl-webgl-js-define-classes (nl-canvas-host-realm host))))
+    (symbol-value (nl-js--global-cell name))))
 
 (defun nl-canvas-host-webgl-context (host node attributes)
   "A WebGL context of the canvas NODE of HOST with ATTRIBUTES, or nil.

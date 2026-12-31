@@ -4,7 +4,10 @@
 <canvas id="c" width="320" height="240"></canvas>
 <script src="lib/three.js"></script>
 <script>
-var renderer = new THREE.WebGLRenderer({ canvas: document.getElementById('c'), preserveDrawingBuffer: true });
+// WebGL 1 on both sides: a browser would give three.js WebGL 2 by itself.
+var c = document.getElementById('c'), gl = c.getContext('webgl', { antialias: false, preserveDrawingBuffer: true });
+var renderer = new THREE.WebGLRenderer({ canvas: c, context: gl });
+if (!gl || renderer.capabilities.isWebGL2) throw new Error('three.js is not on WebGL 1');
 renderer.setSize(320, 240, false);
 var scene = new THREE.Scene(); scene.background = new THREE.Color(0x202830);
 var camera = new THREE.PerspectiveCamera(45, 320 / 240, 0.1, 100); camera.position.set(0, 0, 4);

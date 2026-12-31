@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<!-- plan {"times": [100, 200], "events": [[150,"mousemove",35,30],[155,"mousedown",35,30],[160,"mouseup",35,30]], "tol": "soft"} -->
+<html><body style="margin:0">
+<canvas id="c" width="160" height="120"></canvas>
+<script src="lib/phaser.js"></script>
+<script>
+var box, game = new Phaser.Game({ type: Phaser.WEBGL, preserveDrawingBuffer: true, canvas: document.getElementById('c'),
+  width: 160, height: 120, backgroundColor: '#eeeeee', banner: false, audio: { noAudio: true },
+  scene: {
+    create: function () {
+      if (this.sys.game.renderer.type !== Phaser.WEBGL) throw new Error('Phaser fell back to 2D');
+      var g = this.make.graphics({ x: 0, y: 0, add: false });
+      g.fillStyle(0xe76f51); g.fillCircle(12, 12, 12); g.generateTexture('ball', 24, 24);
+      this.add.rectangle(35, 30, 50, 30, 0x2a9d8f);
+      box = this.add.image(30, 80, 'ball');
+      this.add.text(75, 15, 'Phaser', { fontFamily: 'NL', fontSize: '14px', color: '#264653' });
+      this.input.on('pointerdown', function (p) { this.add.circle(p.x, p.y, 6, 0x264653); }, this);
+      this.tweens.add({ targets: box, x: 130, duration: 150 });
+    }
+  } });
+</script>
+</body></html>
