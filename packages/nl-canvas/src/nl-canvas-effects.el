@@ -261,7 +261,7 @@ SVG and Skia blurs do."
   "Return a transparent canvas without a state."
   (nl-canvas--check-size width height)
   (nl-canvas--make-canvas :width width :height height
-                          :pixels (make-vector (* width height) 0)))
+                          :store (make-vector (* width height) 0)))
 
 (defun nl-canvas--blur-layer (layer sigma)
   "Blur the pixels of LAYER in place."

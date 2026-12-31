@@ -66,16 +66,35 @@ With =nl-canvas-host-gpu= (default t) every WebGL context is attached to
 [[file:../nl-webgl-gpu/README.org][nl-webgl-gpu]] when that can be loaded and
 finds a device; else the CPU draws and one message says so.
 
-Milliseconds per shown frame (=nl-canvas-host-frame= and
-=nl-canvas-host-canvas=) of one opaque triangle on a canvas with default
-attributes, at 400x300 / 800x600, GeForce GTX 1060, load average 16 to 24:
+A frame of the GPU stays the bytes which were read back (ARGB32) until
+something needs the pixel vector of the canvas: 2D drawing on it, or a reader
+in Lisp.  =nl-canvas-image= shows those bytes without the vector: as they are
+when every alpha byte is 255, else over the background.
+=nl-canvas-frame-unpacks=, =nl-canvas-image-direct= and
+=nl-canvas-image-composed= count which way was taken.
 
-| Runtime                              | CPU          | GPU       |
-|--------------------------------------+--------------+-----------|
-| GNU Emacs, sources                   | 1883 / 7264  | 93 / 405  |
-| GNU Emacs, pixel loop byte-compiled  | not measured | 16 / 61   |
-| NeLisp, sources                      | 2760 / 10323 | 146 / 373 |
+Milliseconds per shown frame of one triangle on a transparent canvas with
+default attributes, GeForce GTX 1060, load average 8 to 14, sources.  Each
+cell is =nl-canvas-host-frame= with =nl-canvas-host-canvas=, plus the update
+of the canvas image data (string on GNU Emacs, vector on NeLisp).  The display
+of the image is not included.
 
-The GPU time is mostly one Lisp loop over the pixels: an nl-canvas holds a
-vector of packed pixels, and Lisp has no bulk conversion from the bytes read
-back.
+| Runtime, GPU      | 400x300  | 800x600   | 1920x1080   |
+|-------------------+----------+-----------+-------------|
+| GNU Emacs, before | 67 + 140 | 243 + 500 | 1108 + 2021 |
+| GNU Emacs, after  | 3 + 41   | 7 + 96    | 26 + 236    |
+| NeLisp, before    | 70 + 124 | 183 + 487 | 776 + 2121  |
+| NeLisp, after     | 28 + 39  | 16 + 152  | 36 + 649    |
+
+What is left of a frame at 400x300 with the GPU (GNU Emacs / NeLisp): a turning
+textured cube takes 13 / 35 ms before the image; 500 small draw calls take
+102 / 204 ms in another run, of which encoding the draws is 73 / 116 ms and
+most of the rest is the scripts.
+
+The GPU server turns the rows and says whether a frame is opaque, so that
+needs no Lisp (nelisp-gpu with =nelisp-gpu-server-read-frame=).  Frames per
+second of a turning cube in a window of Emacs 32 on Xvfb, load average about
+15, before and after these changes: 6.6 to 59 at 400x300, 2.1 to 48 at
+800x600, 0.5 to 19 at 1920x1080.  Garbage collection of the frame strings is
+then the largest cost at the two larger sizes; see
+=nl-canvas-view-gc-threshold=.

@@ -567,12 +567,26 @@ picture, is overwritten and returned when it has the size of the buffer."
                           (not (nl-canvas--canvas-backend dest)))
                      dest
                    (nl-canvas-create width height))))
-    (if (nl-canvas--canvas-backend canvas)
+    (let ((ready (and composite
+                      (not (nl-canvas--canvas-backend canvas))
+                      (nl-webgl-present-bytes gl))))
+      (cond
+       (ready
+        (let* ((attributes (nl-webgl--context-attributes gl))
+               (alpha (plist-get attributes :alpha)))
+          (nl-canvas--set-frame
+           canvas (car ready)
+           (and alpha (plist-get attributes :premultiplied-alpha) t)
+           (if (or (not alpha) (cdr ready)) t 'no))))
+       ((nl-canvas--canvas-backend canvas)
         ;; Its pixels live elsewhere: hand them over as image data.
-        (nl-webgl-js--put-picture canvas (nl-webgl-js--shown gl composite) width height)
-      (if composite
-          (nl-webgl-present gl (nl-canvas--canvas-pixels canvas))
-        (cl-replace (nl-canvas--canvas-pixels canvas) (nl-webgl-js--shown gl nil))))
+        (nl-webgl-js--put-picture canvas (nl-webgl-js--shown gl composite) width height))
+       (t
+        ;; All of it is replaced, so an older frame need not be unpacked.
+        (nl-canvas--drop-frame canvas)
+        (if composite
+            (nl-webgl-present gl (nl-canvas--canvas-pixels canvas))
+          (cl-replace (nl-canvas--canvas-pixels canvas) (nl-webgl-js--shown gl nil))))))
     canvas))
 
 (defun nl-webgl-js--shown (gl composite)

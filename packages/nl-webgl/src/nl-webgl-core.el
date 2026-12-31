@@ -190,6 +190,9 @@
   finish        ; (gl)
   present       ; (gl out): write the shown picture, straight alpha, into the
                 ;   pixel vector OUT and do what compositing does
+  present-bytes ; (gl): (BYTES . OPAQUE) of the shown picture, see
+                ;   `nl-webgl-present-bytes', and do what compositing does;
+                ;   or nil
   data)
 
 (defvar nl-webgl--instances nil
@@ -411,6 +414,17 @@ given, is a vector of one element per pixel that takes the picture."
                  (funcall (nl-webgl--backend-present b) gl out))
       (nl-webgl--present-cpu gl out))
     out))
+
+(defun nl-webgl-present-bytes (gl)
+  "Show the picture of GL as ARGB32 bytes, when its back end has them.
+Return nil otherwise, having done nothing; then use `nl-webgl-present'.
+The result is (BYTES . OPAQUE): BYTES are B G R A per pixel, top row first,
+premultiplied by alpha when the context attributes say so; OPAQUE is non-nil
+when every alpha byte is 255."
+  (nl-webgl--check gl)
+  (let ((b (nl-webgl--context-backend gl)))
+    (and b (nl-webgl--backend-present-bytes b)
+         (funcall (nl-webgl--backend-present-bytes b) gl))))
 
 (defun nl-webgl--present-cpu (gl out)
   "Do `nl-webgl-present' for GL into OUT from the Lisp buffers."

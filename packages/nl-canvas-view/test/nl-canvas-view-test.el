@@ -192,3 +192,46 @@ gl.drawArrays(gl.TRIANGLES, 0, 3);
                       (car pictures) (cadr pictures)))))
 
 ;;; nl-canvas-view-test.el ends here
+(defvar nl-canvas-view--gc)
+(defvar nl-canvas-view--states)
+
+(ert-deftest nl-canvas-view-gc-threshold-while-playing ()
+  (let* ((nl-canvas-view--states nil)
+         (nl-canvas-view--gc nil)
+         (nl-canvas-view-gc-threshold (* 64 1024 1024))
+         (shown t)
+         (nl-canvas-view-visible-function (lambda (_) shown))
+         (gc-cons-threshold 1000000)
+         (page "<canvas width=4 height=4></canvas>")
+         a b)
+    (unwind-protect
+        (progn
+          (setq a (car (nl-canvas-view-test--open page)))
+          (should (= gc-cons-threshold (* 64 1024 1024)))
+          (with-current-buffer a (nl-canvas-view-toggle-pause))
+          (should (= gc-cons-threshold 1000000))
+          (with-current-buffer a (nl-canvas-view-toggle-pause))
+          (should (= gc-cons-threshold (* 64 1024 1024)))
+          (setq b (car (nl-canvas-view-test--open page)))
+          (kill-buffer a)
+          (should (= gc-cons-threshold (* 64 1024 1024)))
+          (setq shown nil)
+          (nl-canvas-view--gc-update)
+          (should (= gc-cons-threshold 1000000))
+          (setq shown t)
+          (nl-canvas-view--gc-update)
+          (with-current-buffer b
+            (nl-canvas-view--fail nl-canvas-view--state "broken")
+            (nl-canvas-view--step nl-canvas-view--state 0.0))
+          (should (= gc-cons-threshold 1000000))
+          (kill-buffer b)
+          (should (= gc-cons-threshold 1000000))
+          ;; A larger value of the user stays.
+          (setq gc-cons-threshold (* 128 1024 1024))
+          (setq a (car (nl-canvas-view-test--open page)))
+          (should (= gc-cons-threshold (* 128 1024 1024)))
+          (kill-buffer a)
+          (should (= gc-cons-threshold (* 128 1024 1024))))
+      (dolist (x (list a b))
+        (when (buffer-live-p x) (kill-buffer x))))))
+
