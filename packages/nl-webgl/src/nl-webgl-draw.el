@@ -39,7 +39,7 @@
 
 (declare-function nl-webgl2--draw "nl-webgl2")
 (declare-function nl-webgl2--draw-restarted "nl-webgl2")
-(declare-function nl-webgl2--restart-p "nl-webgl2")
+(declare-function nl-webgl2--restart-index "nl-webgl2")
 (declare-function nl-webgl2--sample-planes "nl-webgl2-fbo" (gl))
 
 (defun nl-webgl--fetch-plan (gl program max-index input)
@@ -589,7 +589,9 @@ Points and lines keep the whole of BOUNDS."
           (unless (< max-index nl-webgl--max-vertices)
             (nl-webgl--fail "index too large"))
           (if (and (nl-webgl--context-es3 gl)
-                   (nl-webgl2--restart-p indices first count type))
+                   ;; The restart index is the largest of its type, so the
+                   ;; scan above has found it if it is there.
+                   (= max-index (nl-webgl2--restart-index type)))
               (nl-webgl2--draw-restarted gl mode indices first count type)
             (nl-webgl--run gl mode indices first count max-index))))))
   nil)
