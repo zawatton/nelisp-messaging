@@ -356,6 +356,7 @@
   "Raw own property of object O for KEY, or `nl-js--absent'."
   (let ((class (aref o 3)) i)
     (cond
+     ((eq class 'Proxy) (nl-js--own (aref (aref o 6) 3) key))
      ((and (eq class 'Array) (setq i (nl-js--index key)))
       (if (< i (aref o 8))
           (let ((v (aref (aref o 6) i))) (if (eq v nl-js--hole) nl-js--absent v))
@@ -390,9 +391,12 @@
 (defun nl-js--get-from (o key this)
   "Look KEY up along the prototype chain of O with receiver THIS."
   (let ((v nl-js--absent))
-    (while (and o (eq (setq v (nl-js--own o key)) nl-js--absent))
+    (while (and o (if (eq (aref o 3) 'Proxy)
+                      (progn (setq v (nl-js--proxy-get o key this)) nil)
+                    (eq (setq v (nl-js--own o key)) nl-js--absent)))
       (setq o (aref o 2)))
     (cond ((eq v nl-js--absent) :undefined)
+          ((and o (eq (aref o 3) 'Proxy)) v)
           ((vectorp v)
            (if (aref v 2)
                (let ((g (aref v 0)))
@@ -423,33 +427,65 @@
     (nl-js--get o key)))
 
 (defsubst nl-js--elt (o key)
-  (if (and (recordp o) (integerp key) (eq (aref o 3) 'Array) (>= key 0) (< key (aref o 8)))
-      (let ((v (aref (aref o 6) key)))
-        (if (eq v nl-js--hole) (nl-js--get o key) v))
+  "Read element KEY of O, inline for arrays and typed arrays."
+  (if (and (recordp o) (integerp key) (>= key 0))
+      (let ((class (aref o 3)))
+        (cond
+         ((eq class 'Array)
+          (if (< key (aref o 8))
+              (let ((v (aref (aref o 6) key)))
+                (if (eq v nl-js--hole) (nl-js--get o key) v))
+            (nl-js--elt-slow o key)))
+         ((eq class 'TypedArray)
+          ;; A view is [KIND BUFFER OFFSET LENGTH SIZE START LOW HIGH].
+          (let* ((d (aref o 6)) (b (aref (aref d 1) 6)))
+            (if (and (< key (aref d 3)) (eq (aref b 0) (aref d 0)))
+                (aref (aref b 1) (+ (aref d 5) key))
+              (nl-js--elt-slow o key))))
+         (t (nl-js--elt-slow o key))))
     (nl-js--elt-slow o key)))
 
 (defun nl-js--elt-slow (o key)
-  (cond ((and (recordp o) (integerp key) (eq (aref o 3) 'TypedArray) (>= key 0))
+  ;; A float with an integral value is the same index as the integer.
+  (when (and (floatp key) (>= key 0) (< key 4294967295) (= key (ftruncate key)))
+    (setq key (truncate key)))
+  (cond ((and (floatp key) (nl-js--objectp o) (eq (aref o 3) 'TypedArray)) :undefined)
+        ((and (recordp o) (integerp key) (>= key 0) (eq (aref o 3) 'TypedArray))
          (let ((v (funcall nl-js--typed-get o key)))
            (if (eq v nl-js--absent) :undefined v)))
         ((or (nl-js--objectp o) (stringp o))
          (nl-js--get o (if (and (integerp key) (>= key 0)) key (nl-js--to-key key))))
         (t (nl-js--get o (nl-js--to-key key)))))
 
+(defvar nl-js--length-patched nil
+  "Non-nil once a script has defined `length' on a typed array or its prototype.")
+
 (defsubst nl-js--len (o)
-  (if (and (recordp o) (eq (aref o 3) 'Array)) (aref o 8)
+  (if (recordp o)
+      (let ((class (aref o 3)) proto)
+        (cond ((eq class 'Array) (aref o 8))
+              ((and (eq class 'TypedArray) (not nl-js--length-patched)
+                    (setq proto (aref o 2)) (eq (aref proto 3) 'TypedProto))
+               (aref (aref o 6) 3))
+              (t (nl-js--get o "length"))))
     (if (stringp o) (length o) (nl-js--get o "length"))))
+
+(defsubst nl-js--note-length (o key)
+  (when (and (memq (aref o 3) '(TypedArray TypedProto)) (equal key "length"))
+    (setq nl-js--length-patched t)))
 
 (defun nl-js--add-key (o key) (aset o 5 (cons key (aref o 5))))
 
 (defun nl-js--define (o key value writable enumerable configurable)
   "Define data property KEY of O with the given attributes."
+  (nl-js--note-length o key)
   (unless (gethash key (aref o 1)) (when (eq (gethash key (aref o 1) nl-js--absent) nl-js--absent) (nl-js--add-key o key)))
   (puthash key (if (and writable enumerable configurable) value
                  (vector value nil nil writable enumerable configurable))
            (aref o 1)))
 
 (defun nl-js--define-accessor (o key getter setter enumerable)
+  (nl-js--note-length o key)
   (let ((old (gethash key (aref o 1) nl-js--absent)))
     (if (and (vectorp old) (aref old 2))
         (progn (when getter (aset old 0 getter)) (when setter (aset old 1 setter)))
@@ -486,6 +522,7 @@
    ((nl-js--objectp o)
     (let ((class (aref o 3)) i done)
       (cond
+       ((eq class 'Proxy) (nl-js--proxy-set o key value strict this))
        ((and (eq class 'Array) (setq i (nl-js--index key)) (not this))
         (cond ((and (< i (aref o 8)) (not (eq (aref (aref o 6) i) nl-js--hole))) (if (eq (aref o 7) 'frozen) (when strict (nl-js--type-error "Cannot assign to read only property '%s'" i)) (aset (aref o 6) i value)))
               ((not (eq (aref o 7) t)) (when strict (nl-js--type-error "Cannot add property %s, object is not extensible" i)))
@@ -527,10 +564,12 @@
                 (cond ((eq own nl-js--absent)
                        (if (not (eq (aref target 7) t))
                            (when strict (nl-js--type-error "Cannot add property %s, object is not extensible" (if (stringp key) key "symbol")))
-                         (if (eq (aref target 3) 'Array) (nl-js--put target key value strict)
+                         (if (and (eq (aref target 3) 'Array) (or (nl-js--index key) (equal key "length")))
+                             (nl-js--put target key value strict)
                            (nl-js--add-key target key)
                            (puthash key value (aref target 1)))))
-                      ((eq (aref target 3) 'Array) (nl-js--put target key value strict))
+                      ((and (eq (aref target 3) 'Array) (or (nl-js--index key) (equal key "length")))
+                       (nl-js--put target key value strict))
                       ((vectorp own)
                        (cond ((or (aref own 2) (not (aref own 3))) (when strict (nl-js--type-error "Cannot assign to read only property")))
                              (t (aset own 0 value) (puthash key own (aref target 1)))))
@@ -550,18 +589,36 @@
     (nl-js--put o key value strict)))
 
 (defsubst nl-js--set-elt (o key value strict)
-  (if (and (recordp o) (integerp key) (eq (aref o 3) 'Array) (>= key 0) (< key (aref o 8))
-           (eq (aref o 7) t))
-      (aset (aref o 6) key value)
+  "Assign element KEY of O, inline for arrays and typed arrays."
+  (if (and (recordp o) (integerp key) (>= key 0))
+      (let ((class (aref o 3)))
+        (cond
+         ((eq class 'Array)
+          (if (and (< key (aref o 8)) (eq (aref o 7) t))
+              (aset (aref o 6) key value)
+            (nl-js--set-elt-slow o key value strict)))
+         ((eq class 'TypedArray)
+          (let* ((d (aref o 6)) (b (aref (aref d 1) 6)) (low (aref d 6)))
+            (if (and (< key (aref d 3)) (eq (aref b 0) (aref d 0))
+                     ;; LOW nil: any number is stored as it is (Float64).
+                     (if low (and (integerp value) (>= value low) (<= value (aref d 7)))
+                       (numberp value)))
+                (aset (aref b 1) (+ (aref d 5) key) value)
+              (nl-js--set-elt-slow o key value strict))))
+         (t (nl-js--set-elt-slow o key value strict))))
     (nl-js--set-elt-slow o key value strict)))
 
 (defun nl-js--set-elt-slow (o key value strict)
-  (if (and (recordp o) (integerp key) (eq (aref o 3) 'TypedArray) (>= key 0))
-      (progn (funcall nl-js--typed-set o key value) value)
-    (nl-js--put o (if (and (integerp key) (>= key 0)) key (nl-js--to-key key)) value strict)))
+  (when (and (floatp key) (>= key 0) (< key 4294967295) (= key (ftruncate key)))
+    (setq key (truncate key)))
+  (cond ((and (floatp key) (nl-js--objectp o) (eq (aref o 3) 'TypedArray)) value)
+        ((and (recordp o) (integerp key) (>= key 0) (eq (aref o 3) 'TypedArray))
+         (funcall nl-js--typed-set o key value) value)
+        (t (nl-js--put o (if (and (integerp key) (>= key 0)) key (nl-js--to-key key)) value strict))))
 
 (defun nl-js--delete (o key &optional strict)
   (cond
+   ((and (nl-js--objectp o) (eq (aref o 3) 'Proxy)) (nl-js--proxy-delete o (nl-js--to-key key) strict))
    ((nl-js--objectp o)
     (let ((i (and (eq (aref o 3) 'Array) (nl-js--index key))))
       (if i
@@ -582,6 +639,7 @@
 (defun nl-js--own-keys (o)
   "All own property keys of object O in specification order."
   (let (indices strings symbols)
+    (when (eq (aref o 3) 'Proxy) (setq symbols (nl-js--proxy-own-keys o)))
     (dolist (k (reverse (aref o 5)))
       (cond ((not (stringp k)) (push k symbols))
             ((nl-js--index k) (push k indices))
@@ -589,7 +647,8 @@
     (setq indices (sort indices (lambda (a b) (< (string-to-number a) (string-to-number b))))
           strings (nreverse strings)
           symbols (nreverse symbols))
-    (cond ((eq (aref o 3) 'Array)
+    (cond ((eq (aref o 3) 'Proxy) (nreverse symbols))
+          ((eq (aref o 3) 'Array)
            (let (a (i (aref o 8)))
              (while (> i 0)
                (setq i (1- i))
@@ -631,8 +690,12 @@
 (defun nl-js--has (o key)
   (let ((found nil))
     (setq key (nl-js--to-key key))
-    (while (and o (not (setq found (not (eq (nl-js--own o key) nl-js--absent)))))
-      (setq o (aref o 2)))
+    (while (and o (not (setq found (if (eq (aref o 3) 'Proxy)
+                                       (progn (setq found (nl-js--proxy-has o key))
+                                              (unless found (setq o nil))
+                                              found)
+                                     (not (eq (nl-js--own o key) nl-js--absent))))))
+      (setq o (and o (aref o 2))))
     found))
 
 (defun nl-js--in (key o)
@@ -747,23 +810,88 @@
 
 ;;;; Operators
 
+(defconst nl-js--max-string (- (ash 1 29) 24)
+  "Longest string a script can build, as in V8.")
+
+;; A rope is a string under construction: [CHUNKS-NEWEST-FIRST LENGTH].  Only
+;; variables that are targets of += hold one, and reading them flattens it, so
+;; no other part of the engine sees a rope.
+(defconst nl-js--rope-from 512
+  "Length from which += on a variable stops copying the whole string.")
+
+(defun nl-js--flatten-rope (r)
+  (let ((chunks (aref r 1)))
+    (if (null (cdr chunks)) (car chunks)
+      (let ((s (mapconcat #'identity (reverse chunks) "")))
+        (aset r 1 (list s))
+        s))))
+
+(defsubst nl-js--sread (v)
+  "The value of a variable that may hold a rope."
+  (if (and (recordp v) (eq (aref v 0) 'nl-js-rope)) (nl-js--flatten-rope v) v))
+
+(defsubst nl-js--append (a b)
+  "A += B for a variable; A may be a rope and so may the result."
+  (if (and (numberp a) (numberp b))
+      (let ((r (+ a b))) (if (integerp r) (nl-js--int r) r))
+    (nl-js--append-slow a b)))
+
+(defun nl-js--append-slow (a b)
+  (cond
+   ((and (recordp a) (eq (aref a 0) 'nl-js-rope))
+    (let ((s (nl-js--to-string (nl-js--to-primitive b))))
+      (if (= (length s) 0) a
+        (let ((n (+ (aref a 2) (length s))))
+          (nl-js--check-length n)
+          (record 'nl-js-rope (cons s (aref a 1)) n)))))
+   ((and (stringp a) (>= (length a) nl-js--rope-from))
+    (let* ((s (nl-js--to-string (nl-js--to-primitive b)))
+           (n (+ (length a) (length s))))
+      (nl-js--check-length n)
+      (record 'nl-js-rope (list s a) n)))
+   (t (nl-js--add a b))))
+
+(defsubst nl-js--check-length (n)
+  (when (> n nl-js--max-string) (nl-js--range-error "Invalid string length")))
+
+(defun nl-js--concat2 (a b)
+  (nl-js--check-length (+ (length a) (length b)))
+  (concat a b))
+
+(defun nl-js--concat (&rest strings)
+  "Concatenate STRINGS, refusing a result over `nl-js--max-string'."
+  (let ((n 0) (l strings))
+    (while l (setq n (+ n (length (car l))) l (cdr l)))
+    (nl-js--check-length n)
+    (apply #'concat strings)))
+
+(defun nl-js--repeat-string (s count)
+  "S repeated COUNT times."
+  (let ((len (length s)))
+    (nl-js--check-length (* count len))
+    (cond ((or (= count 0) (= len 0)) "")
+          ((= len 1) (make-string count (aref s 0)))
+          (t (let ((out s) (n 1))
+               (while (<= (* 2 n) count) (setq out (concat out out) n (* 2 n)))
+               (if (< n count) (concat out (nl-js--repeat-string s (- count n))) out))))))
+
 (defun nl-js--add-slow (a b)
-  (cond ((and (stringp a) (stringp b)) (concat a b))
+  (cond ((and (stringp a) (stringp b)) (nl-js--concat2 a b))
         ((and (numberp a) (numberp b)) (nl-js--int (+ a b)))
         (t (let ((x (nl-js--to-primitive a)) (y (nl-js--to-primitive b)))
              (if (or (stringp x) (stringp y))
-                 (concat (nl-js--to-string x) (nl-js--to-string y))
+                 (nl-js--concat2 (nl-js--to-string x) (nl-js--to-string y))
                (nl-js--int (+ (nl-js--to-number x) (nl-js--to-number y))))))))
 
 (defsubst nl-js--add (a b)
-  (if (and (floatp a) (floatp b)) (+ a b)
-    (if (and (integerp a) (integerp b)) (nl-js--int (+ a b))
-      (nl-js--add-slow a b))))
+  (if (and (numberp a) (numberp b))
+      (let ((r (+ a b))) (if (integerp r) (nl-js--int r) r))
+    (nl-js--add-slow a b)))
 
 (defsubst nl-js--sub (a b)
-  (if (and (floatp a) (floatp b)) (- a b)
-    (if (and (integerp a) (integerp b)) (nl-js--int (- a b))
-      (nl-js--int (- (nl-js--to-number a) (nl-js--to-number b))))))
+  (if (and (numberp a) (numberp b))
+      (let ((r (- a b))) (if (integerp r) (nl-js--int r) r))
+    (nl-js--int (- (nl-js--to-number a) (nl-js--to-number b)))))
 
 (defun nl-js--mul-slow (a b)
   (let ((x (nl-js--to-number a)) (y (nl-js--to-number b)))
@@ -773,13 +901,23 @@
       (* x y))))
 
 (defsubst nl-js--mul (a b)
-  (if (and (floatp a) (floatp b)) (* a b) (nl-js--mul-slow a b)))
+  (if (and (numberp a) (numberp b))
+      (let ((r (* a b)))
+        (cond ((floatp r) r)
+              ;; An integer zero may have to be -0.
+              ((eql r 0) (nl-js--mul-slow a b))
+              (t (nl-js--int r))))
+    (nl-js--mul-slow a b)))
 
-(defun nl-js--div (a b)
+(defun nl-js--div-slow (a b)
   (unless (numberp a) (setq a (nl-js--to-number a)))
   (unless (numberp b) (setq b (nl-js--to-number b)))
   (cond ((and (integerp a) (integerp b) (/= b 0) (= (% a b) 0) (not (and (= a 0) (< b 0)))) (/ a b))
         (t (/ (float a) (float b)))))
+
+(defsubst nl-js--div (a b)
+  (if (and (floatp a) (floatp b)) (/ a b)
+    (nl-js--div-slow a b)))
 
 (defun nl-js--mod (a b)
   (unless (numberp a) (setq a (nl-js--to-number a)))
@@ -864,9 +1002,9 @@
   (let ((u (logand r #xffffffff)))
     (if (> u 2147483647) (- u 4294967296) u)))
 
-(defun nl-js--bitand (a b) (logand (nl-js--to-int32 a) (nl-js--to-int32 b)))
-(defun nl-js--bitor (a b) (logior (nl-js--to-int32 a) (nl-js--to-int32 b)))
-(defun nl-js--bitxor (a b) (logxor (nl-js--to-int32 a) (nl-js--to-int32 b)))
+(defsubst nl-js--bitand (a b) (logand (nl-js--to-int32 a) (nl-js--to-int32 b)))
+(defsubst nl-js--bitor (a b) (logior (nl-js--to-int32 a) (nl-js--to-int32 b)))
+(defsubst nl-js--bitxor (a b) (logxor (nl-js--to-int32 a) (nl-js--to-int32 b)))
 (defun nl-js--bitnot (a) (lognot (nl-js--to-int32 a)))
 (defun nl-js--shl (a b) (nl-js--i32 (ash (nl-js--to-int32 a) (logand (nl-js--to-uint32 b) 31))))
 (defun nl-js--shr (a b) (ash (nl-js--to-int32 a) (- (logand (nl-js--to-uint32 b) 31))))

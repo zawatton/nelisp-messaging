@@ -1,6 +1,6 @@
 ;;; nl-js.el --- a JavaScript engine in Emacs Lisp -*- lexical-binding: t; -*-
 
-;; Version: 0.1.0
+;; Version: 0.2.0
 
 ;;; Commentary:
 
@@ -18,6 +18,9 @@
 (require 'nl-js-async)
 (require 'nl-js-regexp)
 (require 'nl-js-typed)
+(require 'nl-js-early)
+(require 'nl-js-intl)
+(require 'nl-js-reflect)
 
 (defvar nl-js-byte-compile t
   "Byte-compile generated code and, on first use, the runtime.")
@@ -67,9 +70,14 @@
 (defvar byte-boolean-vars nil)
 (defvar byte-compile-warnings)
 
+(defun nl-js--compiler-p ()
+  "Non-nil when compiling is wanted and there is a byte compiler.
+A plain NeLisp has `byte-compile' as an autoload with no library behind it."
+  (and nl-js-byte-compile (fboundp 'byte-compile) (require 'bytecomp nil t)))
+
 (defun nl-js--compile-runtime ()
   "Byte-compile the functions of the engine that were loaded from source."
-  (when (and nl-js-byte-compile (not nl-js--runtime-compiled) (fboundp 'byte-compile))
+  (when (and (not nl-js--runtime-compiled) (nl-js--compiler-p))
     (setq nl-js--runtime-compiled t)
     (let ((byte-compile-warnings nil)
           names)
@@ -87,13 +95,16 @@
 (defun nl-js-make-realm (&rest options)
   "Create a realm.
 OPTIONS is a plist: :step-limit (loop iterations and calls per entry),
-:time-limit (seconds per entry), :max-depth (nested JavaScript calls),
+:time-limit (seconds per entry, default 30; nil for none), :max-depth
+(nested JavaScript calls),
 :console (a function (LEVEL STRING)), :clock (a function returning
 milliseconds for `Date'), :module-loader (a function from a module specifier
 to its source text)."
   (nl-js--compile-runtime)
   (let* ((realm (nl-js--realm-new :step-limit (plist-get options :step-limit)
-                                  :time-limit (plist-get options :time-limit)
+                                  :time-limit (if (plist-member options :time-limit)
+                                                  (plist-get options :time-limit)
+                                                30)
                                   :max-depth (plist-get options :max-depth)
                                   :loader (plist-get options :module-loader)))
          (op (nl-js--make nil 'Object))
@@ -134,7 +145,9 @@ to its source text)."
          (nl-js--init-generators)
          (nl-js--init-promise g)
          (nl-js--init-regexp g)
-         (nl-js--init-typed g))))
+         (nl-js--init-typed g)
+         (nl-js--init-intl)
+         (nl-js--init-reflect g))))
     (nl-js--init-host realm (plist-get options :console))
     realm))
 
@@ -166,9 +179,11 @@ An uncaught exception signals `nl-js-uncaught' with (DESCRIPTION VALUE)."
         (signal 'nl-js-uncaught (list "RangeError: Maximum call stack size exceeded" :undefined)))))))
 
 (defun nl-js--compile (tree &optional module)
-  (let ((form (nl-js--compile-program tree module)))
-    (if (and nl-js-byte-compile (fboundp 'byte-compile))
-        (let ((byte-compile-warnings nil))
+  (let ((form (nl-js--compile-program (nl-js--early tree) module)))
+    (if (nl-js--compiler-p)
+        (let ((byte-compile-warnings nil)
+              ;; The host may call from dynamically bound code.
+              (lexical-binding t))
           (byte-compile form))
       (eval form t))))
 
@@ -177,6 +192,12 @@ An uncaught exception signals `nl-js-uncaught' with (DESCRIPTION VALUE)."
   (nl-js--enter realm (lambda () (funcall (nl-js--compile (nl-js--parse source)) nil))))
 
 ;;;; Modules
+
+(defun nl-js--import-meta ()
+  "The `import.meta' object; `url' is a stand-in, sources come from the host."
+  (let ((o (nl-js--new-object)))
+    (nl-js--define o "url" "file:///module.mjs" t t t)
+    o))
 
 (defun nl-js--import-module (specifier)
   (let ((found (assoc specifier (nl-js-realm-modules nl-js--realm))))
@@ -191,9 +212,20 @@ An uncaught exception signals `nl-js-uncaught' with (DESCRIPTION VALUE)."
 (defun nl-js--load-module (source ns)
   (funcall (nl-js--compile (nl-js--parse source t) t) ns))
 
+(defun nl-js--forward (exports name from key)
+  "Export as NAME in EXPORTS the live binding KEY of the namespace FROM."
+  (nl-js--define-accessor exports name
+                          (nl-js--closure (lambda (&rest _) (nl-js--get from key)) "" 0)
+                          nil t))
+
 (defun nl-js--reexport (exports from specs)
   (dolist (s specs)
-    (nl-js--define exports (cdr s) (nl-js--get from (car s)) t t t)))
+    (cond ((not (equal (car s) "*")) (nl-js--forward exports (cdr s) from (car s)))
+          ((cdr s) (nl-js--define exports (cdr s) from t t t))
+          (t (dolist (k (nl-js--own-keys from))
+               (when (and (stringp k) (not (equal k "default"))
+                          (eq (nl-js--own exports k) nl-js--absent))
+                 (nl-js--forward exports k from k)))))))
 
 (defun nl-js-run-module (realm source)
   "Run SOURCE as a module in REALM and return its namespace object."

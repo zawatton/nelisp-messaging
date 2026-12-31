@@ -101,7 +101,7 @@
 A point outside the canvas is (0 0 0 0)."
   (let ((w (nl-canvas--canvas-width canvas)))
     (if (and (>= x 0) (>= y 0) (< x w) (< y (nl-canvas--canvas-height canvas)))
-        (let ((p (aref (nl-canvas--canvas-pixels canvas) (+ (* y w) x))))
+        (let ((p (aref (nl-canvas--peek canvas) (+ (* y w) x))))
           (list (ash p -24) (logand (ash p -16) 255) (logand (ash p -8) 255)
                 (logand p 255)))
       (list 0 0 0 0))))
@@ -737,7 +737,7 @@ ALPHA is the global alpha, MASK the clip mask or nil."
 (defun nl-canvas--painter (canvas style)
   "Return a function painting a row of coverage with STYLE, or nil."
   (let* ((st (nl-canvas--st canvas))
-         (pixels (nl-canvas--canvas-pixels canvas))
+         (pixels (nl-canvas--pixels canvas))
          (width (nl-canvas--canvas-width canvas))
          (mask (nl-canvas--state-mask st))
          (alpha (nl-canvas--state-alpha st)))
@@ -764,10 +764,20 @@ ALPHA is the global alpha, MASK the clip mask or nil."
   "Fill the device POLYGONS of CANVAS with STYLE, a colour or a gradient."
   (if (nl-canvas--state-effects (nl-canvas--st canvas))
       (nl-canvas--paint-effects canvas polygons evenodd style)
-    (let ((emit (nl-canvas--painter canvas style)))
-      (when emit
-        (nl-canvas--raster polygons evenodd (nl-canvas--clip-bounds canvas)
-                           (nl-canvas--canvas-width canvas) emit)))))
+    (let ((b (nl-canvas--canvas-backend canvas)))
+      (unless (and b (funcall (nl-canvas--backend-paint b)
+                              canvas polygons evenodd style))
+        (let ((emit (nl-canvas--painter canvas style)))
+          (when emit
+            (nl-canvas--raster polygons evenodd (nl-canvas--clip-bounds canvas)
+                               (nl-canvas--canvas-width canvas) emit)))))))
+
+(defun nl-canvas--fill-area (canvas rect color)
+  "Replace the pixel rectangle RECT of CANVAS with COLOR."
+  (let ((b (nl-canvas--canvas-backend canvas)))
+    (unless (and b (funcall (nl-canvas--backend-fill b) canvas rect color))
+      (nl-canvas--fill-pixels (nl-canvas--pixels canvas)
+                              (nl-canvas--canvas-width canvas) rect color))))
 
 ;;; Filling and clipping
 
@@ -889,8 +899,7 @@ RULE may be given in place of PATH."
                       (null (nl-canvas--state-mask st))
                       (null (nl-canvas--state-effects st))
                       (nl-canvas--pixel-rect canvas x y width height))))
-      (cond (rect (nl-canvas--fill-pixels (nl-canvas--canvas-pixels canvas)
-                                          (nl-canvas--canvas-width canvas) rect style))
+      (cond (rect (nl-canvas--fill-area canvas rect style))
             ((and (/= width 0) (/= height 0))
              (nl-canvas--paint canvas (list (nl-canvas--device-rect canvas x y width height))
                                nil style))))))
@@ -900,12 +909,12 @@ RULE may be given in place of PATH."
   (when (and (nl-canvas--finite-p x y width height) (/= width 0) (/= height 0))
     (let* ((st (nl-canvas--st canvas))
            (mask (nl-canvas--state-mask st))
-           (pixels (nl-canvas--canvas-pixels canvas))
            (w (nl-canvas--canvas-width canvas))
            (rect (and (null mask) (nl-canvas--pixel-rect canvas x y width height))))
       (if rect
-          (nl-canvas--fill-pixels pixels w rect 0)
-        (nl-canvas--raster
+          (nl-canvas--fill-area canvas rect 0)
+        (let ((pixels (nl-canvas--pixels canvas)))
+         (nl-canvas--raster
          (list (nl-canvas--device-rect canvas x y width height)) nil
          (nl-canvas--clip-bounds canvas) w
          (lambda (row from to cov)
@@ -919,7 +928,7 @@ RULE may be given in place of PATH."
                    (let* ((p (aref pixels i))
                           (a (/ (+ (* (logand p 255) (- 255 c)) 127) 255)))
                      (aset pixels i (if (= a 0) 0 (logior (logand p #xffffff00) a))))))
-               (setq x (1+ x))))))))))
+               (setq x (1+ x)))))))))))
 
 ;;; Stroking
 
@@ -1467,6 +1476,12 @@ CanvasRenderingContext2D."
     (nl-canvas--draw-picture-1 canvas image sx sy sw sh dx dy dw dh)))
 
 (defun nl-canvas--draw-picture-1 (canvas image sx sy sw sh dx dy dw dh)
+  (let ((b (nl-canvas--canvas-backend canvas)))
+    (unless (and b (funcall (nl-canvas--backend-picture b)
+                            canvas image sx sy sw sh dx dy dw dh))
+      (nl-canvas--draw-picture-cpu canvas image sx sy sw sh dx dy dw dh))))
+
+(defun nl-canvas--draw-picture-cpu (canvas image sx sy sw sh dx dy dw dh)
   (let* ((st (nl-canvas--st canvas))
          (m (nl-canvas--state-matrix st))
          (full (nl-canvas--multiply
@@ -1475,7 +1490,7 @@ CanvasRenderingContext2D."
                 1.0 0.0 0.0 1.0 (- (float sx)) (- (float sy))))
          (inv (nl-canvas--invert full)))
     (when inv
-      (let ((source (nl-canvas--canvas-pixels image))
+      (let ((source (nl-canvas--peek image))
             (stride (nl-canvas--canvas-width image))
             (rows (nl-canvas--canvas-height image))
             (left (floor sx))
@@ -1485,7 +1500,7 @@ CanvasRenderingContext2D."
             (smooth (nl-canvas--state-smoothing st))
             (quality (nl-canvas--state-smoothing-quality st)))
         ;; Drawing a picture onto itself must read the old pixels.
-        (when (eq source (nl-canvas--canvas-pixels canvas))
+        (when (eq image canvas)
           (setq source (copy-sequence source)))
         ;; Below half size, average first so that detail does not vanish.
         (while (and smooth
@@ -1500,7 +1515,7 @@ CanvasRenderingContext2D."
                     right (min (1- nw) (floor (/ right kx)))
                     bottom (min (1- nh) (floor (/ bottom ky)))
                     source p stride nw rows nh))))
-        (let* ((pixels (nl-canvas--canvas-pixels canvas))
+        (let* ((pixels (nl-canvas--pixels canvas))
                (width (nl-canvas--canvas-width canvas))
                (mask (nl-canvas--state-mask st))
                (alpha (nl-canvas--state-alpha st))
@@ -1538,7 +1553,7 @@ CanvasRenderingContext2D."
 
 (defconst nl-canvas--hot-functions
   '(nl-canvas--add-edges nl-canvas--sweep-row nl-canvas--raster nl-canvas--solid-row
-    nl-canvas--linear-row nl-canvas--radial-row nl-canvas--image-row nl-canvas--halve
+    nl-canvas--linear-row nl-canvas--radial-row nl-canvas--image-row nl-canvas--halve nl-canvas--draw-picture-cpu
     nl-canvas--paint nl-canvas--painter nl-canvas--clip-bounds nl-canvas--polygon nl-canvas--path-polygons
     nl-canvas--piece nl-canvas--arc-points nl-canvas--join nl-canvas--stroke-line
     nl-canvas--dedupe nl-canvas--dashes nl-canvas--stroke-polygons nl-canvas--point
@@ -1553,7 +1568,7 @@ CanvasRenderingContext2D."
     nl-canvas--take nl-canvas--decode nl-canvas--inflate nl-canvas--unfilter
     nl-canvas--decode-png nl-canvas--huffman
     ;; Layers, styles and image data.
-    nl-canvas--composite nl-canvas--porter nl-canvas--blend nl-canvas--blend-channel
+    nl-canvas--composite-cpu nl-canvas--porter nl-canvas--blend nl-canvas--blend-channel
     nl-canvas--blur-plane nl-canvas--box-rows nl-canvas--box-columns nl-canvas--convolve
     nl-canvas--shadow-layer nl-canvas--blur-layer nl-canvas--color-filter
     nl-canvas--pattern-row nl-canvas--conic-row nl-canvas--cubic-row

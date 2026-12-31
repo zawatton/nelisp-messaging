@@ -34,7 +34,7 @@ REPETITION is \"repeat\" (also nil or \"\"), \"repeat-x\", \"repeat-y\" or
     (unless (nl-canvas-p picture)
       (nl-canvas--error 'bad-argument "not a picture"))
     (nl-canvas--pattern-make
-     :pixels (copy-sequence (nl-canvas--canvas-pixels picture))
+     :pixels (copy-sequence (nl-canvas--peek picture))
      :width (nl-canvas--canvas-width picture)
      :height (nl-canvas--canvas-height picture)
      :repeat-x (and (memq kind '(repeat repeat-x)) t)
@@ -102,7 +102,7 @@ REPETITION is \"repeat\" (also nil or \"\"), \"repeat-x\", \"repeat-y\" or
                (nl-canvas--multiply (nl-canvas--state-matrix st)
                                     (aref pm 0) (aref pm 1) (aref pm 2)
                                     (aref pm 3) (aref pm 4) (aref pm 5))))
-         (pixels (nl-canvas--canvas-pixels canvas))
+         (pixels (nl-canvas--pixels canvas))
          (width (nl-canvas--canvas-width canvas))
          (mask (nl-canvas--state-mask st))
          (alpha (nl-canvas--state-alpha st))
