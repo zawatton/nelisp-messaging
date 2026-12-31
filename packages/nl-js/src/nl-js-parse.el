@@ -665,7 +665,8 @@
       ("export" (nl-js--advance) (nl-js--export))
       (_
        (if (and (eq (aref tok 0) 'id) (nl-js--is ":" 1) (not (member word nl-js--reserved)))
-           (progn (nl-js--advance) (nl-js--advance)
+           (progn (unless (member word '("eval" "arguments")) (nl-js--check-binding word))
+                  (nl-js--advance) (nl-js--advance)
                   (list 'label word (nl-js--statement nil)))
          (when (member word '("function" "class" "const")) (nl-js--unexpected))
          (let ((e (nl-js--expression)))
