@@ -13,7 +13,8 @@ Added: [[file:packages/nl-image/README.org][nl-image]] (JPEG, GIF, WebP and SVG 
 Added: [[file:packages/nl-canvas-gpu/README.org][nl-canvas-gpu]] (nl-canvas on the GPU; needs nelisp-gpu).
 Added: [[file:packages/nl-jsregexp/README.org][nl-jsregexp]] (JavaScript's regular expressions),
 [[file:packages/nl-glsl/README.org][nl-glsl]] (shaders of WebGL), [[file:packages/nl-webgl/README.org][nl-webgl]] (WebGL 1 drawn by the CPU),
-[[file:packages/nl-canvas-host/README.org][nl-canvas-host]] (runs HTML and JavaScript canvas pages).
+[[file:packages/nl-canvas-host/README.org][nl-canvas-host]] (runs HTML and JavaScript canvas pages),
+[[file:packages/nl-canvas-view/README.org][nl-canvas-view]] (shows such a page in a window, with keys and mouse).
 nl-mcp is not written, see DESIGN.  Licence: GPL-3.0-or-later (LICENSE).
 
 * Checks

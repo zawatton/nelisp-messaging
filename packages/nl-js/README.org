@@ -75,11 +75,26 @@ They need the separate package =nl-jsregexp=, loaded on first use.  Without it
 any regular expression throws =SyntaxError=, and literals are only checked
 when evaluated.
 
-* Starting on a plain NeLisp
-The first realm and the first program of a process take longer than later
-ones: NeLisp compiles each runtime function natively when it is first used.
-Measured with =NELISP_NO_RUNTIME_DUMP=1= on a 4-core x86-64 machine: loading
-0.3 s, first realm 0.3 s, a second realm 0.012 s.
+* The engine compiled ahead of time
+=nl-js-byte-compile= is off on NeLisp, so neither programs nor the engine are
+compiled there unless it is set.  A ready-made compiled engine is used all the
+same.  =(nl-js-compile-cache)= (or =tools/js-compile.sh=, which uses GNU Emacs
+when there is one; the compiler of a NeLisp without its editor image may fail) writes =engine-HASH.elc= into
+=nl-js-cache-directory= (=$NL_JS_CACHE=, else =$XDG_CACHE_HOME/nl-js= or
+=~/.cache/nl-js=), and later processes load it when the first realm is made.
+Programs stay uncompiled unless the option is set.  HASH covers the sources and
+the version of the runtime that loads the file, and the file is used only when
+it and its directory belong to the current user and the directory is closed to
+others.  With a file from GNU Emacs, a NeLisp without compiler made its first
+realm in 0.08 s instead of 0.31 s and its first program in 0.03 s instead of
+0.47 s.
+
+* Functions from strings
+=Function= and the constructors of generator, async and async generator
+functions make global functions that run under the same limits as other code.
+The realm option =:function-constructor nil=, or the variable
+=nl-js-function-constructor= set to nil, makes them throw =EvalError=.
+=eval= is not supported.
 
 * Modules and the rest of the language
 =import= and =export= (all forms, live bindings, =import.meta=) work between
@@ -88,7 +103,7 @@ Reflect and tagged templates are there.  =Intl= is not; =toLocaleString= of
 numbers, arrays and dates gives the =en-US= form, in UTC.
 
 * Differences and limits
-- No BigInt, =eval=, =Function()=, =with=, WeakRef, =Intl=, dynamic
+- No BigInt, =eval=, =with=, WeakRef, =Intl=, dynamic
   =import()=, top-level =await=.
 - Not every early error is reported.
 - =WeakMap= and =WeakSet= hold their keys strongly.

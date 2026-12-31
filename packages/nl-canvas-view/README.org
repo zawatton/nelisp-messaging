@@ -1,0 +1,70 @@
+#+TITLE: nl-canvas-view
+
+Run an HTML page with a JavaScript canvas program live in an Emacs buffer.
+The page runs in =nl-canvas-host=; its first canvas is shown as an image.
+
+* Use
+
+- =M-x nl-canvas-view-file= runs an HTML page or script file.
+- =(nl-canvas-view-source TEXT NAME)= runs source text.
+
+Start a page in a window from the command line (from the top of this
+repository; =page.html= is your file):
+
+#+begin_src sh
+emacs -Q $(for d in packages/*/src; do printf ' -L %s' "$d"; done) \
+  -l nl-canvas-view --eval '(nl-canvas-view-file "page.html")'
+#+end_src
+
+In a running nemacs, add the =src= directories of the required packages to
+=load-path=, =(require 'nl-canvas-view)= and call =nl-canvas-view-file=.
+
+* Display
+
+Emacs with =canvas= images (Emacs 32, nemacs) updates one image in place.
+Older Emacs replaces a PNG image for every frame, which costs much more
+for large canvases.  =nl-canvas-view-scale= enlarges the picture; mouse
+coordinates stay canvas coordinates.
+
+* Keys and mouse
+
+Ordinary keys, arrows, Enter, Tab, Backspace and Escape go to the page.
+Emacs has no key release events: =keyup= is sent when a key has not
+repeated for a short time (=nl-canvas-view-key-release=), so a held key
+is released late, and two keys held together are not tracked reliably.
+Mouse buttons, movement, dragging, double click and wheel go to the page.
+
+| =C-c C-p= | pause or continue         |
+| =C-c C-l= | console and error log     |
+| =C-c C-r= | run the page again        |
+| =C-c C-q= | close the window          |
+
+=C-g= and the =C-c= and =C-x= keys always stay with Emacs.
+
+* Timing
+
+One timer per buffer runs while the buffer is shown, at
+=nl-canvas-view-fps= (30) ticks a second.  A tick runs due timers and at
+most one animation frame; slow frames are not made up, and there is always
+a pause for input.  A page that moves by a fixed step per animation frame
+therefore runs at half the speed it has in a 60 Hz browser.  Page time
+advances by at most 100 ms per tick and stops while paused or hidden.
+
+An error in a timer or animation frame stops the animation once; the
+message is in the log.  =nl-canvas-view-frame-time-limit= bounds each
+entry into the page.
+
+* WebGL
+
+=getContext("webgl")= uses =nl-webgl= when it is on =load-path= (it also
+needs =nl-glsl=).  It is rendered in Lisp and is slow.  =gl.canvas= is not
+the canvas element of the page, the drawing buffer is preserved between
+frames, and a later change of the canvas size is not followed.
+
+* Limitations
+
+- Only the first canvas of a page is shown; other page content is not.
+- =wheel= and =dblclick= are sent through internal functions of
+  =nl-canvas-host=, which has no public call for them.
+- nemacs: killing the buffer from the keyboard stops the page but may
+  leave the buffer; killing a displayed buffer from a timer ends nemacs.

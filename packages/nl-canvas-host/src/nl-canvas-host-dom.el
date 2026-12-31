@@ -787,7 +787,7 @@ prevented the default action."
      o "getItem" (lambda (_ &optional k &rest _)
                    (gethash (nl-canvas-host--str k) table :null)))
     (nl-canvas-host--method
-     o "setItem" (lambda (_ &optional k &optional v &rest _)
+     o "setItem" (lambda (_ &optional k v &rest _)
                    (let ((s (nl-js--to-string v)))
                      (setq size (+ size (length s)))
                      (when (> size 1000000) (nl-canvas-host--dom-error "DataError" "Storage is full"))

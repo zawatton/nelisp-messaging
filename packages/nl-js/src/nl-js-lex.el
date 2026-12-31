@@ -17,9 +17,14 @@
           (push (+ #xdc00 (logand (- c #x10000) #x3ff)) out)))
       (concat (nreverse out)))))
 
+(defconst nl-js--high-surrogates (string ?\[ #xd800 ?- #xdbff ?\])
+  "Regexp of the first halves of surrogate pairs.
+Not written as a literal: a compiled file does not carry such characters
+into another runtime.")
+
 (defun nl-js--from-utf16 (s)
   "Join surrogate pairs of S."
-  (if (not (string-match-p "[\ud800-\udbff]" s)) s
+  (if (not (string-match-p nl-js--high-surrogates s)) s
     (let ((i 0) (n (length s)) out)
       (while (< i n)
         (let ((c (aref s i)))
@@ -46,12 +51,14 @@
   [#xaa #xaa #xb5 #xb5 #xba #xba #x2b0 #x2c1 #x370 #x3ff #x400 #x52f
    #x5d0 #x5ea #x620 #x64a #x671 #x6d3 #x904 #x939 #x958 #x961
    #xe01 #xe30 #x3041 #x3096 #x309d #x309f #x30a1 #x30fa #x30fc #x30ff
-   #x3400 #x4dbf #x4e00 #x9fff #xac00 #xd7a3 #xff66 #xff9d]
+   #x3400 #x4dbf #x4e00 #x9fff #xac00 #xd7a3 #xff66 #xff9d
+   ;; Above U+FFFF: ancient scripts, mathematical letters, ideographs.
+   #x10000 #x100fa #x1d400 #x1d7cb #x20000 #x2a6df #x2a700 #x2ebe0 #x30000 #x323af]
   "Pairs of letters without case, used where Unicode properties are missing.")
 
 (defconst nl-js--mark-ranges
   [#x300 #x36f #x64b #x669 #x93a #x94f #x962 #x963 #x966 #x96f #xe31 #xe3a
-   #xe47 #xe4e #xe50 #xe59 #x3099 #x309a #xff10 #xff19]
+   #xe47 #xe4e #xe50 #xe59 #x3099 #x309a #xff10 #xff19 #x1d7ce #x1d7ff]
   "Pairs of marks and digits, used where Unicode properties are missing.")
 
 (defun nl-js--in-ranges-p (c ranges)
@@ -110,6 +117,22 @@
     (unless v (nl-js--syntax-error "Invalid hexadecimal escape sequence"))
     (setq nl-js--pos end)
     v))
+
+(defun nl-js--code-here (c)
+  "The code point at the current position, whose first code unit is C.
+A letter above U+FFFF is two code units in the source."
+  (if (and (>= c #xd800) (< c #xdc00))
+      (let ((low (nl-js--ch 1)))
+        (if (and (>= low #xdc00) (< low #xe000))
+            (+ #x10000 (ash (- c #xd800) 10) (- low #xdc00))
+          c))
+    c))
+
+(defun nl-js--push-units (c units)
+  "Push the UTF-16 code units of the code point C on the list UNITS."
+  (if (< c #x10000) (cons c units)
+    (cons (+ #xdc00 (logand (- c #x10000) #x3ff))
+          (cons (+ #xd800 (ash (- c #x10000) -10)) units))))
 
 (defun nl-js--unicode-escape ()
   "Read the part of a \\u escape after the u; return a code point."
@@ -268,21 +291,23 @@
          ((>= nl-js--pos (length nl-js--src))
           (when in-template (nl-js--syntax-error "Unterminated template expression"))
           (setq type 'eof value "" more nil))
-         ((or (nl-js--id-start-p c) (eq c ?\\) (eq c ?#))
+         ((or (nl-js--id-start-p (nl-js--code-here c)) (eq c ?\\) (eq c ?#))
           (let ((priv (eq c ?#)) name escaped)
             (when priv (setq nl-js--pos (1+ nl-js--pos)))
             (let (chars (go t))
               (while go
                 (setq c (nl-js--ch))
+                (setq c (nl-js--code-here c))
                 (cond ((eq c ?\\)
                        (unless (eq (nl-js--ch 1) ?u) (nl-js--syntax-error "Invalid or unexpected token"))
                        (setq nl-js--pos (+ nl-js--pos 2) escaped t)
                        (let ((u (nl-js--unicode-escape)))
                          (unless (if chars (nl-js--id-part-p u) (nl-js--id-start-p u))
                            (nl-js--syntax-error "Invalid Unicode escape sequence"))
-                         (push u chars)))
+                         (setq chars (nl-js--push-units u chars))))
                       ((if chars (nl-js--id-part-p c) (nl-js--id-start-p c))
-                       (push c chars) (setq nl-js--pos (1+ nl-js--pos)))
+                       (setq chars (nl-js--push-units c chars)
+                             nl-js--pos (+ nl-js--pos (if (> c #xffff) 2 1))))
                       (t (setq go nil))))
               (unless chars (nl-js--syntax-error "Invalid or unexpected token"))
               (setq name (concat (nreverse chars))))
