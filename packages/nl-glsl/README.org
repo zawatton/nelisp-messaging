@@ -58,6 +58,10 @@ arithmetic.
 LOD is the bias, or the explicit level of the =Lod= functions, else 0:
 the package does not compute a level from derivatives.
 
+Where =byte-compile= cannot be loaded (seen on a NeLisp started with
+=NELISP_NO_RUNTIME_DUMP=1=, without its editor image), the same Lisp is
+evaluated instead: the results are equal, only the speed differs.
+
 * What is implemented
 - Preprocessor: object and function macros, =#if= family with =defined=,
   =#error=, =#pragma=, =#extension=, =#version=, =#line=, predefined macros.

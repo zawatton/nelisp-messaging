@@ -72,12 +72,17 @@
   "Run CASE of the reference; return the list of mismatches.
 SKEW is added to every expected value."
   (pcase-let* ((`(,name ,tol ,decls ,body . ,inputs) case)
-               (source (concat (if (string-match-p "dFd\\|fwidth" body)
+               (es3 (string-prefix-p "es3-" name))
+               (source (concat (if es3 "#version 300 es\nprecision mediump float;\nout vec4 color;\n" "")
+                               (if (string-match-p "dFd\\|fwidth" body)
                                    "#extension GL_OES_standard_derivatives : enable\n" "")
                                "precision mediump float;\n"
                                "uniform vec4 a; uniform vec4 b; uniform vec4 c;\n"
-                               decls "\nvoid main(){ " body " }\n"))
-               (program (nl-glsl-test--program "void main(){}" source))
+                               decls "\nvoid main(){ "
+                               (if es3 (replace-regexp-in-string "gl_FragColor" "color" body) body)
+                               " }\n"))
+               (program (nl-glsl-test--program
+                         (if es3 "#version 300 es\nvoid main(){}" "void main(){}") source))
                (function (nl-glsl-function program 'fragment
                                            :sampler #'nl-glsl-test--sampler
                                            :cube-sampler #'nl-glsl-test--cube
@@ -121,9 +126,11 @@ SKEW is added to every expected value."
 (ert-deftest nl-glsl-values-programs-1 () (nl-glsl-test--group 59 74))
 (ert-deftest nl-glsl-values-programs-2 () (nl-glsl-test--group 74 89))
 
+(ert-deftest nl-glsl-values-es3 () (nl-glsl-test--group 89 99))
+
 (ert-deftest nl-glsl-values-count ()
   "All cases of reference.js are covered by the groups above."
-  (should (= (length (nl-glsl-test--cases)) 89))
+  (should (= (length (nl-glsl-test--cases)) 99))
   (should (= (cl-count-if (lambda (c) (string-match-p "\\`p[0-9]" (car c)))
                           (nl-glsl-test--cases))
              30)))

@@ -566,9 +566,12 @@ The index expressions of NODE are evaluated."
 
 ;;; Built-ins
 
+(defconst nl-glsl--pi 3.141592653589793
+  "Pi; a NeLisp without its editor image has no `float-pi'.")
+
 (defconst nl-glsl--unary-forms
-  `(("radians" . ,(lambda (x) `(* ,x ,(/ float-pi 180.0))))
-    ("degrees" . ,(lambda (x) `(* ,x ,(/ 180.0 float-pi))))
+  `(("radians" . ,(lambda (x) `(* ,x ,(/ nl-glsl--pi 180.0))))
+    ("degrees" . ,(lambda (x) `(* ,x ,(/ 180.0 nl-glsl--pi))))
     ("sin" . ,(lambda (x) `(sin ,x)))
     ("cos" . ,(lambda (x) `(cos ,x)))
     ("tan" . ,(lambda (x) `(tan ,x)))

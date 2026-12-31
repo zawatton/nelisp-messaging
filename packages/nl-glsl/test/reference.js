@@ -216,7 +216,21 @@ test('p29-comma-side-effects', 'float x = a.x; float y = (x += 1.0, x * 2.0); fl
 test('p30-gamma', 'vec3 lin = pow(a.xyz, vec3(2.2)); float lum = dot(lin, vec3(0.2126, 0.7152, 0.0722)); vec3 m = mix(lin, vec3(lum), b.x); gl_FragColor = vec4(pow(m, vec3(1.0/2.2)), step(0.5, lum));',
   (a, b) => { const lin = a.slice(0, 3).map(x => pow(x, F(2.2))); const lum = dot(lin, [F(0.2126), F(0.7152), F(0.0722)]); const m = lin.map(x => mix(x, lum, b[0])); return [...m.map(x => pow(x, div(1, F(2.2)))), step(0.5, lum)]; }, { ranges: [[0.01, 1], [0, 1], [0, 1]], tol: 3e-5 });
 
-const num = x => (Number.isInteger(x) && abs(x) < 1e15 ? x.toFixed(1) : String(x));
+// GLSL ES 3.00 functions (the harness compiles names starting es3- as 3.00).
+expr('es3-sinh', 'sinh(a)', map1(fn(Math.sinh)), { tol: 3e-5 });
+expr('es3-cosh', 'cosh(a)', map1(fn(Math.cosh)), { tol: 3e-5 });
+expr('es3-tanh', 'tanh(a)', map1(fn(Math.tanh)));
+expr('es3-asinh', 'asinh(a)', map1(fn(Math.asinh)));
+expr('es3-acosh', 'acosh(a)', map1(fn(Math.acosh)), { ranges: [[1.1, 9], [0, 1], [0, 1]] });
+expr('es3-atanh', 'atanh(a)', map1(fn(Math.atanh)), unit);
+expr('es3-trunc', 'trunc(a)', map1(Math.trunc));
+expr('es3-round', 'round(a)', map1(Math.round));
+expr('es3-roundEven', 'roundEven(a)', map1(x => (x - floor(x) === 0.5 ? 2 * Math.round(x / 2) : Math.round(x))),
+  { fix: (v, n) => (n < 4 ? [[n - 2.5, n - 0.5, n + 0.5, n + 1.5], v[1], v[2]] : v) });
+expr('es3-transpose', 'vec4(transpose(mat2(a))) + vec4(transpose(mat3(b.x))[1], 0.0)',
+  (a, b) => [a[0], add(a[2], b[0]), a[1], a[3]]);
+
+const num = x =>(Number.isInteger(x) && abs(x) < 1e15 ? x.toFixed(1) : String(x));
 const str = s => '"' + s.replace(/\\/g, '\\\\').replace(/"/g, '\\"') + '"';
 const vec = v => '[' + v.map(num).join(' ') + ']';
 console.log(';;; Made by reference.js; do not edit.  -*- lexical-binding: t; -*-\n(');
