@@ -12,6 +12,7 @@
 ;;; Code:
 
 (require 'nl-js-gen)
+(require 'nl-js-flat)
 (require 'nl-js-lib)
 (require 'nl-js-lib2)
 (require 'nl-js-lib3)
@@ -185,7 +186,7 @@ An uncaught exception signals `nl-js-uncaught' with (DESCRIPTION VALUE)."
               ;; The host may call from dynamically bound code.
               (lexical-binding t))
           (byte-compile form))
-      (eval form t))))
+      (eval (nl-js--plain-form form) t))))
 
 (defun nl-js-run (realm source)
   "Run SOURCE, a script, in REALM; return the value of its last expression."
