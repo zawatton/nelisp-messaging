@@ -9,6 +9,7 @@ Done (stage 2): [[file:packages/nl-mime/README.org][nl-mime]], [[file:packages/n
 Done (stage 3): [[file:packages/nl-schedule/README.org][nl-schedule]], [[file:packages/nl-outbox/README.org][nl-outbox]].
 Added: [[file:packages/nl-canvas/README.org][nl-canvas]] (2D drawing and PNG, new code).
 Added: [[file:packages/nl-js/README.org][nl-js]] (JavaScript engine, new code).
+Added: [[file:packages/nl-image/README.org][nl-image]] (JPEG, GIF, WebP and SVG pictures, new code).
 nl-mcp is not written, see DESIGN.  Licence: GPL-3.0-or-later (LICENSE).
 
 * Checks
