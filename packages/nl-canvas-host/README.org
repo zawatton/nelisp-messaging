@@ -46,11 +46,16 @@ the page's directory.  Dynamic =import()= and import maps are missing.
 - Public libraries, unchanged: =test/libs/fetch.sh DIR= fetches them by
   version and SHA-256 and makes pages that
   =NL_PROGRAMS=DIR tools/canvas-host-compare.sh= compares with Chromium:
-  Chart.js 4.4.9, Konva 9.3.20, Fabric.js 6.7.1 and PixiJS (legacy, canvas
-  renderer) 7.4.3 (MIT), p5.js 1.11.10 (2D, LGPL-2.1).  On NeLisp p5.js
-  loads in about 8 s and the others in 3 to 4 s once the engine of nl-js is
-  compiled (=tools/js-compile.sh=, once per runtime); without that they take
-  two to three times as long.  Phaser 3 runs out of the step or time limit while it loads.
+  Chart.js 4.4.9, Konva 9.3.20, Fabric.js 6.7.1, PixiJS (legacy) 7.4.3,
+  three.js 0.160.0 and Phaser 3.88.2 (MIT), p5.js 1.11.10 (LGPL-2.1), with
+  animation, mouse and keys.  On NeLisp, with the engine of nl-js compiled
+  (=tools/js-compile.sh=, once per runtime), most load in a few seconds,
+  p5.js in about 8 and Phaser in about 14; drawing WebGL on the CPU takes
+  seconds a frame.
+
+=fetch= reads =data:= addresses and the files beside the page, nothing else.
+The document keeps only canvases, images and elements with an id, each inside
+the nearest such element around it; other markup is left out.
 
 =fetch= reads =data:= addresses and the files beside the page, nothing else.
 The document keeps only canvases, images and elements with an id, each inside

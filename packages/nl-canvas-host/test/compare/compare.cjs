@@ -92,7 +92,11 @@ async function reference(browser, file, p, out) {
     `@font-face{font-family:NL;font-weight:${w};src:url(data:font/ttf;base64,${fs.readFileSync(f).toString('base64')})}`).join('');
   const context = await browser.newContext({ viewport: { width: W, height: H }, timezoneId: 'UTC', deviceScaleFactor: 1 });
   const page = await context.newPage();
-  page.on('pageerror', e => console.log('  chromium:', String(e).slice(0, 150)));
+  // An error of either side fails the page: a page asserts by throwing.
+  page.on('pageerror', e => {
+    p.broken = true;
+    console.log('  chromium:', String(e).slice(0, 150));
+  });
   await page.addInitScript(`(${fakeClock})(${SEED}, ${EPOCH})`);
   await page.route('http://nl.test/', r => r.fulfill({ contentType: 'text/html',
     body: `<!DOCTYPE html><meta charset="utf-8"><style>${faces}</style><body style="margin:0"></body>` }));
@@ -227,7 +231,8 @@ function compare(a, b, edge) {
   fs.writeFileSync(path.join(look, 'render.log'), log);
   let failed = 0, shots = 0;
   for (const { name, p } of jobs) {
-    let line = '', ok = true;
+    const thrown = p.broken || log.split('\n').some(l => l.startsWith(`ERR ${name}:`));
+    let line = thrown ? ' error' : '', ok = !thrown;
     for (let i = 0; i < p.times.length; i++) {
       shots++;
       const ref = readPng(path.join(look, `${name}-${i}-chrome.png`));

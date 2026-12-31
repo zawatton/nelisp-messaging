@@ -536,6 +536,11 @@ Return a handle."
     (nl-js--call-in realm (lambda () (nl-webgl-js--new-context canvas attributes)))
     canvas))
 
+(defun nl-webgl-js-define-classes (realm)
+  "Define the WebGL classes in REALM before any context of it exists.
+Return what `nl-webgl-js-attach' takes as PROTOTYPES."
+  (nl-webgl-js--classes-of realm))
+
 (defun nl-webgl-js-prototypes (handle)
   "The class prototypes of HANDLE, for `nl-webgl-js-attach'."
   (nl-webgl-js--canvas-prototypes handle))

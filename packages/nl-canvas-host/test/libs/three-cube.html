@@ -1,11 +1,14 @@
 <!DOCTYPE html>
-<!-- plan {"times":[100,600],"tol":"soft"} -->
+<!-- plan {"times":[50,150],"tol":"soft"} -->
 <html><body style="margin:0">
-<canvas id="c" width="320" height="240"></canvas>
+<canvas id="c" width="160" height="120"></canvas>
 <script src="lib/three.js"></script>
 <script>
-var renderer = new THREE.WebGLRenderer({ canvas: document.getElementById('c'), preserveDrawingBuffer: true });
-renderer.setSize(320, 240, false);
+// WebGL 1 on both sides: a browser would give three.js WebGL 2 by itself.
+var c = document.getElementById('c'), gl = c.getContext('webgl', { antialias: false, preserveDrawingBuffer: true });
+var renderer = new THREE.WebGLRenderer({ canvas: c, context: gl });
+if (!gl || renderer.capabilities.isWebGL2) throw new Error('three.js is not on WebGL 1');
+renderer.setSize(160, 120, false);
 var scene = new THREE.Scene(); scene.background = new THREE.Color(0x202830);
 var camera = new THREE.PerspectiveCamera(45, 320 / 240, 0.1, 100); camera.position.set(0, 0, 4);
 
@@ -13,7 +16,7 @@ var cube = new THREE.Mesh(new THREE.BoxGeometry(1.4, 1.4, 1.4), new THREE.MeshSt
 scene.add(cube);
 var sun = new THREE.DirectionalLight(0xffffff, 2.5); sun.position.set(2, 3, 4); scene.add(sun);
 scene.add(new THREE.AmbientLight(0xffffff, 0.4));
-function frame(t) { cube.rotation.set(t / 1000 + 0.4, t / 700 + 0.5, 0); renderer.render(scene, camera); }
+function frame(t) { cube.rotation.set(t / 150 + 0.4, t / 100 + 0.5, 0); renderer.render(scene, camera); }
 frame(0); renderer.setAnimationLoop(frame);
 </script>
 </body></html>
