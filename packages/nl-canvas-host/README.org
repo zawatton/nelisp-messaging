@@ -75,6 +75,29 @@ the element, a new width or height is followed, and =toDataURL=, =drawImage=
 and =texImage2D= pass pictures both ways.  As in a browser, only a canvas of
 the document loses its drawing buffer after a frame.
 
+** GPU for 2D canvases
+With =nl-canvas-host-gpu= (default t) a 2D canvas draws with
+[[file:../nl-canvas-gpu/README.org][nl-canvas-gpu]] when that and nelisp-gpu can
+be loaded and a device is there; neither is required.  The rule, per canvas:
+- fewer than =nl-canvas-host-gpu-min-pixels= pixels (128 x 128): CPU;
+- context asked for with =willReadFrequently=: CPU;
+- after =nl-canvas-host-gpu-max-reads= (4) reads (=getImageData=,
+  =putImageData=, the CPU reading the picture back) it goes to the CPU for good,
+  keeping the picture;
+- otherwise GPU, also off the screen, so canvas to canvas copies stay there.
+Coverage of paths and clips is computed on the CPU and blended on the GPU; a
+rectangle clip costs no rasterizing.
+What nl-canvas-gpu can't do (patterns, conic gradients, blend modes, ...) is
+done on the CPU for that call.  =nl-canvas-host-report= tells where each canvas
+of a host is, how many dispatches the GPU got and what fell back; the counts
+are those of the process.
+=nl-canvas-host-close= frees the GPU buffers of a page.  =tools/canvas-host-compare.sh= prints it per program
+with =NL_GPU=1=. 
+
+The drawing loops come compiled from the private cache of nl-js, which a child
+process fills; without it they are compiled once the frames of a page have taken
+2 s (=:compile nil= turns both off).
+
 ** GPU
 With =nl-canvas-host-gpu= (default t) every WebGL context is attached to
 [[file:../nl-webgl-gpu/README.org][nl-webgl-gpu]] when that can be loaded and

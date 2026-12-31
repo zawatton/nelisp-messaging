@@ -60,7 +60,16 @@
         (if (integerp (cdr point))
             (nl-canvas-write-png (plist-get (nl-canvas-host-canvas host) :picture)
                                  (format "%s/%s-%d-nl.png" out name (cdr point)))
-          (render--event host (cdr point)))))))
+          (render--event host (cdr point)))))
+    (render--report name host)))
+
+(defun render--report (name host)
+  "Say where the 2d canvases of the program NAME were drawn."
+  (let* ((r (nl-canvas-host-report host))
+         (where (mapcar (lambda (c) (nth 2 c)) (plist-get r :canvases))))
+    (when where
+      (princ (format "2d %s: canvases %S, gpu draws %d, fallbacks %S\n" name
+                     where (plist-get r :draws) (plist-get r :fallbacks))))))
 
 (let* ((plan (car command-line-args-left))
        (out (cadr command-line-args-left))

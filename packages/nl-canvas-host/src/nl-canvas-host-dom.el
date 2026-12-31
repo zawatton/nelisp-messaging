@@ -665,7 +665,8 @@ prevented the default action."
                                           (max 1 (nl-canvas-host-node-height node)))))
                (setf (nl-canvas--canvas-state new) (nl-canvas--canvas-state old)
                      (nl-canvas--canvas-stack new) (nl-canvas--canvas-stack old)
-                     (nl-canvas-host-node-pic node) new))))
+                     (nl-canvas-host-node-pic node) new))
+             (nl-canvas-host-gpu2d-node node)))
          (nl-canvas-host-node-object b))))
     (nl-canvas-host--accessor
      bitmap "width" (lambda (this) (nl-canvas-host-node-width (nl-canvas-host-dom--node this))))

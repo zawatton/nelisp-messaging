@@ -524,21 +524,18 @@ with a layer and the position of its corner."
   (nl-canvas--draw-layered
    canvas (nl-canvas--bounds-of polygons)
    (lambda (layer x y)
-     (let ((emit (nl-canvas--painter layer style))
-           (w (nl-canvas--canvas-width layer))
-           (moved (mapcar (lambda (p)
-                            (let ((v (copy-sequence p))
-                                  (i 0))
-                              (while (< i (length v))
-                                (aset v i (- (aref v i) x))
-                                (aset v (1+ i) (- (aref v (1+ i)) y))
-                                (setq i (+ i 2)))
-                              v))
-                          polygons)))
-       (when emit
-         (nl-canvas--raster moved evenodd
-                            (vector 0 0 w (nl-canvas--canvas-height layer))
-                            w emit))))))
+     ;; A layer has no clip or effects of its own, and may have a back end.
+     (nl-canvas--paint layer
+                       (mapcar (lambda (p)
+                                 (let ((v (copy-sequence p))
+                                       (i 0))
+                                   (while (< i (length v))
+                                     (aset v i (- (aref v i) x))
+                                     (aset v (1+ i) (- (aref v (1+ i)) y))
+                                     (setq i (+ i 2)))
+                                   v))
+                               polygons)
+                       evenodd style))))
 
 (defun nl-canvas--picture-effects (canvas image sx sy sw sh dx dy dw dh)
   (let* ((m (nl-canvas--state-matrix (nl-canvas--st canvas)))

@@ -489,9 +489,10 @@ POLY is a vector [X0 Y0 X1 Y1 ...]; rows TOP to BOTTOM are kept."
                             (aref buckets r)))))))
       (setq i (+ i 2))))))
 
-(defun nl-canvas--sweep-row (active row left right evenodd delta area)
+(defun nl-canvas--sweep-row (active row left right evenodd delta area &optional cells)
   "Accumulate the coverage of pixel ROW into DELTA and AREA.
-Return (FIRST . LAST) of the columns touched, or nil."
+Return (FIRST . LAST) of the columns touched, or nil.
+CELLS, a cons, collects in its car the columns where the coverage may change."
   (let ((samples nl-canvas--samples)
         (low (* left 256))
         (high (* right 256))
@@ -531,6 +532,8 @@ Return (FIRST . LAST) of the columns touched, or nil."
                              (aset delta (1+ ia) (+ (aref delta (1+ ia)) 256))
                              (aset delta ib (- (aref delta ib) 256))
                              (aset area ib (+ (aref area ib) (logand x 255))))
+                           (when cells
+                             (setcar cells (cons ia (cons (1+ ia) (cons ib (car cells))))))
                            (when (< ia first) (setq first ia))
                            (when (> ib last) (setq last ib))))
                        (setq from nil))))
@@ -538,10 +541,40 @@ Return (FIRST . LAST) of the columns touched, or nil."
       (setq k (1+ k)))
     (and (< first right) (cons first last))))
 
-(defun nl-canvas--raster (polygons evenodd bounds width emit)
+(defun nl-canvas--emit-spans (row span cells right delta area cov full emit run)
+  "Give the pixel ROW to EMIT and RUN, see `nl-canvas--raster'.
+CELLS are the columns where DELTA or AREA may not be 0; SPAN is what
+`nl-canvas--sweep-row' returned."
+  (let* ((x (car span))
+         (last (cdr span))
+         (to (min right (1+ last)))
+         (running 0)
+         (from x))
+    (setq cells (sort cells #'<))
+    (while (<= x last)
+      (while (and cells (< (car cells) x)) (setq cells (cdr cells)))
+      (let ((next (if cells (min (car cells) (1+ last)) (1+ last))))
+        (if (> (- next x) 8)
+            ;; Nothing changes before NEXT.
+            (let ((value (/ (* running 255) full))
+                  (end (min next to)))
+              (when (< from (min x to)) (funcall emit row from (min x to) cov))
+              (when (and (> value 0) (< x end)) (funcall run row x end value))
+              (setq x next from next))
+          (setq running (+ running (aref delta x)))
+          (aset cov x (/ (* (+ running (aref area x)) 255) full))
+          (aset delta x 0)
+          (aset area x 0)
+          (setq x (1+ x)))))
+    (aset delta (1+ last) 0)
+    (when (< from (min x to)) (funcall emit row from (min x to) cov))))
+
+(defun nl-canvas--raster (polygons evenodd bounds width emit &optional run)
   "Call EMIT (ROW FROM TO COVERAGE) for each row covered by POLYGONS.
 EVENODD selects the winding rule, BOUNDS is [LEFT TOP RIGHT BOTTOM] and
-COVERAGE a vector indexed by column, holding 0..255 from FROM below TO."
+COVERAGE a vector indexed by column, holding 0..255 from FROM below TO.
+With RUN, long stretches of one coverage above 0 are not put in COVERAGE:
+(RUN ROW FROM TO VALUE) is called for them and EMIT only for the rest."
   (let ((top (aref bounds 1))
         (bottom (aref bounds 3))
         (ylo 1e30) (yhi -1e30))
@@ -571,20 +604,25 @@ COVERAGE a vector indexed by column, holding 0..255 from FROM below TO."
           (let ((new (aref buckets (- row top))))
             (when new (setq active (nconc new active))))
           (when active
-            (let ((span (nl-canvas--sweep-row active row left right evenodd delta area)))
+            (let* ((cells (and run (list nil)))
+                   (span (nl-canvas--sweep-row active row left right evenodd
+                                               delta area cells)))
               (when span
-                (let ((x (car span))
-                      (to (min right (1+ (cdr span))))
-                      (running 0))
-                  (while (<= x (cdr span))
-                    (setq running (+ running (aref delta x)))
-                    (aset cov x (/ (* (+ running (aref area x)) 255) full))
+                (if run
+                    (nl-canvas--emit-spans row span (car cells) right delta area
+                                           cov full emit run)
+                  (let ((x (car span))
+                        (to (min right (1+ (cdr span))))
+                        (running 0))
+                    (while (<= x (cdr span))
+                      (setq running (+ running (aref delta x)))
+                      (aset cov x (/ (* (+ running (aref area x)) 255) full))
+                      (aset delta x 0)
+                      (aset area x 0)
+                      (setq x (1+ x)))
                     (aset delta x 0)
-                    (aset area x 0)
-                    (setq x (1+ x)))
-                  (aset delta x 0)
-                  (when (< (car span) to)
-                    (funcall emit row (car span) to cov)))))
+                    (when (< (car span) to)
+                      (funcall emit row (car span) to cov))))))
             ;; Drop the edges that end in this row.
             (let ((limit (* (1+ row) nl-canvas--samples))
                   (keep nil))
@@ -822,11 +860,112 @@ RULE may be given in place of PATH."
          (height (nl-canvas--canvas-height canvas))
          (st (nl-canvas--st canvas))
          (old (nl-canvas--state-mask st))
-         (mask (make-vector (* width height) 0))
-         (left width) (top height) (right 0) (bottom 0))
+         (polygons (nl-canvas--path-polygons canvas))
+         (bounds (nl-canvas--clip-bounds canvas))
+         ;; A mask is never changed once made, so equal clips may share it.
+         (key (list polygons evenodd width height bounds))
+         (found (cl-find-if (lambda (e) (and (eq (car e) old) (equal (nth 1 e) key)))
+                            nl-canvas--clips)))
+    (if found
+        (setf (nl-canvas--state-mask st) (nth 2 found)
+              (nl-canvas--state-bounds st) (nth 3 found))
+      (let ((rect (nl-canvas--upright-rect polygons)))
+        (if rect
+            (nl-canvas--clip-rect st old rect bounds width height)
+          (nl-canvas--clip-raster st old polygons evenodd bounds width height)))
+      (push (list old key (nl-canvas--state-mask st) (nl-canvas--state-bounds st))
+            nl-canvas--clips)
+      (when (nthcdr nl-canvas--clips-kept nl-canvas--clips)
+        (setcdr (nthcdr (1- nl-canvas--clips-kept) nl-canvas--clips) nil)))))
+
+(defconst nl-canvas--clips-kept 8
+  "How many clip masks are remembered.")
+
+(defvar nl-canvas--clips nil
+  "The last clips, newest first: (OLD-MASK KEY MASK BOUNDS).")
+
+(defun nl-canvas--upright-rect (polygons)
+  "Return [X0 Y0 X1 Y1] when POLYGONS are one upright rectangle, else nil."
+  (when (and polygons (null (cdr polygons)) (= (length (car polygons)) 8))
+    (let ((v (car polygons)))
+      (when (or (and (= (aref v 0) (aref v 2)) (= (aref v 4) (aref v 6))
+                     (= (aref v 1) (aref v 7)) (= (aref v 3) (aref v 5)))
+                (and (= (aref v 1) (aref v 3)) (= (aref v 5) (aref v 7))
+                     (= (aref v 0) (aref v 6)) (= (aref v 2) (aref v 4))))
+        (vector (min (aref v 0) (aref v 4)) (min (aref v 1) (aref v 5))
+                (max (aref v 0) (aref v 4)) (max (aref v 1) (aref v 5)))))))
+
+(defvar nl-canvas--mask-shapes (make-hash-table :test 'eq :weakness 'key)
+  "For masks made by rectangles: (ROWS . SOLID).
+ROWS is a vector of the rows of the mask, equal rows shared; the mask is 255
+everywhere inside the rectangle SOLID.")
+
+(defun nl-canvas--clip-rect (st old rect bounds width height)
+  "Set the clip of the state ST to the rectangle RECT within the mask OLD.
+The pixels are those of `nl-canvas--clip-raster': a mask only when an edge of
+RECT is inside a pixel."
+  (let* ((n nl-canvas--samples)
+         (fixed (lambda (x)
+                  (min (* 256 (aref bounds 2))
+                       (max (* 256 (aref bounds 0))
+                            (ash (round (* (min 1e9 (max -1e9 x)) 65536)) -8)))))
+         (sample (lambda (y) (ceiling (- (* (min 1e9 (max -1e9 y)) n) 0.5))))
+         (a (funcall fixed (aref rect 0)))
+         (b (funcall fixed (aref rect 2)))
+         (s0 (max (* n (aref bounds 1)) (funcall sample (aref rect 1))))
+         (s1 (min (* n (aref bounds 3)) (funcall sample (aref rect 3)))))
+    (if (not (and (< a b) (< s0 s1)))
+        (setf (nl-canvas--state-bounds st) (vector 0 0 0 0))
+      (let ((l (/ a 256)) (r (/ (+ b 255) 256))
+            (top (/ s0 n)) (bottom (/ (+ s1 n -1) n)))
+        (setf (nl-canvas--state-bounds st) (vector l top r bottom))
+        (unless (and (= 0 (% a 256)) (= 0 (% b 256)) (= 0 (% s0 n)) (= 0 (% s1 n)))
+          (let* ((shape (and old (gethash old nl-canvas--mask-shapes)))
+                 (solid (cond ((not old) (vector 0 0 width height))
+                              (shape (cdr shape))
+                              (t (vector 0 0 0 0))))
+                 (zero (make-vector width 0))
+                 (rows (make-vector height zero))
+                 (made nil)
+                 (row top))
+            (while (< row bottom)
+              (let* ((k (- (min s1 (* n (1+ row))) (max s0 (* n row))))
+                     (under (cond (shape (aref (car shape) row))
+                                  (old row)))
+                     (found (cl-find-if (lambda (m) (and (= (car m) k) (eq (cadr m) under)))
+                                        made)))
+                (unless found
+                  (let ((line (make-vector width 0))
+                        (x l)
+                        (at (if (integerp under) (* under width) 0))
+                        (from (cond (shape under) (old old))))
+                    (while (< x r)
+                      (let ((c (/ (* k (- (min b (* 256 (1+ x))) (max a (* 256 x))) 255)
+                                  (* 256 n))))
+                        (when from
+                          (setq c (/ (+ (* c (aref from (+ at x))) 127) 255)))
+                        (aset line x c))
+                      (setq x (1+ x)))
+                    (setq found (list k under line))
+                    (push found made)))
+                (aset rows row (nth 2 found)))
+              (setq row (1+ row)))
+            (let ((mask (apply #'vconcat (append rows nil))))
+              (puthash mask
+                       (cons rows
+                             (vector (max (aref solid 0) (/ (+ a 255) 256))
+                                     (max (aref solid 1) (/ (+ s0 n -1) n))
+                                     (min (aref solid 2) (/ b 256))
+                                     (min (aref solid 3) (/ s1 n))))
+                       nl-canvas--mask-shapes)
+              (setf (nl-canvas--state-mask st) mask))))))))
+
+(defun nl-canvas--clip-raster (st old polygons evenodd bounds width height)
+  "Set the mask of the state ST to POLYGONS within the mask OLD."
+  (let ((mask (make-vector (* width height) 0))
+        (left width) (top height) (right 0) (bottom 0))
     (nl-canvas--raster
-     (nl-canvas--path-polygons canvas) evenodd
-     (nl-canvas--clip-bounds canvas) width
+     polygons evenodd bounds width
      (lambda (row from to cov)
        (let ((x from) (base (* row width)))
          (while (< x to)
@@ -888,6 +1027,16 @@ RULE may be given in place of PATH."
             (setq i (1+ i))))
         (setq y (1+ y))))))
 
+(defun nl-canvas--within (canvas rect)
+  "The part of the pixel rectangle RECT inside the clip rectangle of CANVAS."
+  (let ((bounds (nl-canvas--state-bounds (nl-canvas--st canvas))))
+    (if (not bounds)
+        rect
+      (let ((left (max (aref rect 0) (aref bounds 0)))
+            (top (max (aref rect 1) (aref bounds 1))))
+        (vector left top (max left (min (aref rect 2) (aref bounds 2)))
+                (max top (min (aref rect 3) (aref bounds 3))))))))
+
 (defun nl-canvas-fill-rect (canvas x y width height)
   "Fill a rectangle with the fill style; the path is not changed."
   (when (nl-canvas--finite-p x y width height)
@@ -899,7 +1048,7 @@ RULE may be given in place of PATH."
                       (null (nl-canvas--state-mask st))
                       (null (nl-canvas--state-effects st))
                       (nl-canvas--pixel-rect canvas x y width height))))
-      (cond (rect (nl-canvas--fill-area canvas rect style))
+      (cond (rect (nl-canvas--fill-area canvas (nl-canvas--within canvas rect) style))
             ((and (/= width 0) (/= height 0))
              (nl-canvas--paint canvas (list (nl-canvas--device-rect canvas x y width height))
                                nil style))))))
@@ -912,7 +1061,7 @@ RULE may be given in place of PATH."
            (w (nl-canvas--canvas-width canvas))
            (rect (and (null mask) (nl-canvas--pixel-rect canvas x y width height))))
       (if rect
-          (nl-canvas--fill-area canvas rect 0)
+          (nl-canvas--fill-area canvas (nl-canvas--within canvas rect) 0)
         (let ((pixels (nl-canvas--pixels canvas)))
          (nl-canvas--raster
          (list (nl-canvas--device-rect canvas x y width height)) nil
@@ -1554,7 +1703,7 @@ CanvasRenderingContext2D."
 (defconst nl-canvas--hot-functions
   '(nl-canvas--add-edges nl-canvas--sweep-row nl-canvas--raster nl-canvas--solid-row
     nl-canvas--linear-row nl-canvas--radial-row nl-canvas--image-row nl-canvas--halve nl-canvas--draw-picture-cpu
-    nl-canvas--paint nl-canvas--painter nl-canvas--clip-bounds nl-canvas--polygon nl-canvas--path-polygons
+    nl-canvas--paint nl-canvas--painter nl-canvas--clip nl-canvas--clip-raster nl-canvas--clip-rect nl-canvas--emit-spans nl-canvas--upright-rect nl-canvas--within nl-canvas--clip-bounds nl-canvas--polygon nl-canvas--path-polygons
     nl-canvas--piece nl-canvas--arc-points nl-canvas--join nl-canvas--stroke-line
     nl-canvas--dedupe nl-canvas--dashes nl-canvas--stroke-polygons nl-canvas--point
     nl-canvas--device nl-canvas--cubic nl-canvas--fill-pixels nl-canvas--glyph-subpaths
