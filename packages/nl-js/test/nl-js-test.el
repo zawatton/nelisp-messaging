@@ -76,5 +76,65 @@
     (should (= (nl-js-to-lisp realm (nl-js-run realm "n")) 103))
     (should (= (nl-js-call realm (nl-js-run realm "(a, b) => a + b.length") 1 [2 3]) 3))))
 
+(nl-js-test--deftest nl-js-string-limit
+  "let r=[]; for(const f of [()=>'a'.repeat(2**30), ()=>'x'.padEnd(2**29), ()=>{let s='abcdefgh'; for(;;) s+=s}, ()=>{let a=new Array(100).fill('y'.repeat(2**23)); return a.join('')}]) { try { f() } catch (e) { r.push(e.constructor.name + ':' + e.message) } } console.log(r.join())"
+  "RangeError:Invalid string length,RangeError:Invalid string length,RangeError:Invalid string length,RangeError:Invalid string length")
+
+(ert-deftest nl-js-time-limit ()
+  (should (eq 'limit
+              (condition-case nil
+                  (nl-js-run (nl-js-make-realm :time-limit 0.5) "while(true){}")
+                (nl-js-limit 'limit)))))
+
+(nl-js-test--deftest nl-js-typed-arrays
+  "const u=new Uint8Array([250,0]); u[0]+=10; u[1]=-1; const c=new Uint8ClampedArray([300,-5,1.5]); const i=new Int16Array(u.buffer); console.log(u[0],u[1],c.join(),i[0],u[9],u.length)"
+  "4 255 255,0,2 -252 undefined 2")
+
+(ert-deftest nl-js-early-errors-refused ()
+  (dolist (source '("console.log(1); let a; let a;" "console.log(1); break;" "'use strict'; console.log(1); with ({}) ;"
+                    "console.log(1); ({a:1} = 1); return" "console.log(1); class A { #x; #x }" "console.log(1); 'use strict'; 010; function f(a, a) { 'use strict' }"))
+    (let (printed)
+      (should-error (nl-js-run (nl-js-make-realm :console (lambda (&rest _) (setq printed t))) source)
+                    :type 'nl-js-uncaught)
+      (should-not printed))))
+
+(nl-js-test--deftest nl-js-yield-delegation
+  "function* i(){const a=yield 1; return a+'!'} function* o(){console.log(yield* i())} const g=o(); g.next(); g.next('A')"
+  "A!")
+
+(nl-js-test--deftest nl-js-array-named-properties
+  "const a=[1]; a.q=2; a.q+=3; Array.prototype.z=7; console.log(a.q, a.length, [].z)"
+  "5 1 7")
+
+(nl-js-test--deftest nl-js-proxy-reflect
+  "const p=new Proxy({a:1},{get:(t,k)=>k in t?Reflect.get(t,k):'no '+String(k)}); console.log(p.a, p.b, Reflect.ownKeys({x:1,y:2}).join(), Reflect.has(p,'a'))"
+  "1 no b x,y true")
+
+(nl-js-test--deftest nl-js-to-locale-string
+  "console.log((1234567.891).toLocaleString('en-US'), new Date(Date.UTC(2026,0,5,15,4,5)).toLocaleDateString('en-US',{timeZone:'UTC'}))"
+  "1,234,567.891 1/5/2026")
+
+(ert-deftest nl-js-modules ()
+  (let* (lines
+         (realm (nl-js-make-realm
+                 :console (lambda (_ text) (push text lines))
+                 :module-loader (lambda (name)
+                                  (and (equal name "m")
+                                       "export let n = 1; export function inc() { n++ } export default 'd'")))))
+    (nl-js-run-module realm "import d, {n, inc} from 'm'; inc(); console.log(d, n)")
+    (should (equal lines '("d 2")))))
+
+(ert-deftest nl-js-dom-events-and-frames ()
+  (require 'nl-js-dom)
+  (let* (lines
+         (realm (nl-js-make-realm :console (lambda (_ text) (push text lines)))))
+    (nl-js-dom-install realm :width 320 :height 200)
+    (nl-js-run realm "const c=document.createElement('canvas'); c.id='c'; document.body.appendChild(c);
+window.addEventListener('keydown', e => console.log('window', e.key));
+document.addEventListener('keydown', e => console.log('document', e.code));
+console.log(innerWidth, document.getElementById('c') === c, c.getContext('2d'))")
+    (nl-js-dom-dispatch realm 'document "keydown" :key "a" :code "KeyA")
+    (should (equal (nreverse lines) '("320 true null" "document KeyA" "window a")))))
+
 (provide 'nl-js-test)
 ;;; nl-js-test.el ends here

@@ -182,6 +182,11 @@
                            (t "Object")))))))
 
 (defun nl-js--define-property (o key desc)
+  (if (and (nl-js--objectp o) (eq (aref o 3) 'Proxy))
+      (nl-js--proxy-define o key desc)
+    (nl-js--define-own-property o key desc)))
+
+(defun nl-js--define-own-property (o key desc)
   (unless (nl-js--objectp desc) (nl-js--type-error "Property description must be an object"))
   (when (aref o 4) (nl-js--materialize o key))
   (let* ((has (lambda (n) (nl-js--has desc n)))
@@ -358,11 +363,14 @@
     (nreverse out)))
 
 (defun nl-js--join (o sep)
-  (let ((n (nl-js--length-of o)) (i 0) parts)
+  (let ((n (nl-js--length-of o)) (i 0) (total 0) parts)
     (while (< i n)
       (nl-js--tick)
-      (let ((v (nl-js--get o i)))
-        (push (if (memq v '(:undefined :null)) "" (nl-js--to-string v)) parts))
+      (let* ((v (nl-js--get o i))
+             (s (if (memq v '(:undefined :null)) "" (nl-js--to-string v))))
+        (setq total (+ total (length s) (if (= i 0) 0 (length sep))))
+        (nl-js--check-length total)
+        (push s parts))
       (setq i (1+ i)))
     (mapconcat #'identity (nreverse parts) sep)))
 
