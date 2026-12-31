@@ -1723,7 +1723,9 @@ CanvasRenderingContext2D."
     nl-canvas--pattern-row nl-canvas--conic-row nl-canvas--cubic-row
     nl-canvas-get-image-data nl-canvas-put-image-data
     ;; In nl-canvas-image.el, when that is loaded.
-    nl-canvas-image--convert nl-canvas-image--convert-string)
+    nl-canvas-image--convert nl-canvas-image--convert-string nl-canvas-image--over
+    nl-canvas-image--compose-chunk nl-canvas-image--compose nl-canvas-image--opaque-p
+    nl-canvas-image--ready-vector)
   "Functions whose speed decides the speed of drawing.")
 
 (defun nl-canvas-compile ()
