@@ -799,6 +799,39 @@
 (defconst nl-js--max-string (- (ash 1 29) 24)
   "Longest string a script can build, as in V8.")
 
+;; A rope is a string under construction: [CHUNKS-NEWEST-FIRST LENGTH].  Only
+;; variables that are targets of += hold one, and reading them flattens it, so
+;; no other part of the engine sees a rope.
+(defconst nl-js--rope-from 512
+  "Length from which += on a variable stops copying the whole string.")
+
+(defun nl-js--flatten-rope (r)
+  (let ((chunks (aref r 1)))
+    (if (null (cdr chunks)) (car chunks)
+      (let ((s (mapconcat #'identity (reverse chunks) "")))
+        (aset r 1 (list s))
+        s))))
+
+(defsubst nl-js--sread (v)
+  "The value of a variable that may hold a rope."
+  (if (and (recordp v) (eq (aref v 0) 'nl-js-rope)) (nl-js--flatten-rope v) v))
+
+(defun nl-js--append (a b)
+  "A += B for a variable; A may be a rope and so may the result."
+  (cond
+   ((and (recordp a) (eq (aref a 0) 'nl-js-rope))
+    (let ((s (nl-js--to-string (nl-js--to-primitive b))))
+      (if (= (length s) 0) a
+        (let ((n (+ (aref a 2) (length s))))
+          (nl-js--check-length n)
+          (record 'nl-js-rope (cons s (aref a 1)) n)))))
+   ((and (stringp a) (>= (length a) nl-js--rope-from))
+    (let* ((s (nl-js--to-string (nl-js--to-primitive b)))
+           (n (+ (length a) (length s))))
+      (nl-js--check-length n)
+      (record 'nl-js-rope (list s a) n)))
+   (t (nl-js--add a b))))
+
 (defsubst nl-js--check-length (n)
   (when (> n nl-js--max-string) (nl-js--range-error "Invalid string length")))
 
