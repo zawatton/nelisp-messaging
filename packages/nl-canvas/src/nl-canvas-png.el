@@ -289,7 +289,7 @@ colours of anti-aliased edges are found again."
   "Return CANVAS as a PNG file in a unibyte string."
   (let* ((w (nl-canvas--canvas-width canvas))
          (h (nl-canvas--canvas-height canvas))
-         (pixels (nl-canvas--canvas-pixels canvas))
+         (pixels (nl-canvas--peek canvas))
          (alpha (not (nl-canvas--opaque-p pixels))))
     (concat nl-canvas--png-magic
             (nl-canvas--chunk "IHDR" (concat (nl-canvas--be32 w) (nl-canvas--be32 h)

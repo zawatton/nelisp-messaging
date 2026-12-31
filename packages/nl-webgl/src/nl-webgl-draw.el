@@ -324,6 +324,8 @@ the same point."
                          0.0 0.0 0.0 nl-webgl-max-draw-fragments 0 (make-vector nv 0.0)))
       (aset st i value)
       (setq i (1+ i)))
+    (when (nl-webgl--program-prepare program)
+      (funcall (nl-webgl--program-prepare program) (nl-webgl--program-values program)))
     (aset st 35 #'nl-webgl--span)
     (nl-webgl--specialize gl program st)
     (vector st (nl-webgl--bounds gl target) (nl-webgl--context-viewport gl)
@@ -346,6 +348,16 @@ the same point."
 
 (defun nl-webgl--run (gl mode indices first count max-index)
   "Draw COUNT vertices as MODE: INDICES[first...] or first... when nil."
+  (if (and (not nl-webgl--sample) (nl-webgl--multisample-p gl))
+      (progn
+        (setf (nl-webgl--context-unresolved gl) t)
+        (dotimes (k 4)
+          (let ((nl-webgl--sample k))
+            (nl-webgl--run-1 gl mode indices first count max-index))))
+    (nl-webgl--run-1 gl mode indices first count max-index)))
+
+(defun nl-webgl--run-1 (gl mode indices first count max-index)
+  "Do `nl-webgl--run' on one sample."
   (let ((program (nl-webgl--context-program gl)))
     (if (not program)
         (nl-webgl--error gl nl-webgl-INVALID_OPERATION)
@@ -372,7 +384,13 @@ the same point."
                                                               size env))))
                               (nl-webgl--vertex vertex uniforms plan input (+ first i)
                                                 size env)))))
-                (nl-webgl--assemble p mode count get))))))))))
+                (if (not (nl-webgl--program-prepare program))
+                    (nl-webgl--assemble p mode count get)
+                  ;; A compiled shader signals when it runs too long.
+                  (condition-case err
+                      (nl-webgl--assemble p mode count get)
+                    (nl-glsl-error
+                     (nl-webgl--fail (format "shader: %s" (cadr err)))))))))))))))
 
 (defun nl-webgl--assemble (p mode count get)
   "Make primitives of MODE from COUNT vertices returned by GET."
@@ -441,7 +459,9 @@ the same point."
   (let ((buffer (nl-webgl--context-element-buffer gl)))
     (cond
      ((not (nl-webgl--mode-p mode)) (nl-webgl--error gl nl-webgl-INVALID_ENUM))
-     ((not (memql type (list nl-webgl-UNSIGNED_BYTE nl-webgl-UNSIGNED_SHORT)))
+     ((not (or (memql type (list nl-webgl-UNSIGNED_BYTE nl-webgl-UNSIGNED_SHORT))
+               (and (eql type nl-webgl-UNSIGNED_INT)
+                    (member "OES_element_index_uint" (nl-webgl--context-extensions gl)))))
       (nl-webgl--error gl nl-webgl-INVALID_ENUM))
      ((or (< count 0) (< offset 0)) (nl-webgl--error gl nl-webgl-INVALID_VALUE))
      ((not buffer) (nl-webgl--error gl nl-webgl-INVALID_OPERATION))
@@ -458,6 +478,9 @@ the same point."
           (while (< i count)
             (setq max-index (max max-index (aref indices (+ first i)))
                   i (1+ i)))
+          ;; The vertex cache has one place per index.
+          (unless (< max-index nl-webgl--max-vertices)
+            (nl-webgl--fail "index too large"))
           (nl-webgl--run gl mode indices first count max-index)))))
   nil)
 

@@ -36,7 +36,9 @@
 (require 'nl-webgl-core)
 (require 'nl-webgl-buffer)
 
-(defconst nl-webgl--max-varyings 64 "Largest number of varying floats.")
+(defconst nl-webgl--max-varyings 128 "Largest number of varying floats.")
+(declare-function nl-webgl--link-shaders "nl-webgl-shader" (program))
+
 (defconst nl-webgl--max-uniforms 4096 "Largest number of uniform slots.")
 
 (cl-defstruct (nl-webgl--program (:constructor nl-webgl--program-make) (:copier nil))
@@ -44,7 +46,7 @@
 ATTRIBUTES is a vector of [name type columns rows slot location]; UNIFORMS a
 vector of [name type size components offset array-p]."
   owner deleted vertex fragment attributes uniforms nvaryings varyings
-  values (generation 0) (linked t) bindings validated shape)
+  values (generation 0) (linked t) bindings validated shape shaders log prepare)
 
 (cl-defstruct (nl-webgl--location (:constructor nl-webgl--location-make) (:copier nil))
   "A uniform location."
@@ -220,11 +222,13 @@ functions are called."
   "Link PROGRAM again: assign locations and reset the uniforms."
   (nl-webgl--check gl)
   (when (nl-webgl--owned gl program #'nl-webgl--program-p)
-    (setf (nl-webgl--program-linked program) (nl-webgl--assign-locations program))
-    (setf (nl-webgl--program-values program)
-          (nl-webgl--initial-values (nl-webgl--program-uniforms program)))
-    (setf (nl-webgl--program-generation program)
-          (1+ (nl-webgl--program-generation program)))
+    (if (or (nl-webgl--program-shaders program) (not (nl-webgl--program-vertex program)))
+        (nl-webgl--link-shaders program)
+      (setf (nl-webgl--program-linked program) (nl-webgl--assign-locations program))
+      (setf (nl-webgl--program-values program)
+            (nl-webgl--initial-values (nl-webgl--program-uniforms program)))
+      (setf (nl-webgl--program-generation program)
+            (1+ (nl-webgl--program-generation program))))
     nil))
 
 (defun nl-webgl-validate-program (gl program)
@@ -263,7 +267,10 @@ functions are called."
     (cond ((eql pname nl-webgl-LINK_STATUS) (nl-webgl--program-linked program))
           ((eql pname nl-webgl-DELETE_STATUS) (nl-webgl--program-deleted program))
           ((eql pname nl-webgl-VALIDATE_STATUS) (nl-webgl--program-validated program))
-          ((eql pname nl-webgl-ATTACHED_SHADERS) 2)
+          ((eql pname nl-webgl-ATTACHED_SHADERS)
+           (if (nl-webgl--program-shaders program)
+               (length (nl-webgl--program-shaders program))
+             (if (nl-webgl--program-vertex program) 2 0)))
           ((eql pname nl-webgl-ACTIVE_ATTRIBUTES) (length (nl-webgl--program-attributes program)))
           ((eql pname nl-webgl-ACTIVE_UNIFORMS) (length (nl-webgl--program-uniforms program)))
           (t (nl-webgl--error gl nl-webgl-INVALID_ENUM)))))
@@ -305,7 +312,7 @@ functions are called."
   (let ((element 0)
         (base name)
         (indexed nil))
-    (when (string-match "\\`\\([^][]+\\)\\[\\([0-9]+\\)\\]\\'" name)
+    (when (string-match "\\`\\(.+\\)\\[\\([0-9]+\\)\\]\\'" name)
       (setq base (match-string 1 name)
             element (string-to-number (match-string 2 name))
             indexed t))

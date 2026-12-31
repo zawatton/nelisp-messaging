@@ -265,9 +265,14 @@ SVG and Skia blurs do."
 
 (defun nl-canvas--blur-layer (layer sigma)
   "Blur the pixels of LAYER in place."
+  (let ((b (nl-canvas--canvas-backend layer)))
+    (unless (and b (funcall (nl-canvas--backend-blur b) layer sigma))
+      (nl-canvas--blur-layer-cpu layer sigma))))
+
+(defun nl-canvas--blur-layer-cpu (layer sigma)
   (let* ((w (nl-canvas--canvas-width layer))
          (h (nl-canvas--canvas-height layer))
-         (pixels (nl-canvas--canvas-pixels layer))
+         (pixels (nl-canvas--pixels layer))
          (n (* w h))
          (red (make-vector n 0)) (green (make-vector n 0))
          (blue (make-vector n 0)) (alpha (make-vector n 0))
@@ -304,7 +309,7 @@ SVG and Skia blurs do."
 X and Y are the corner of SHADOW relative to that of LAYER."
   (let* ((w (nl-canvas--canvas-width layer))
          (h (nl-canvas--canvas-height layer))
-         (source (nl-canvas--canvas-pixels layer))
+         (source (nl-canvas--peek layer))
          (margin (nl-canvas--blur-margin sigma))
          (ix (floor dx))
          (iy (floor dy))
@@ -367,7 +372,7 @@ X and Y are the corner of SHADOW relative to that of LAYER."
 
 (defun nl-canvas--color-filter (layer name v)
   "Apply the colour filter NAME with the amount V to LAYER."
-  (let ((pixels (nl-canvas--canvas-pixels layer))
+  (let ((pixels (nl-canvas--pixels layer))
         (matrix (and (memq name '(saturate grayscale sepia hue-rotate))
                      (nl-canvas--color-matrix name v)))
         (table nil)
@@ -413,7 +418,7 @@ X and Y are the corner of SHADOW relative to that of LAYER."
           (nl-canvas--shadow-layer layer (nth 4 op) (nth 1 op) (nth 2 op) (nth 3 op))
         (let* ((w (nl-canvas--canvas-width layer))
                (h (nl-canvas--canvas-height layer))
-               (pixels (nl-canvas--canvas-pixels layer))
+               (pixels (nl-canvas--pixels layer))
                (under (nl-canvas--layer w h))
                (target (nl-canvas--canvas-pixels under)))
           (setf (nl-canvas--canvas-state under) (nl-canvas--state-make))
@@ -478,7 +483,14 @@ with a layer and the position of its corner."
             y1 (ceiling (min (+ (aref box 3) margin)
                              (+ (nl-canvas--canvas-height canvas) reach)))))
     (if (and (< x0 x1) (< y0 y1))
-        (let ((layer (nl-canvas--layer (- x1 x0) (- y1 y0))))
+        (let* ((b (nl-canvas--canvas-backend canvas))
+               ;; Shadows and colour filters are computed from the pixels.
+               (remote (and b (not shadow)
+                            (cl-every (lambda (op) (eq (car op) 'blur)) ops)))
+               (layer (if remote
+                          (funcall (nl-canvas--backend-layer b)
+                                   canvas (- x1 x0) (- y1 y0))
+                        (nl-canvas--layer (- x1 x0) (- y1 y0)))))
           (setf (nl-canvas--canvas-state layer) (nl-canvas--layer-state canvas x0 y0))
           (funcall draw layer x0 y0)
           (nl-canvas--apply-filters layer ops)
@@ -486,7 +498,8 @@ with a layer and the position of its corner."
             (cl-destructuring-bind (under x y)
                 (nl-canvas--shadow-layer layer color dx dy sigma)
               (nl-canvas--composite canvas under (+ x0 x) (+ y0 y) mode)))
-          (nl-canvas--composite canvas layer x0 y0 mode))
+          (nl-canvas--composite canvas layer x0 y0 mode)
+          (when remote (funcall (nl-canvas--backend-release b) layer)))
       ;; A shape wholly outside still clears in some modes; an empty path,
       ;; as in Chrome, does nothing.
       (when (and box (memq mode nl-canvas--clearing-modes))

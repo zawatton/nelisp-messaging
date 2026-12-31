@@ -34,4 +34,13 @@ if "$node" "$pkg/test/webgl-compare.js" "$pkg/test/webgl-scenes.sexp" "$tmp/tamp
 else
     echo "ok   negative control: tampered rendering fails ($(tail -n 1 "$tmp/tampered.log"))"
 fi
+
+# The programs of test/apps: the same JavaScript in Chromium and in nl-js.
+mkdir -p "$tmp/apps"
+"$node" "$pkg/test/webgl-apps.js" "$pkg/test/apps" "$tmp/apps" 64 || exit 1
+packages=$(dirname "$pkg")
+( ulimit -v 8388608
+  "$lisp" -Q --batch -L "$pkg/src" -L "$packages/nl-glsl/src" -L "$packages/nl-js/src" \
+      -L "$packages/nl-jsregexp/src" -l "$pkg/test/webgl-apps.el" \
+      --eval "(nla-main \"$pkg/test/apps\" \"$tmp/apps\" 64)" ) || status=1
 exit $status
