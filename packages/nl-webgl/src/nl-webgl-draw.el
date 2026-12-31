@@ -32,6 +32,8 @@
 
 ;;;; Attribute fetch.
 
+(defvar nl-webgl--instance 0 "The instance being drawn.")
+
 (defun nl-webgl--fetch-plan (gl program max-index input)
   "Return how to read the attributes of PROGRAM, filling constants into INPUT.
 A plan is a list of [DATA BASE STRIDE SIZE SCALE SLOT].  Return `error' after
@@ -53,7 +55,11 @@ recording it when a buffer is missing or too short for MAX-INDEX."
               (aset input (+ slot 3) 1.0)
               (let ((buffer (nl-webgl--attrib-buffer a))
                     (type (nl-webgl--attrib-type a))
-                    (size (nl-webgl--attrib-size a)))
+                    (size (nl-webgl--attrib-size a))
+                    (divisor (nl-webgl--attrib-divisor a))
+                    (max-index max-index))
+                (when (> divisor 0)
+                  (setq max-index (/ nl-webgl--instance divisor)))
                 (if (or (not buffer) (nl-webgl--buffer-deleted buffer)
                         (and (= (nl-webgl--buffer-size buffer) 0)))
                     (setq bad t)
@@ -64,15 +70,20 @@ recording it when a buffer is missing or too short for MAX-INDEX."
                     (if (> (* unit (+ base (* max-index stride) size))
                            (nl-webgl--buffer-size buffer))
                         (setq bad t)
-                      (push (vector (nl-webgl--view buffer type) base stride size
-                                    (and (nl-webgl--attrib-normalized a)
-                                         (/= type nl-webgl-FLOAT)
-                                         (cond ((= type nl-webgl-UNSIGNED_BYTE) 255.0)
-                                               ((= type nl-webgl-UNSIGNED_SHORT) 65535.0)
-                                               ((= type nl-webgl-BYTE) 127.0)
-                                               (t 32767.0)))
-                                    slot)
-                            plan))))))))))
+                      (let ((data (nl-webgl--view buffer type))
+                            (scale (and (nl-webgl--attrib-normalized a)
+                                        (/= type nl-webgl-FLOAT)
+                                        (cond ((= type nl-webgl-UNSIGNED_BYTE) 255.0)
+                                              ((= type nl-webgl-UNSIGNED_SHORT) 65535.0)
+                                              ((= type nl-webgl-BYTE) 127.0)
+                                              (t 32767.0)))))
+                        (if (= divisor 0)
+                            (push (vector data base stride size scale slot) plan)
+                          ;; The same for every vertex of the instance.
+                          (dotimes (c size)
+                            (let ((v (aref data (+ base (* max-index stride) c))))
+                              (aset input (+ slot c)
+                                    (if scale (max -1.0 (/ v scale)) (float v))))))))))))))))
     (if (not bad) plan
       (nl-webgl--error gl nl-webgl-INVALID_OPERATION)
       'error)))
@@ -186,6 +197,25 @@ the same point."
   "Return the depth of V in depth buffer units."
   (* (aref p 5) (+ (aref p 3) (* (* (aref p 4) 0.5) (+ 1.0 (* (aref v 2) iw))))))
 
+(defvar nl-webgl--planes nil
+  "The sample planes of a multisampled draw call, or nil.")
+
+(defmacro nl-webgl--each-sample (st &rest body)
+  "Run BODY, which rasterizes a primitive with the state ST, for every sample."
+  (declare (indent 1) (debug t))
+  `(if (not nl-webgl--planes)
+       (progn ,@body)
+     (let ((k 0))
+       (while (< k 4)
+         (let ((plane (aref nl-webgl--planes k))
+               (nl-webgl--sample k))
+           ;; A buffer the state does not use (its test is off) stays nil.
+           (when (aref ,st 0) (aset ,st 0 (aref plane 0)))
+           (when (aref ,st 1) (aset ,st 1 (aref plane 1)))
+           (when (aref ,st 2) (aset ,st 2 (aref plane 2)))
+           ,@body)
+         (setq k (1+ k))))))
+
 (defun nl-webgl--emit (p a b c)
   "Project and rasterize the clipped triangle A B C in pipeline P."
   (let* ((st (aref p 0))
@@ -197,10 +227,11 @@ the same point."
          (facing (eq (> (- (* (- bx ax) (- cy ay)) (* (- cx ax) (- by ay))) 0.0) (aref p 7))))
     (when (aref st 2)
       (aset st 6 (aref p (if facing 9 10))))
-    (nl-webgl--triangle st ax ay (nl-webgl--window-z p a wa) wa a
-                        bx by (nl-webgl--window-z p b wb) wb b
-                        cx cy (nl-webgl--window-z p c wc) wc c
-                        (aref p 1) (aref p 6) (aref p 7) (aref p 8))))
+    (nl-webgl--each-sample st
+      (nl-webgl--triangle st ax ay (nl-webgl--window-z p a wa) wa a
+                          bx by (nl-webgl--window-z p b wb) wb b
+                          cx cy (nl-webgl--window-z p c wc) wc c
+                          (aref p 1) (aref p 6) (aref p 7) (aref p 8)))))
 
 (defun nl-webgl--draw-triangle (p a b c)
   "Clip and rasterize the triangle of vertex outputs A B C."
@@ -253,10 +284,11 @@ the same point."
               (wb (/ 1.0 (aref b 3)))
               (st (aref p 0)))
           (when (aref st 2) (aset st 6 (aref p 9)))
-          (nl-webgl--line st (nl-webgl--window-x p a wa) (nl-webgl--window-y p a wa)
-                          (nl-webgl--window-z p a wa) wa a
-                          (nl-webgl--window-x p b wb) (nl-webgl--window-y p b wb)
-                          (nl-webgl--window-z p b wb) wb b (aref p 1)))))))
+          (nl-webgl--each-sample st
+            (nl-webgl--line st (nl-webgl--window-x p a wa) (nl-webgl--window-y p a wa)
+                            (nl-webgl--window-z p a wa) wa a
+                            (nl-webgl--window-x p b wb) (nl-webgl--window-y p b wb)
+                            (nl-webgl--window-z p b wb) wb b (aref p 1))))))))
 
 (defun nl-webgl--draw-point (p a)
   "Rasterize the point of vertex output A if its centre is in the view volume."
@@ -265,10 +297,11 @@ the same point."
           (size (float (aref a 4)))
           (st (aref p 0)))
       (when (aref st 2) (aset st 6 (aref p 9)))
-      (nl-webgl--point st (nl-webgl--window-x p a iw) (nl-webgl--window-y p a iw)
-                       (nl-webgl--window-z p a iw) iw a
-                       (cond ((not (> size 1.0)) 1.0) ((< size 1024.0) size) (t 1024.0))
-                       (aref p 1)))))
+      (nl-webgl--each-sample st
+        (nl-webgl--point st (nl-webgl--window-x p a iw) (nl-webgl--window-y p a iw)
+                         (nl-webgl--window-z p a iw) iw a
+                         (cond ((not (> size 1.0)) 1.0) ((< size 1024.0) size) (t 1024.0))
+                         (aref p 1))))))
 
 ;;;; The pipeline.
 
@@ -348,20 +381,13 @@ the same point."
 
 (defun nl-webgl--run (gl mode indices first count max-index)
   "Draw COUNT vertices as MODE: INDICES[first...] or first... when nil."
-  (if (and (not nl-webgl--sample) (nl-webgl--multisample-p gl))
-      (progn
-        (setf (nl-webgl--context-unresolved gl) t)
-        (dotimes (k 4)
-          (let ((nl-webgl--sample k))
-            (nl-webgl--run-1 gl mode indices first count max-index))))
-    (nl-webgl--run-1 gl mode indices first count max-index)))
-
-(defun nl-webgl--run-1 (gl mode indices first count max-index)
-  "Do `nl-webgl--run' on one sample."
   (let ((program (nl-webgl--context-program gl)))
     (if (not program)
         (nl-webgl--error gl nl-webgl-INVALID_OPERATION)
-      (let ((target (nl-webgl--target gl)))
+      ;; A multisampled buffer: the state is made for the first sample and
+      ;; each primitive is then drawn into all four.
+      (let ((target (let ((nl-webgl--sample (and (nl-webgl--multisample-p gl) 0)))
+                      (nl-webgl--target gl))))
         (cond
          ((not target) nil)
          ((nl-webgl--feedback-p gl program) (nl-webgl--error gl nl-webgl-INVALID_OPERATION))
@@ -384,13 +410,18 @@ the same point."
                                                               size env))))
                               (nl-webgl--vertex vertex uniforms plan input (+ first i)
                                                 size env)))))
-                (if (not (nl-webgl--program-prepare program))
-                    (nl-webgl--assemble p mode count get)
-                  ;; A compiled shader signals when it runs too long.
-                  (condition-case err
+                (let ((nl-webgl--planes (and (nl-webgl--multisample-p gl)
+                                             (nl-webgl--context-samples gl))))
+                  (when nl-webgl--planes
+                    (setf (nl-webgl--context-unresolved gl) t)
+                    (aset (aref p 0) 32 (* 4 (aref (aref p 0) 32))))
+                  (if (not (nl-webgl--program-prepare program))
                       (nl-webgl--assemble p mode count get)
-                    (nl-glsl-error
-                     (nl-webgl--fail (format "shader: %s" (cadr err)))))))))))))))
+                    ;; A compiled shader signals when it runs too long.
+                    (condition-case err
+                        (nl-webgl--assemble p mode count get)
+                      (nl-glsl-error
+                       (nl-webgl--fail (format "shader: %s" (cadr err))))))))))))))))
 
 (defun nl-webgl--assemble (p mode count get)
   "Make primitives of MODE from COUNT vertices returned by GET."

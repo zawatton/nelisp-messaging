@@ -152,9 +152,26 @@ pixel vector of an nl-canvas picture."
   (memql format (list nl-webgl-ALPHA nl-webgl-RGB nl-webgl-RGBA nl-webgl-LUMINANCE
                       nl-webgl-LUMINANCE_ALPHA)))
 
+(defconst nl-webgl-UNSIGNED_INT_24_8_WEBGL #x84FA)
+
+(defun nl-webgl--depth-format-p (format)
+  "Non-nil when FORMAT is one of WEBGL_depth_texture."
+  (memql format (list nl-webgl-DEPTH_COMPONENT nl-webgl-DEPTH_STENCIL)))
+
+(defun nl-webgl--enabled-p (gl name)
+  "Non-nil when the extension NAME of GL has been asked for."
+  (member name (nl-webgl--context-extensions gl)))
+
 (defun nl-webgl--combination (gl format type)
   "Non-nil when TYPE goes with FORMAT; record the GL error of GL otherwise."
-  (cond ((not (nl-webgl--format-p format)) (nl-webgl--error gl nl-webgl-INVALID_ENUM))
+  (cond ((and (nl-webgl--depth-format-p format)
+              (nl-webgl--enabled-p gl "WEBGL_depth_texture"))
+         (or (if (= format nl-webgl-DEPTH_STENCIL)
+                 (eql type nl-webgl-UNSIGNED_INT_24_8_WEBGL)
+               (memql type (list nl-webgl-UNSIGNED_SHORT nl-webgl-UNSIGNED_INT)))
+             (nl-webgl--error gl nl-webgl-INVALID_OPERATION)))
+        ((not (nl-webgl--format-p format)) (nl-webgl--error gl nl-webgl-INVALID_ENUM))
+        ((and (eql type nl-webgl-FLOAT) (nl-webgl--enabled-p gl "OES_texture_float")) t)
         ((eql type nl-webgl-UNSIGNED_BYTE) t)
         ((eql type nl-webgl-UNSIGNED_SHORT_5_6_5)
          (or (= format nl-webgl-RGB) (nl-webgl--error gl nl-webgl-INVALID_OPERATION)))
@@ -257,6 +274,73 @@ error of GL when SOURCE does not fit."
               (setq y (1+ y)))
             out)))))))
 
+(defun nl-webgl--float-texel (format r g b a)
+  "Return the float texel a FORMAT texture makes of R G B A."
+  (cond ((= format nl-webgl-RGBA) (vector r g b a))
+        ((= format nl-webgl-RGB) (vector r g b 1.0))
+        ((= format nl-webgl-ALPHA) (vector 0.0 0.0 0.0 a))
+        ((= format nl-webgl-LUMINANCE) (vector r r r 1.0))
+        (t (vector r r r a))))
+
+(defun nl-webgl--unpack-float (gl width height format source)
+  "Return the float texels of a WIDTH by HEIGHT upload from SOURCE, or nil."
+  (let ((out (make-vector (* width height) nil))
+        (per (cond ((= format nl-webgl-RGBA) 4) ((= format nl-webgl-RGB) 3)
+                   ((= format nl-webgl-LUMINANCE_ALPHA) 2) (t 1))))
+    (if (not source)
+        (let ((zero (nl-webgl--float-texel format 0.0 0.0 0.0 0.0)))
+          (fillarray out zero)
+          out)
+      (let* ((data (and (nl-webgl-array-p source)
+                        (eql (nl-webgl--array-type source) nl-webgl-FLOAT)
+                        (nl-webgl--array-data source)))
+             (row (* width per 4))
+             (align (nl-webgl--context-unpack-alignment gl))
+             (stride (/ (* align (/ (+ row (1- align)) align)) 4))
+             (flip (nl-webgl--context-flip-y gl))
+             (pre (nl-webgl--context-premultiply gl)))
+        (cond
+         ((not data) (nl-webgl--error gl nl-webgl-INVALID_OPERATION))
+         ((and (> height 0) (< (length data) (+ (* stride (1- height)) (* width per))))
+          (nl-webgl--error gl nl-webgl-INVALID_OPERATION))
+         (t
+          (dotimes (y height)
+            (dotimes (x width)
+              (let* ((i (+ (* stride y) (* x per)))
+                     (c0 (float (aref data i)))
+                     (r c0) (g 0.0) (b 0.0) (a 1.0))
+                (cond ((= per 4) (setq g (float (aref data (+ i 1)))
+                                       b (float (aref data (+ i 2)))
+                                       a (float (aref data (+ i 3)))))
+                      ((= per 3) (setq g (float (aref data (+ i 1)))
+                                       b (float (aref data (+ i 2)))))
+                      ((= per 2) (setq a (float (aref data (+ i 1)))))
+                      ((= format nl-webgl-ALPHA) (setq a c0)))
+                (when pre (setq r (* r a) g (* g a) b (* b a)))
+                (aset out (+ (* width (if flip (- height 1 y) y)) x)
+                      (nl-webgl--float-texel format r g b a)))))
+          out))))))
+
+(defun nl-webgl--unpack-depth (gl width height type source)
+  "Return (DEPTHS . STENCILS) of a WIDTH by HEIGHT upload from SOURCE, or nil."
+  (let* ((n (* width height))
+         (depth (make-vector n 0))
+         (stencil (and (eql type nl-webgl-UNSIGNED_INT_24_8_WEBGL) (make-vector n 0)))
+         (data (and source (nl-webgl-array-p source)
+                    (eql (nl-webgl--array-type source)
+                         (if (eql type nl-webgl-UNSIGNED_SHORT) nl-webgl-UNSIGNED_SHORT
+                           nl-webgl-UNSIGNED_INT))
+                    (nl-webgl--array-data source))))
+    (cond
+     ((not source) (cons depth stencil))
+     ((or (not data) (< (length data) n)) (nl-webgl--error gl nl-webgl-INVALID_OPERATION))
+     (t (dotimes (i n)
+          (let ((v (aref data i)))
+            (cond (stencil (aset depth i (ash v -8)) (aset stencil i (logand v 255)))
+                  ((eql type nl-webgl-UNSIGNED_INT) (aset depth i (ash v -8)))
+                  (t (aset depth i v)))))
+        (cons depth stencil)))))
+
 (defun nl-webgl--unpack-image (gl image format type)
   "Return the texels of IMAGE as a FORMAT and TYPE texture of GL."
   (let* ((width (nl-webgl--image-width image))
@@ -276,7 +360,11 @@ error of GL when SOURCE does not fit."
             (setq p (nl-webgl--expand format (logand (ash p -24) 255) (logand (ash p -16) 255)
                                       (logand (ash p -8) 255) (logand p 255)))
             (when pre (setq p (nl-webgl--premultiply p)))
-            (aset out (+ to x) (nl-webgl--quantize-texel p type)))
+            (aset out (+ to x)
+                  (if (eql type nl-webgl-FLOAT)
+                      (vector (/ (ash p -24) 255.0) (/ (logand (ash p -16) 255) 255.0)
+                              (/ (logand (ash p -8) 255) 255.0) (/ (logand p 255) 255.0))
+                    (nl-webgl--quantize-texel p type))))
           (setq x (1+ x))))
       (setq y (1+ y)))
     out))
@@ -315,11 +403,11 @@ error of GL when SOURCE does not fit."
          (nl-webgl--error gl nl-webgl-INVALID_VALUE))
         (t t)))
 
-(defun nl-webgl--store-level (bound level width height format type texels)
+(defun nl-webgl--store-level (bound level width height format type texels &optional stencil)
   "Store TEXELS as LEVEL of the (TEXTURE . FACE) pair BOUND."
   (let ((texture (car bound)))
     (aset (aref (nl-webgl--texture-faces texture) (cdr bound)) level
-          (vector width height format type texels))
+          (vector width height format type texels stencil))
     (setf (nl-webgl--texture-cache texture) nil)
     nil))
 
@@ -342,13 +430,26 @@ for UNSIGNED_BYTE, a Uint16Array for the packed types, or nil."
           bound (nl-webgl--bound-texture gl target))
     (cond
      ((not bound) nil)
-     ((not (nl-webgl--format-p internalformat)) (nl-webgl--error gl nl-webgl-INVALID_VALUE))
+     ((not (or (nl-webgl--format-p internalformat)
+               (and (nl-webgl--depth-format-p internalformat)
+                    (nl-webgl--enabled-p gl "WEBGL_depth_texture"))))
+      (nl-webgl--error gl nl-webgl-INVALID_VALUE))
      ((not (nl-webgl--combination gl format type)) nil)
      ((/= format internalformat) (nl-webgl--error gl nl-webgl-INVALID_OPERATION))
+     ((and image (not (nl-webgl--image-pixels image)))
+      (nl-webgl--error gl nl-webgl-INVALID_VALUE))
      ((not (nl-webgl--size-ok gl target level width height border)) nil)
-     (t (let ((texels (if image
-                          (nl-webgl--unpack-image gl image format type)
-                        (nl-webgl--unpack gl width height format type pixels))))
+     ((nl-webgl--depth-format-p format)
+      (if (or image (/= target nl-webgl-TEXTURE_2D) (/= level 0))
+          (nl-webgl--error gl nl-webgl-INVALID_OPERATION)
+        (let ((planes (nl-webgl--unpack-depth gl width height type pixels)))
+          (when planes
+            (nl-webgl--store-level bound level width height format type
+                                   (car planes) (cdr planes))))))
+     (t (let ((texels (cond (image (nl-webgl--unpack-image gl image format type))
+                            ((eql type nl-webgl-FLOAT)
+                             (nl-webgl--unpack-float gl width height format pixels))
+                            (t (nl-webgl--unpack gl width height format type pixels)))))
           (when texels
             (nl-webgl--store-level bound level width height format type texels)))))))
 
@@ -377,10 +478,14 @@ ARGS is WIDTH HEIGHT FORMAT TYPE PIXELS, or FORMAT TYPE IMAGE."
     (setq level (nl-webgl--int level) xoffset (nl-webgl--int xoffset)
           yoffset (nl-webgl--int yoffset)
           bound (nl-webgl--bound-texture gl target))
+    (when (and image (not (nl-webgl--image-pixels image)))
+      (nl-webgl--error gl nl-webgl-INVALID_VALUE)
+      (setq bound nil))
     (when (and bound (nl-webgl--combination gl format type))
       (let ((old (and (< -1 level nl-webgl--levels)
                       (aref (aref (nl-webgl--texture-faces (car bound)) (cdr bound)) level))))
         (cond
+         ((nl-webgl--depth-format-p format) (nl-webgl--error gl nl-webgl-INVALID_OPERATION))
          ((or (< xoffset 0) (< yoffset 0) (< width 0) (< height 0) (< level 0)
               (>= level nl-webgl--levels))
           (nl-webgl--error gl nl-webgl-INVALID_VALUE))
@@ -389,9 +494,10 @@ ARGS is WIDTH HEIGHT FORMAT TYPE PIXELS, or FORMAT TYPE IMAGE."
          ((or (> (+ xoffset width) (aref old 0)) (> (+ yoffset height) (aref old 1)))
           (nl-webgl--error gl nl-webgl-INVALID_VALUE))
          ((and (not image) (not pixels)) (nl-webgl--error gl nl-webgl-INVALID_VALUE))
-         (t (let ((texels (if image
-                              (nl-webgl--unpack-image gl image format type)
-                            (nl-webgl--unpack gl width height format type pixels))))
+         (t (let ((texels (cond (image (nl-webgl--unpack-image gl image format type))
+                                ((eql type nl-webgl-FLOAT)
+                                 (nl-webgl--unpack-float gl width height format pixels))
+                                (t (nl-webgl--unpack gl width height format type pixels)))))
               (when texels
                 (nl-webgl--blit (aref old 4) (aref old 0) xoffset yoffset texels width height)
                 nil))))))))
@@ -501,6 +607,12 @@ ARGS is WIDTH HEIGHT FORMAT TYPE PIXELS, or FORMAT TYPE IMAGE."
       (setq y (1+ y)))
     (vector nw nh format type out)))
 
+(defun nl-webgl--raw-base-p (bound)
+  "Non-nil when the base level of BOUND holds float or depth texels."
+  (let ((level (and bound (aref (aref (nl-webgl--texture-faces (car bound)) (cdr bound)) 0))))
+    (and level (or (eql (aref level 3) nl-webgl-FLOAT)
+                   (nl-webgl--depth-format-p (aref level 2))))))
+
 (defun nl-webgl-generate-mipmap (gl target)
   "Build the smaller levels of the texture bound to TARGET."
   (nl-webgl--check gl)
@@ -513,7 +625,9 @@ ARGS is WIDTH HEIGHT FORMAT TYPE PIXELS, or FORMAT TYPE IMAGE."
                        (t 'bad))))
     (cond
      ((eq texture 'bad) (nl-webgl--error gl nl-webgl-INVALID_ENUM))
-     ((not texture) (nl-webgl--error gl nl-webgl-INVALID_OPERATION))
+     ((or (not texture)
+          (nl-webgl--raw-base-p (cons texture 0)))
+      (nl-webgl--error gl nl-webgl-INVALID_OPERATION))
      (t
       (let* ((faces (nl-webgl--texture-faces texture))
              (first (aref (aref faces 0) 0))
@@ -558,7 +672,16 @@ being 0 (none), 1 (nearest level) or 2 (linear between levels)."
                               (t 0)))
                    (first (and faces (aref (aref faces 0) 0)))
                    (top 0)
-                   (ok (and first (> (aref first 0) 0) (> (aref first 1) 0))))
+                   (ok (and first (> (aref first 0) 0) (> (aref first 1) 0)))
+                   (kind (and ok (cond ((eql (aref first 3) nl-webgl-FLOAT) 'float)
+                                       ((nl-webgl--depth-format-p (aref first 2)) 'depth)))))
+              ;; Float texels are not filtered; depth has no mipmaps.
+              (when (or (and (eq kind 'float)
+                             (not (and (= (nl-webgl--texture-mag-filter texture) nl-webgl-NEAREST)
+                                       (memql min (list nl-webgl-NEAREST
+                                                        nl-webgl-NEAREST_MIPMAP_NEAREST)))))
+                        (and (eq kind 'depth) (or (> mip 0) (> (length faces) 1))))
+                (setq ok nil))
               (when ok
                 (let ((w (aref first 0))
                       (h (aref first 1)))
@@ -587,7 +710,7 @@ being 0 (none), 1 (nearest level) or 2 (linear between levels)."
                                               nl-webgl-LINEAR_MIPMAP_LINEAR))
                              t)
                         mip (nl-webgl--texture-wrap-s texture)
-                        (nl-webgl--texture-wrap-t texture) faces top))))))
+                        (nl-webgl--texture-wrap-t texture) faces top kind))))))
 
 (defsubst nl-webgl--wrap (i n mode)
   "Return the texel index I wrapped into 0..N-1 as MODE says."
@@ -652,7 +775,9 @@ Store four floats into OUT from index O."
     (setq s (nl-webgl--finite s)
           tt (nl-webgl--finite tt))
     (when (and lod (/= lod lod)) (setq lod nil))
-    (if (or (not lod)
+    (if (aref d 7)
+        (nl-webgl--sample-raw d face s tt lod out o)
+      (if (or (not lod)
             (<= lod (if (and mag (not (aref d 1)) (> mip 0)) 0.5 0.0)))
         (setq p (nl-webgl--sample-level (aref levels 0) s tt mag ws wt))
       (let ((top (aref d 6))
@@ -675,7 +800,51 @@ Store four floats into OUT from index O."
       (aset out o (aref table (ash p -24)))
       (aset out (+ o 1) (aref table (logand (ash p -16) 255)))
       (aset out (+ o 2) (aref table (logand (ash p -8) 255)))
-      (aset out (+ o 3) (aref table (logand p 255))))))
+      (aset out (+ o 3) (aref table (logand p 255)))))))
+
+(defun nl-webgl--sample-raw (d face s tt lod out o)
+  "Sample a float or depth texture, whose texels are not packed colours."
+  (let* ((levels (aref (aref d 5) face))
+         (n (if (and lod (= (aref d 2) 1))
+                (min (aref d 6) (max 0 (1- (ceiling (+ (min lod 20.0) 0.5)))))
+              0))
+         (level (aref levels n))
+         (w (aref level 0))
+         (h (aref level 1))
+         (texels (aref level 4))
+         (ws (aref d 3))
+         (wt (aref d 4)))
+    (if (eq (aref d 7) 'float)
+        (let ((p (aref texels (+ (* (nl-webgl--wrap (floor (* tt h)) h wt) w)
+                                 (nl-webgl--wrap (floor (* s w)) w ws)))))
+          (aset out o (aref p 0))
+          (aset out (+ o 1) (aref p 1))
+          (aset out (+ o 2) (aref p 2))
+          (aset out (+ o 3) (aref p 3)))
+      (let* ((max (if (eql (aref level 3) nl-webgl-UNSIGNED_SHORT) 65535.0 16777215.0))
+             (v (if (not (aref d 0))
+                    (/ (aref texels (+ (* (nl-webgl--wrap (floor (* tt h)) h wt) w)
+                                       (nl-webgl--wrap (floor (* s w)) w ws)))
+                       max)
+                  (let* ((u (- (* s w) 0.5))
+                         (q (- (* tt h) 0.5))
+                         (i (floor u))
+                         (j (floor q))
+                         (a (- u i))
+                         (b (- q j))
+                         (i0 (nl-webgl--wrap i w ws))
+                         (i1 (nl-webgl--wrap (1+ i) w ws))
+                         (j0 (* w (nl-webgl--wrap j h wt)))
+                         (j1 (* w (nl-webgl--wrap (1+ j) h wt))))
+                    (/ (+ (* (- 1.0 b) (+ (* (- 1.0 a) (aref texels (+ j0 i0)))
+                                          (* a (aref texels (+ j0 i1)))))
+                          (* b (+ (* (- 1.0 a) (aref texels (+ j1 i0)))
+                                  (* a (aref texels (+ j1 i1))))))
+                       max)))))
+        (aset out o v)
+        (aset out (+ o 1) v)
+        (aset out (+ o 2) v)
+        (aset out (+ o 3) 1.0)))))
 
 (defun nl-webgl--sampler (gl cube unit)
   "Return the description of the complete texture of GL at UNIT, or nil."
