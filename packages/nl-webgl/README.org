@@ -134,9 +134,6 @@ What nl-glsl does not give, and what is done instead:
 Extensions: =OES_element_index_uint= and =OES_standard_derivatives=.  =OES_texture_float= is not there (textures
 are stored as bytes).  The drawing buffer keeps the size the canvas has at the first =getContext=.  There is no
 =Image= and no 2D canvas: a texture comes from a typed array or from an object with =width=, =height= and =data=.
-On a NeLisp without a byte compiler this file turns =nl-js-byte-compile= off (nl-js takes a bound =byte-compile=
-to mean a working one).
-
 The programs of =test/apps= (18, in the manner of tutorials) run unchanged in Chromium and in nl-js;
 =tools/webgl-compare.sh= compares their pictures, 64x64.  Channels may differ by 3; =grid-lines.js= by 8,
 =instances-by-loop.js= in 2 pixels.  Each program also runs antialiased.

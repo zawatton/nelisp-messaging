@@ -319,10 +319,6 @@
 (defun nl-webgl-js-canvas (realm name &optional width height)
   "Define in REALM the global canvas NAME of WIDTH by HEIGHT (300 by 150).
 Return a handle for `nl-webgl-js-context' and `nl-webgl-js-document'."
-  ;; nl-js takes `byte-compile' being bound to mean that it works; on a NeLisp
-  ;; started without its editor image it is bound and cannot load.
-  (unless (require 'bytecomp nil t)
-    (setq nl-js-byte-compile nil))
   (let* ((canvas (nl-webgl-js--canvas-make
                   :realm realm :width (or width 300) :height (or height 150)
                   :wrappers (make-hash-table :test 'eq :weakness 'key)))

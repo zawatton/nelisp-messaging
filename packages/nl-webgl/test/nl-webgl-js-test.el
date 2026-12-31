@@ -42,7 +42,6 @@ var out = [px[0], px[1], px[2], px[3], gl.getError(), info.name, info.type === g
   (should (equal (nwj-run nwj-source "out")
                  "255 128 64 255 0 c true 8 true true  true true false 2")))
 
-;; No try/catch here: nl-js's does not work on a NeLisp without a byte compiler.
 (ert-deftest nl-webgl-js-test-errors ()
   (should-error (nwj-run "var gl = canvas.getContext('webgl');
 gl.bindBuffer(gl.ARRAY_BUFFER, gl.createTexture()); var out = '';" "out")
@@ -51,6 +50,14 @@ gl.bindBuffer(gl.ARRAY_BUFFER, gl.createTexture()); var out = '';" "out")
 var out = '' + gl.getExtension('OES_texture_float') + ' ' + canvas.getContext('2d');
 gl.enable(12345); out += ' ' + (gl.getError() === gl.INVALID_ENUM);" "out")
                  "null null true")))
+
+(ert-deftest nl-webgl-js-test-catch ()
+  ;; A script can catch what the context throws and go on.
+  (should (equal (nwj-run "var gl = canvas.getContext('webgl'), out = '';
+try { gl.bindBuffer(gl.ARRAY_BUFFER, gl.createTexture()); } catch (e) { out = e.name; }
+try { gl.clearColor(); } catch (e) { out += ' ' + e.name; }
+out += ' ' + gl.getError();" "out")
+                 "TypeError TypeError 0")))
 
 (ert-deftest nl-webgl-js-test-antialias ()
   ;; As in a browser, antialiasing is on unless refused: a pixel half covered

@@ -1,1 +1,1 @@
-(:name "nl-webgl" :version "0.2.0" :requires ("nl-glsl" "nl-js"))
+(:name "nl-webgl" :version "0.3.0" :requires ("nl-glsl" "nl-js"))
