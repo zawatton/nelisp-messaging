@@ -184,6 +184,7 @@
 
 (cl-defstruct (nl-webgl--backend (:constructor nl-webgl--backend-make) (:copier nil))
   draw          ; (gl call): one draw call, a `nl-webgl--call'
+  blit          ; (gl mask src dst): a checked blitFramebuffer
   clear         ; (gl target mask color depth stencil)
   sync          ; (gl object write): make the Lisp vectors of OBJECT current,
                 ;   in place; when WRITE, they are about to be changed

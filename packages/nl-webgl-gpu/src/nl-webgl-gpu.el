@@ -37,6 +37,8 @@
 (require 'cl-lib)
 (require 'nl-webgl)
 (require 'nl-webgl-backend)
+
+(defvar nl-webgl-webgl2-gpu-functions)
 (require 'nl-glsl)
 (require 'nl-glsl-spirv)
 (require 'nelisp-gpu-draw)
@@ -68,7 +70,8 @@
   garbage                               ; thunks to run after the next flush
   (fallbacks (make-hash-table :test 'equal))
   (batches 0) (draws 0)
-  trips                     ; alist of fallback reason to round trips
+  trips                     ; alist of reason to (FRAME . FRAMES-IN-A-ROW)
+  (frame 0)                 ; frames ended so far
   )
 
 (cl-defstruct (nl-webgl-gpu--store (:constructor nl-webgl-gpu--store-make)
@@ -79,7 +82,8 @@ COLOR, DEPTH and STENCIL tell which side is current: `cpu', `gpu' or `both'."
   (color 'cpu) (depth 'cpu) (stencil 'cpu)
   written                               ; list of (FACE . LEVEL) drawn on the GPU
   shadow                                ; depth planes as the GPU holds them
-  size)                                 ; (WIDTH . HEIGHT) of a depth texture
+  size                                  ; (WIDTH . HEIGHT) of a depth texture
+  dobject)                              ; depth renderbuffer of a 4-sample pair
 
 (cl-defstruct (nl-webgl-gpu--batch (:constructor nl-webgl-gpu--batch-make)
                                    (:copier nil))
@@ -402,6 +406,125 @@ void main() { gl_FragColor = texture2D(s, v); }")
   (and (= (nl-webgl-gpu--store-samples store) 4)
        (nl-webgl-gpu--context-msaa c)))
 
+(defun nl-webgl-gpu--sample-info (c store)
+  "Describe the four samples of STORE of context C.
+Return (WIDTH HEIGHT PLANES DEPTH STENCIL TOP-ROW-FIRST), PLANES a vector of
+[COLOR DEPTH STENCIL] per sample."
+  (let ((object (nl-webgl-gpu--store-object store))
+        (gl (nl-webgl-gpu--context-gl c)))
+    (if (eq object 'drawing-buffer)
+        (list (nl-webgl--context-width gl) (nl-webgl--context-height gl)
+              (nl-webgl--context-samples gl)
+              (nl-webgl--context-depth gl) (nl-webgl--context-stencil gl) t)
+      (let* ((image (nl-webgl-gpu--store-image store))
+             (rb (nl-webgl-gpu--store-dobject store))
+             (color (plist-get (nl-webgl--renderbuffer-es3 object) :planes))
+             (other (and rb (plist-get (nl-webgl--renderbuffer-es3 rb) :planes)))
+             (planes (vconcat (mapcar (lambda (k)
+                                        (vector (aref (aref color k) 0)
+                                                (and other (aref (aref other k) 1))
+                                                (and other (aref (aref other k) 2))))
+                                      '(0 1 2 3)))))
+        (list (nelisp-gpu-draw-image-width image)
+              (nelisp-gpu-draw-image-height image) planes
+              (aref (aref planes 0) 1) (aref (aref planes 0) 2) nil)))))
+
+(defun nl-webgl-gpu--depth-planes (c store)
+  "Return copies of the four depth planes of STORE of context C, or nil."
+  (pcase-let ((`(,_ ,_ ,planes ,depth . ,_) (nl-webgl-gpu--sample-info c store)))
+    (and depth (mapcar (lambda (k) (copy-sequence (aref (aref planes k) 1)))
+                       '(0 1 2 3)))))
+
+(defun nl-webgl-gpu--drop-pair (c key store)
+  "Take back and free the 4-sample STORE of context C, filed under KEY."
+  (nl-webgl-gpu--take-back c store)
+  (nl-webgl-gpu--free-store c store)
+  (remhash key (nl-webgl-gpu--context-stores c)))
+
+(defun nl-webgl-gpu--pair (c color depth)
+  "Return the store of the 4-sample renderbuffers COLOR and DEPTH, or nil."
+  (let ((table (nl-webgl-gpu--context-stores c))
+        (w (nl-webgl--renderbuffer-width color))
+        (h (nl-webgl--renderbuffer-height color))
+        found)
+    (maphash (lambda (key s)
+               (when (and (nl-webgl--renderbuffer-p key)
+                          (= (nl-webgl-gpu--store-samples s) 4)
+                          (or (eq key color)
+                              (and depth (eq (nl-webgl-gpu--store-dobject s) depth))))
+                 (if (and (eq key color) (eq (nl-webgl-gpu--store-dobject s) depth))
+                     (setq found s)
+                   (nl-webgl-gpu--drop-pair c key s))))
+             table)
+    (or found
+        (puthash color
+                 (nl-webgl-gpu--store-make
+                  :object color :dobject depth :samples 4
+                  :image (nelisp-gpu-draw-image w h :samples 4)
+                  :dimage (nelisp-gpu-draw-image w h :kind 'depth :samples 4))
+                 table))))
+
+(defun nl-webgl-gpu--discard-pair (c object)
+  "Forget what the GPU holds of the replaced renderbuffer OBJECT in context C."
+  (maphash (lambda (key s)
+             (when (= (nl-webgl-gpu--store-samples s) 4)
+               (cond ((eq key object)
+                      (setf (nl-webgl-gpu--store-color s) 'cpu)
+                      (nl-webgl-gpu--drop-pair c key s))
+                     ((eq (nl-webgl-gpu--store-dobject s) object)
+                      (setf (nl-webgl-gpu--store-depth s) 'cpu
+                            (nl-webgl-gpu--store-stencil s) 'cpu)
+                      (nl-webgl-gpu--drop-pair c key s)))))
+           (nl-webgl-gpu--context-stores c)))
+
+(defun nl-webgl-gpu--blit (c mask src dst)
+  "Resolve on the GPU in context C the blit of MASK from SRC to DST."
+  (let* ((gl (nl-webgl-gpu--context-gl c))
+         (state (nl-webgl--context-es3 gl))
+         (from (nl-webgl2--state-read-framebuffer state))
+         (to (nl-webgl--context-framebuffer gl))
+         (source (and from (nl-webgl2--color from 0)))
+         (store (and source (gethash (aref source 0)
+                                     (nl-webgl-gpu--context-stores c)))))
+    (when (and store to (= (nl-webgl-gpu--store-samples store) 4)
+               (not (eq (nl-webgl-gpu--store-color store) 'cpu))
+               (eql (nl-webgl2--state-read-buffer state) nl-webgl-BACK)
+               (equal src dst)
+               (not (nl-webgl-is-enabled gl nl-webgl-SCISSOR_TEST))
+               (equal (nl-webgl2--pass-list gl) '(0))
+               (/= 0 (logand mask nl-webgl-COLOR_BUFFER_BIT))
+               (or (= mask nl-webgl-COLOR_BUFFER_BIT)
+                   (not (or (nl-webgl--framebuffer-depth to)
+                            (nl-webgl--framebuffer-stencil to)
+                            (nl-webgl--framebuffer-depth-stencil to)))))
+      (let* ((color (nl-webgl2--color to 0))
+             (object (aref color 0))
+             (level (and (nl-webgl--texture-p object)
+                         (eql (aref color 1) nl-webgl-TEXTURE_2D)
+                         (nl-webgl-gpu--level object 0 (aref color 2))))
+             (image (nl-webgl-gpu--store-image store)))
+        (pcase-let ((`(,x0 ,y0 ,x1 ,y1) src))
+          (when (and level (> (length level) 7)
+                     (memql (aref level 7) (list nl-webgl-RGBA nl-webgl-RGBA8))
+                     (<= 0 x0) (< x0 x1) (<= 0 y0) (< y0 y1)
+                     (<= x1 (min (aref level 0) (nelisp-gpu-draw-image-width image)))
+                     (<= y1 (min (aref level 1) (nelisp-gpu-draw-image-height image))))
+            (let* ((n (aref color 2))
+                   (old (gethash object (nl-webgl-gpu--context-stores c)))
+                   (texture (nl-webgl-gpu--texture-store
+                             c object (max (1+ n)
+                                           (if old (nl-webgl-gpu--store-levels old) 1))
+                             'rgba8)))
+              (when (eq (nl-webgl-gpu--store-color texture) 'cpu)
+                (nl-webgl-gpu--write-texture c texture))
+              (nl-webgl-gpu--flush c)
+              (nelisp-gpu-draw-resolve image (nl-webgl-gpu--store-image texture)
+                                       x0 y0 (- x1 x0) (- y1 y0) n)
+              (setf (nl-webgl-gpu--store-color texture) 'gpu)
+              (unless (member (cons 0 n) (nl-webgl-gpu--store-written texture))
+                (push (cons 0 n) (nl-webgl-gpu--store-written texture)))
+              t)))))))
+
 (defun nl-webgl-gpu--read-samples (c store)
   "Bring the Lisp samples of the drawing buffer STORE up to date.
 Each of colour, depth and stencil is read only when the GPU wrote it."
@@ -410,26 +533,25 @@ Each of colour, depth and stencil is read only when the GPU wrote it."
         (stencil (eq (nl-webgl-gpu--store-stencil store) 'gpu)))
     (when (or color depth stencil)
       (nl-webgl-gpu--flush c)
-      (let* ((gl (nl-webgl-gpu--context-gl c))
-             (w (nl-webgl--context-width gl))
-             (h (nl-webgl--context-height gl))
-             (planes (nl-webgl--context-samples gl))
+      (pcase-let* ((gl (nl-webgl-gpu--context-gl c))
+             (`(,w ,h ,planes ,has-depth ,has-stencil ,top)
+              (nl-webgl-gpu--sample-info c store))
              (words (* w h 12))
              (buffer (nelisp-gpu-server-alloc words))
-             bytes)
+             (bytes nil))
         (nelisp-gpu-draw-ms-copy (nl-webgl-gpu--store-image store)
                                  (nl-webgl-gpu--store-dimage store) buffer)
         (setq bytes (nelisp-gpu-server-read-file buffer 0 words))
         (nelisp-gpu-server-free buffer)
         (dotimes (s 4)
           (let ((cp (and color (aref (aref planes s) 0)))
-                (dp (and depth (nl-webgl--context-depth gl) (aref (aref planes s) 1)))
-                (sp (and stencil (nl-webgl--context-stencil gl)
+                (dp (and depth has-depth (aref (aref planes s) 1)))
+                (sp (and stencil has-stencil
                          (aref (aref planes s) 2))))
             ;; Image rows run upwards, as those of depth and stencil planes
             ;; do; the rows of a colour plane run downwards.
             (dotimes (y h)
-              (let ((i (* (- h 1 y) w))
+              (let ((i (* (if top (- h 1 y) y) w))
                     (k (* y w))
                     (j (* 12 (+ s (* 4 y w)))))
                 (dotimes (_ w)
@@ -445,11 +567,11 @@ Each of colour, depth and stencil is read only when the GPU wrote it."
                   (when sp (aset sp k (aref bytes (+ j 8))))
                   (setq i (1+ i) k (1+ k) j (+ j 48)))))))
         (when color
-          (setf (nl-webgl--context-unresolved gl) t
-                (nl-webgl-gpu--store-color store) 'both))
-        (when (and depth (nl-webgl--context-depth gl))
+          (when top (setf (nl-webgl--context-unresolved gl) t))
+          (setf (nl-webgl-gpu--store-color store) 'both))
+        (when (and depth has-depth)
           (setf (nl-webgl-gpu--store-shadow store)
-                (mapcar #'copy-sequence (nl-webgl-gpu--planes gl 1))))
+                (nl-webgl-gpu--depth-planes c store)))
         (when depth (setf (nl-webgl-gpu--store-depth store) 'both))
         (when stencil (setf (nl-webgl-gpu--store-stencil store) 'both))))))
 
@@ -458,20 +580,18 @@ Each of colour, depth and stencil is read only when the GPU wrote it."
   ;; All three go together, so what only the GPU has comes back first.
   (nl-webgl-gpu--read-samples c store)
   (nl-webgl-gpu--flush c)
-  (let* ((gl (nl-webgl-gpu--context-gl c))
-         (w (nl-webgl--context-width gl))
-         (h (nl-webgl--context-height gl))
-         (planes (nl-webgl--context-samples gl))
+  (pcase-let* ((`(,w ,h ,planes ,has-depth ,has-stencil ,top)
+                (nl-webgl-gpu--sample-info c store))
          (shadow (nl-webgl-gpu--store-shadow store))
          (bytes (make-string (* w h 48) 0))
-         buffer)
+         (buffer nil))
     (dotimes (s 4)
       (let ((cp (aref (aref planes s) 0))
-            (dp (and (nl-webgl--context-depth gl) (aref (aref planes s) 1)))
-            (sp (and (nl-webgl--context-stencil gl) (aref (aref planes s) 2)))
+            (dp (and has-depth (aref (aref planes s) 1)))
+            (sp (and has-stencil (aref (aref planes s) 2)))
             (held (nth s shadow)))
         (dotimes (y h)
-          (let ((i (* (- h 1 y) w))
+          (let ((i (* (if top (- h 1 y) y) w))
                 (k (* y w))
                 (j (* 12 (+ s (* 4 y w)))))
             (dotimes (_ w)
@@ -496,8 +616,7 @@ Each of colour, depth and stencil is read only when the GPU wrote it."
                              :write t)
     (nelisp-gpu-server-free buffer)
     (setf (nl-webgl-gpu--store-shadow store)
-          (and (nl-webgl--context-depth gl)
-               (mapcar #'copy-sequence (nl-webgl-gpu--planes gl 1)))
+          (nl-webgl-gpu--depth-planes c store)
           (nl-webgl-gpu--store-color store) 'both
           (nl-webgl-gpu--store-depth store) 'both
           (nl-webgl-gpu--store-stencil store) 'both)))
@@ -505,6 +624,17 @@ Each of colour, depth and stencil is read only when the GPU wrote it."
 (defun nl-webgl-gpu--current-color (c store place)
   "Make the GPU colour of STORE current at PLACE in context C."
   (when (eq (nl-webgl-gpu--store-color store) 'cpu)
+    (cond
+     ((nl-webgl--renderbuffer-p (nl-webgl-gpu--store-object store))
+      (let ((value (nl-webgl-gpu--uniform-planes
+                    (let ((planes (nth 2 (nl-webgl-gpu--sample-info c store))))
+                      (mapcar (lambda (k) (aref (aref planes k) 0)) '(0 1 2 3))))))
+        (if value
+            (nl-webgl-gpu--batch-clearing
+             c place (list :clear-color (nl-webgl-gpu--clear-color value)))
+          (nl-webgl-gpu--write-samples c store)))
+      (setf (nl-webgl-gpu--store-color store) 'both))
+     (t
     (if (eq (nl-webgl-gpu--store-object store) 'drawing-buffer)
         (let* ((gl (nl-webgl-gpu--context-gl c))
                (planes (progn (nl-webgl--resolve gl) (nl-webgl-gpu--planes gl 0)))
@@ -526,7 +656,7 @@ Each of colour, depth and stencil is read only when the GPU wrote it."
                       (nelisp-gpu-draw-image-width image)
                       (nelisp-gpu-draw-image-height image)))))
           (setf (nl-webgl-gpu--store-color store) 'both))
-      (nl-webgl-gpu--write-texture c store))))
+      (nl-webgl-gpu--write-texture c store))))))
 
 (defun nl-webgl-gpu--write-texture (c store)
   "Upload every level of the texture of STORE."
@@ -745,6 +875,21 @@ SCALE is the largest depth of OUT."
              (object (and color (aref color 0)))
              (other (aref (or depth stencil [nil]) 0)))
         (cond
+         ((and (nl-webgl--context-es3 gl) (nl-webgl--renderbuffer-p object)
+               (nl-webgl2--multisampled-p fb))
+          (if (not (nl-webgl-gpu--context-msaa c))
+              "no 4-sample copies on this GPU"
+            (let* ((rb (and other (aref (or depth stencil) 0)))
+                   (pair (nl-webgl-gpu--pair c object rb))
+                   (of (lambda (i)
+                         (mapcar (lambda (p) (aref p i))
+                                 (plist-get (nl-webgl--renderbuffer-es3 rb) :planes)))))
+              (nl-webgl-gpu--target-make
+               :store pair :dstore pair :level 0 :face 0 :width w :height h
+               :depth (and depth (funcall of 1))
+               :depth-scale (and depth (nl-webgl-gpu--depth-max gl rb))
+               :stencil (and stencil (funcall of 2))
+               :alpha t))))
          ((not (nl-webgl--texture-p object)) "colour renderbuffer")
          ((and other (nl-webgl--texture-p other)
                (or stencil (not (eql (aref depth 2) 0))
@@ -810,7 +955,8 @@ Return nil when that cannot be done."
   (let ((store (nl-webgl-gpu--target-store target))
         (dstore (nl-webgl-gpu--target-dstore target)))
     (setf (nl-webgl-gpu--store-color store) 'gpu)
-    (unless (eq (nl-webgl-gpu--store-object store) 'drawing-buffer)
+    (unless (or (eq (nl-webgl-gpu--store-object store) 'drawing-buffer)
+                (nl-webgl--renderbuffer-p (nl-webgl-gpu--store-object store)))
       (let ((at (cons (nl-webgl-gpu--target-face target)
                       (nl-webgl-gpu--target-level target))))
         (unless (member at (nl-webgl-gpu--store-written store))
@@ -864,9 +1010,31 @@ that are not all reported."
             (nl-webgl-gpu--store-stencil s) 'cpu))))
 
 (defvar nl-webgl-gpu-retire-after 8
-  "Give a context to the CPU for good after this many round trips for one reason.
-A round trip is a fallback that has to read back what the GPU drew; they cost
-more than the GPU saves.  Nil: never.")
+  "Give a context to the CPU after this many frames in a row with a round trip.
+A round trip is a fallback that has to read back what the GPU drew; in every
+frame they cost more than the GPU saves.  Frames are those ended by
+`nl-webgl-gpu-end-frame', and the fallbacks must have one reason.  Nil: never.")
+
+(defvar nl-webgl-gpu--available nil "(SERVER . RESULT) of the last probe.")
+
+(defun nl-webgl-gpu-available-p ()
+  "Return non-nil when contexts can be drawn on a GPU here.  Probed once."
+  (unless (equal (car nl-webgl-gpu--available) nelisp-gpu-server-bin)
+    (setq nl-webgl-gpu--available
+          (cons nelisp-gpu-server-bin
+                (let ((nl-webgl-context-functions nil))
+                  (and (nl-webgl-gpu-attach (nl-webgl-create-context 1 1)) t)))))
+  (cdr nl-webgl-gpu--available))
+
+(defun nl-webgl-gpu--webgl2 ()
+  (and nl-webgl-gpu-auto-attach (nl-webgl-gpu-available-p)))
+
+(add-hook 'nl-webgl-webgl2-gpu-functions #'nl-webgl-gpu--webgl2)
+
+(defun nl-webgl-gpu-end-frame (gl)
+  "Say that a frame of the context GL ends, for `nl-webgl-gpu-retire-after'."
+  (let ((c (nl-webgl-gpu--data gl)))
+    (when c (cl-incf (nl-webgl-gpu--context-frame c)))))
 
 (defun nl-webgl-gpu--holds-p (c)
   "Non-nil when some image of context C is newer than its Lisp copy."
@@ -897,9 +1065,12 @@ more than the GPU saves.  Nil: never.")
 Return nil."
   (nl-webgl-gpu--count c reason)
   (when (nl-webgl-gpu--holds-p c)
-    (let* ((trips (nl-webgl-gpu--context-trips c))
-           (n (1+ (or (cdr (assoc reason trips)) 0))))
-      (setf (alist-get reason (nl-webgl-gpu--context-trips c) nil nil #'equal) n)))
+    ;; (LAST-FRAME . FRAMES-IN-A-ROW) by reason.
+    (let ((last (cdr (assoc reason (nl-webgl-gpu--context-trips c))))
+          (frame (nl-webgl-gpu--context-frame c)))
+      (unless (eql (car last) frame)
+        (setf (alist-get reason (nl-webgl-gpu--context-trips c) nil nil #'equal)
+              (cons frame (if (eql (car last) (1- frame)) (1+ (cdr last)) 1))))))
   (let* ((gl (nl-webgl-gpu--context-gl c))
          (fb (nl-webgl--context-framebuffer gl))
          (stores nil))
@@ -914,7 +1085,7 @@ Return nil."
       (dolist (s stores)
         (nl-webgl-gpu--take-back c s))))
   (when (and nl-webgl-gpu-retire-after
-             (>= (or (cdr (assoc reason (nl-webgl-gpu--context-trips c))) 0)
+             (>= (or (cddr (assoc reason (nl-webgl-gpu--context-trips c))) 0)
                  nl-webgl-gpu-retire-after))
     (nl-webgl-gpu--retire c reason))
   nil)
@@ -1358,7 +1529,21 @@ Return nil when the GPU cannot read it."
                      nl-webgl-BACK))
            "WebGL 2 draw buffer not BACK"))
      ((not (equal (nl-webgl2--pass-list gl) '(0))) "several or other draw buffers")
-     ((nl-webgl2--multisampled-p fb) "multisampled framebuffer")
+     ((nl-webgl2--multisampled-p fb)
+      (let ((color (nl-webgl2--color fb 0))
+            (depth (or (nl-webgl--framebuffer-depth fb)
+                       (nl-webgl--framebuffer-depth-stencil fb)))
+            (stencil (or (nl-webgl--framebuffer-stencil fb)
+                         (nl-webgl--framebuffer-depth-stencil fb))))
+        (cond
+         ((not (and color (nl-webgl--renderbuffer-p (aref color 0))
+                    (eql (nl-webgl--renderbuffer-format (aref color 0))
+                         nl-webgl-RGBA8)))
+          "multisampled colour that is no RGBA8 renderbuffer")
+         ((and depth (not (nl-webgl--renderbuffer-p (aref depth 0))))
+          "multisampled depth that is no renderbuffer")
+         ((and stencil (not (and depth (eq (aref depth 0) (aref stencil 0)))))
+          "separate multisampled depth and stencil"))))
      (t
       (let* ((color (nl-webgl2--color fb 0))
              (object (and color (aref color 0)))
@@ -1375,6 +1560,7 @@ Return nil when the GPU cannot read it."
 
 (declare-function nl-webgl2--multisampled-p "nl-webgl2-fbo")
 (declare-function nl-webgl2--pass-list "nl-webgl2-fbo")
+(declare-function nl-webgl2--state-read-buffer "nl-webgl2")
 (declare-function nl-webgl2--color "nl-webgl2-fbo")
 (declare-function nl-webgl2--describe "nl-webgl2-texture")
 (declare-function nl-webgl2--sampler-more "nl-webgl2-texture")
@@ -1680,7 +1866,8 @@ texture copies stale: the CPU writes textures there in ways not reported."
         (when write (setf (nl-webgl-gpu--store-depth store) 'cpu))))
     (when (and store (nl-webgl-gpu--store-image store))
       (nl-webgl-gpu--guard c
-        (nl-webgl-gpu--read-color c store (not write))
+        (nl-webgl-gpu--read-color
+         c store (and (not write) (eq object 'drawing-buffer)))
         (when write
           (setf (nl-webgl-gpu--store-color store) 'cpu)
           (when (nl-webgl-gpu--multisampled-p c store)
@@ -1691,6 +1878,8 @@ texture copies stale: the CPU writes textures there in ways not reported."
   "Forget the GPU copy of OBJECT, which was replaced in Lisp."
   (cond
    ((nl-webgl--buffer-p object) (nl-webgl-gpu--forget-buffer c object))
+   ((and (nl-webgl--renderbuffer-p object)
+         (progn (nl-webgl-gpu--discard-pair c object) nil)))
    ((eq object 'drawing-buffer)
     (let ((store (nl-webgl-gpu--context-drawing c)))
       (when store
@@ -1705,6 +1894,9 @@ texture copies stale: the CPU writes textures there in ways not reported."
 (defun nl-webgl-gpu--backend (c)
   "Return the back end of context C."
   (nl-webgl--backend-make
+   :blit (lambda (_gl mask src dst)
+           (and (nl-webgl-gpu--usable c)
+                (nl-webgl-gpu--guard c (nl-webgl-gpu--blit c mask src dst))))
    :draw (lambda (_gl call)
            (and (nl-webgl-gpu--usable c)
                 (nl-webgl-gpu--guard c (nl-webgl-gpu--draw c call))))

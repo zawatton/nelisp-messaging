@@ -47,8 +47,12 @@ Of the five three.js 0.188 pages used, cube, instanced, lit and shadow are
 drawn wholly by the GPU.  The render-to-texture page falls back for its 4
 sample target.
 
-=nl-webgl-enable-webgl2= is still off by default, with or without a GPU.  A page
-host opts in by setting it non-nil.
+Pages get WebGL 2 by default only where the GPU draws new contexts: under
+=nl-canvas-host= with =nl-canvas-host-gpu= non-nil (the default) and a device, or
+with =nl-webgl-gpu-auto-attach=.  Without a GPU they get WebGL 1 as before.  To
+choose otherwise, set =nl-webgl-enable-webgl2= before the page is opened: nil for
+never, =t= for always (on the CPU without a GPU, seconds per frame); the default
+is the symbol =gpu=.
 
 Milliseconds per frame on Emacs (GeForce GTX 1060, load average about 15, the
 page rendering in a loop, composite included, PNG encoding not; median of the

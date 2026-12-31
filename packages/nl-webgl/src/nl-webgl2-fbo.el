@@ -739,10 +739,15 @@ POINT is `color', `depth', `stencil' or `both'."
                    (and depth
                         (plist-get (nl-webgl--renderbuffer-es3 (aref depth 0)) :planes))))))))
 
+(defun nl-webgl2--backend-blits (gl mask src dst)
+  "Offer a checked blit of GL to its back end; non-nil if it did it."
+  (let* ((backend (nl-webgl--context-backend gl))
+         (blit (and backend (nl-webgl--backend-blit backend))))
+    (and blit (funcall blit gl mask src dst))))
+
 (defun nl-webgl2-blit-framebuffer (gl sx0 sy0 sx1 sy1 dx0 dy0 dx1 dy1 mask filter)
   "Copy a rectangle of the read framebuffer into the draw framebuffer."
   (nl-webgl2--state gl)
-  (nl-webgl2--cpu-takes gl)
   (setq sx0 (nl-webgl--int sx0) sy0 (nl-webgl--int sy0)
         sx1 (nl-webgl--int sx1) sy1 (nl-webgl--int sy1)
         dx0 (nl-webgl--int dx0) dy0 (nl-webgl--int dy0)
@@ -783,7 +788,10 @@ POINT is `color', `depth', `stencil' or `both'."
                           (nl-webgl2--fb-target gl fb (and i (nl-webgl2--color fb i) i)))))))
             (passes (nl-webgl2--pass-list gl))
             (done-depth nil))
-        (when from
+        (when (and from
+                   (not (nl-webgl2--backend-blits
+                         gl mask (list sx0 sy0 sx1 sy1) (list dx0 dy0 dx1 dy1))))
+          (nl-webgl2--cpu-takes gl)
           (dolist (pass (or passes (list 0)))
             (let ((to (nl-webgl2--pass-target gl pass)))
               (when to

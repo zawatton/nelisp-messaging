@@ -258,6 +258,8 @@ new Audio('a.mp3').play(); new Audio('b.mp3').play(); console.log('ok')"))
 
 (ert-deftest nl-canvas-host-webgl ()
   "The context of nl-webgl: the element, its size and its drawing buffer."
+  ;; Without a GPU: no WebGL 2 by default.
+  (let ((nl-canvas-host-gpu nil))
   (let ((host (nl-canvas-host-test--open
                "<canvas id=\"c\" width=\"4\" height=\"4\"></canvas><script>
 var gl = c.getContext('webgl');
@@ -286,10 +288,22 @@ console.log(big.getContext('webgl'));
                      "0,0,0,0" "6 2 0,0,0,0" "255,0,0,255")))
     (let ((picture (nl-canvas-host-canvas host)))
       (should (= (plist-get picture :width) 6))
-      (should (= (nl-canvas-host-test--pixel host 5 1) #xff0000ff)))))
+      (should (= (nl-canvas-host-test--pixel host 5 1) #xff0000ff))))))
 
 
 (defvar nl-webgl-enable-webgl2)
+(defvar nl-canvas-host-gpu)
+(defvar nl-webgl-webgl2-gpu-functions)
+
+(ert-deftest nl-canvas-host-webgl2-by-default ()
+  "A page gets WebGL 2 by default exactly where the GPU draws."
+  (let ((nl-canvas-host-gpu nil)
+        (nl-webgl-webgl2-gpu-functions nil))
+    (should-not (nl-canvas-host-webgl2-p))
+    (add-hook 'nl-webgl-webgl2-gpu-functions (lambda () t))
+    (should (nl-canvas-host-webgl2-p))
+    (let ((nl-webgl-enable-webgl2 nil))
+      (should-not (nl-canvas-host-webgl2-p)))))
 
 (ert-deftest nl-canvas-host-webgl2 ()
   "With `nl-webgl-enable-webgl2' a page gets a WebGL 2 context."
@@ -578,12 +592,14 @@ fetch('data:text/plain,h%C3%A9').then(r => r.text()).then(t => console.log(t, t.
 ;; PixiJS asks for the global before it asks a canvas for a context, and
 ;; else draws in two dimensions without a word.
 (ert-deftest nl-canvas-host-webgl-global-before-any-context ()
-  (should (equal (nl-canvas-host-test--run
+  
+  ;; Without a GPU: no WebGL 2 by default.
+  (let ((nl-canvas-host-gpu nil))(should (equal (nl-canvas-host-test--run
                   "console.log(typeof WebGLRenderingContext, typeof window.WebGLRenderingContext);
 var gl = document.createElement('canvas').getContext('webgl', {stencil: true});
 console.log(gl instanceof WebGLRenderingContext, gl.getContextAttributes().stencil,
   typeof gl.getExtension('WEBGL_lose_context'), typeof WebGL2RenderingContext)")
-                 '("function function" "true true object undefined"))))
+                 '("function function" "true true object undefined")))))
 
 (defvar nl-canvas-host-gpu)
 (defvar nl-canvas-host-gpu-min-pixels)

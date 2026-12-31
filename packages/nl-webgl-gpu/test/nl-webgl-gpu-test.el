@@ -274,12 +274,93 @@
     (should (nl-webgl-gpu-attached-p gl))
     (should-not (plist-get (nl-webgl-gpu-statistics gl) :fallbacks))))
 
+;; Round trips in frames that do not follow one another, or many in one
+;; frame, leave the context on the GPU.
+(ert-deftest nl-webgl-gpu-test-stays-with-few-trips ()
+  (let ((nl-webgl-gpu-retire-after 3)
+        (gl (nwgt-context t)))
+    (dotimes (i 12)
+      (nl-webgl-gpu-end-frame gl)
+      (when (zerop (% i 3))
+        (dotimes (_ 4)
+          (nl-webgl-clear gl nl-webgl-COLOR_BUFFER_BIT)
+          (nl-webgl-draw-arrays gl nl-webgl-TRIANGLES 0 3)
+          (nl-webgl-line-width gl 2.0)
+          (nl-webgl-draw-arrays gl nl-webgl-LINES 0 2)
+          (nl-webgl-line-width gl 1.0))))
+    (should (nl-webgl-gpu-attached-p gl))))
+
+;; 4 samples into renderbuffers, resolved on the GPU; a blit under a scissor
+;; is the CPU's, which needs the samples back.
+(defun nwgt-es3-samples (gpu)
+  (let* ((gl (nl-webgl2-create-context 16 16 '(:antialias nil)))
+         (ms (nl-webgl-create-framebuffer gl))
+         (plain (nl-webgl-create-framebuffer gl))
+         target pictures)
+    (when gpu
+      (unless (and nwgt-available (nl-webgl-gpu-attach gl))
+        (ert-skip "no GPU")))
+    (setq target (nwgt-es3-texture gl #x8058 16 nl-webgl-UNSIGNED_BYTE nil))
+    (nl-webgl-bind-framebuffer gl nl-webgl-FRAMEBUFFER plain)
+    (nl-webgl-framebuffer-texture-2d gl nl-webgl-FRAMEBUFFER
+                                     nl-webgl-COLOR_ATTACHMENT0
+                                     nl-webgl-TEXTURE_2D target 0)
+    (nl-webgl-bind-framebuffer gl nl-webgl-FRAMEBUFFER ms)
+    (dolist (part (list (list #x8058 nl-webgl-COLOR_ATTACHMENT0)
+                        (list #x81A6 nl-webgl-DEPTH_ATTACHMENT)))
+      (let ((rb (nl-webgl-create-renderbuffer gl)))
+        (nl-webgl-bind-renderbuffer gl nl-webgl-RENDERBUFFER rb)
+        (nl-webgl2-renderbuffer-storage-multisample
+         gl nl-webgl-RENDERBUFFER 4 (car part) 16 16)
+        (nl-webgl-framebuffer-renderbuffer
+         gl nl-webgl-FRAMEBUFFER (cadr part) nl-webgl-RENDERBUFFER rb)))
+    (nl-webgl-bind-buffer gl nl-webgl-ARRAY_BUFFER (nl-webgl-create-buffer gl))
+    (nl-webgl-buffer-data gl nl-webgl-ARRAY_BUFFER
+                          (nl-webgl-float32-array [-1 -1 1 -0.7 -0.6 1])
+                          nl-webgl-STATIC_DRAW)
+    (nl-webgl-enable-vertex-attrib-array gl 0)
+    (nl-webgl-vertex-attrib-pointer gl 0 2 nl-webgl-FLOAT nil 0 0)
+    (nwgt-es3-program
+     gl "in vec2 p; void main(){gl_Position=vec4(p,0.,1.);}"
+     "precision mediump float; out vec4 o; void main(){o=vec4(0.,1.,0.,1.);}")
+    (nl-webgl-enable gl nl-webgl-DEPTH_TEST)
+    (nl-webgl-clear-color gl 1.0 0.0 0.0 1.0)
+    (dolist (scissor '(nil t))
+      (nl-webgl-bind-framebuffer gl nl-webgl-FRAMEBUFFER ms)
+      (nl-webgl-clear gl (logior nl-webgl-COLOR_BUFFER_BIT
+                                 nl-webgl-DEPTH_BUFFER_BIT))
+      (nl-webgl-draw-arrays gl nl-webgl-TRIANGLES 0 3)
+      (nl-webgl-bind-framebuffer gl #x8CA8 ms)
+      (nl-webgl-bind-framebuffer gl #x8CA9 plain)
+      (when scissor
+        (nl-webgl-enable gl nl-webgl-SCISSOR_TEST)
+        (nl-webgl-scissor gl 0 0 12 12))
+      (nl-webgl2-blit-framebuffer gl 0 0 16 16 0 0 16 16
+                                  nl-webgl-COLOR_BUFFER_BIT nl-webgl-NEAREST)
+      (nl-webgl-bind-framebuffer gl #x8CA8 plain)
+      (let ((out (nl-webgl-uint8-array 1024)))
+        (nl-webgl-read-pixels gl 0 0 16 16 nl-webgl-RGBA nl-webgl-UNSIGNED_BYTE out)
+        (push (nl-webgl--array-data out) pictures)))
+    (cons pictures gl)))
+
+(ert-deftest nl-webgl-gpu-test-webgl2-samples ()
+  (let ((gpu (nwgt-es3-samples t))
+        (cpu (nwgt-es3-samples nil)))
+    (cl-mapc (lambda (a b)
+               (should (< (cl-loop for x across a for y across b
+                                   maximize (abs (- x y)))
+                          4)))
+             (car gpu) (car cpu))
+    (should (= (nl-webgl-get-error (cdr gpu)) 0))
+    (should-not (plist-get (nl-webgl-gpu-statistics (cdr gpu)) :fallbacks))))
+
 ;; A page that goes back and forth is left to the CPU, and draws the same.
 (ert-deftest nl-webgl-gpu-test-retires ()
   (let* ((nl-webgl-gpu-retire-after 3)
          (gpu (nwgt-context t))
          (cpu (nwgt-context nil)))
     (dotimes (_ 5)
+      (nl-webgl-gpu-end-frame gpu)
       (dolist (gl (list gpu cpu))
         (nl-webgl-clear gl nl-webgl-COLOR_BUFFER_BIT)
         (nl-webgl-draw-arrays gl nl-webgl-TRIANGLES 0 3)
