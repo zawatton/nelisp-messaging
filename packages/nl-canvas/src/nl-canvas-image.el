@@ -40,7 +40,7 @@
 Only columns X0 up to X1 and rows Y0 up to Y1, all inside the canvas.  Pixels
 that are not opaque are blended with BACKGROUND, #xRRGGBB, as libpng does."
   ;; `/', `%' and `+' are byte codes, unlike `ash' and `logand'.
-  (let ((pixels (nl-canvas--canvas-pixels canvas))
+  (let ((pixels (nl-canvas--peek canvas))
         (width (nl-canvas--canvas-width canvas))
         (br (/ background 65536))
         (bg (% (/ background 256) 256))
@@ -74,7 +74,7 @@ about twice as fast, so `vector' is the default.")
 
 (defun nl-canvas-image--convert-string (canvas string background x0 y0 x1 y1)
   "Like `nl-canvas-image--convert' into STRING, bytes B G R A per pixel."
-  (let ((pixels (nl-canvas--canvas-pixels canvas))
+  (let ((pixels (nl-canvas--peek canvas))
         (width (nl-canvas--canvas-width canvas))
         (br (/ background 65536))
         (bg (% (/ background 256) 256))

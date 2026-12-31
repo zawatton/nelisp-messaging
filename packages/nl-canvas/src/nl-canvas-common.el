@@ -36,7 +36,38 @@
 ;; state, PATH the current path.
 (cl-defstruct (nl-canvas--canvas (:constructor nl-canvas--make-canvas)
                                  (:copier nil))
-  width height pixels state stack path)
+  width height pixels state stack path
+  ;; Nil, or a `nl-canvas--backend' which draws somewhere else.
+  backend)
+
+;; The lowest level of drawing, replaceable per canvas.  PIXELS in the canvas
+;; is only current after SYNC.  The drawing functions return non-nil when they
+;; have done the work; otherwise the caller draws into PIXELS as usual.
+(cl-defstruct (nl-canvas--backend (:constructor nl-canvas--backend-make)
+                                  (:copier nil))
+  sync          ; (canvas write): bring PIXELS up to date
+  discard       ; (canvas): PIXELS is about to be replaced completely
+  fill          ; (canvas rect color): replace a pixel rectangle
+  paint         ; (canvas polygons evenodd style)
+  picture       ; (canvas image sx sy sw sh dx dy dw dh)
+  composite     ; (canvas layer lx ly mode)
+  blur          ; (layer sigma)
+  layer         ; (canvas width height): a layer drawn the same way
+  release       ; (canvas): a layer is no longer used
+  image-data    ; (canvas sx sy width height)
+  data)
+
+(defsubst nl-canvas--pixels (canvas)
+  "Return the pixel vector of CANVAS, current and about to be changed."
+  (let ((b (nl-canvas--canvas-backend canvas)))
+    (when b (funcall (nl-canvas--backend-sync b) canvas t))
+    (nl-canvas--canvas-pixels canvas)))
+
+(defsubst nl-canvas--peek (canvas)
+  "Return the pixel vector of CANVAS, current, only to be read."
+  (let ((b (nl-canvas--canvas-backend canvas)))
+    (when b (funcall (nl-canvas--backend-sync b) canvas nil))
+    (nl-canvas--canvas-pixels canvas)))
 
 (cl-defstruct (nl-canvas--state (:constructor nl-canvas--state-make)
                                 (:copier nl-canvas--state-copy))
