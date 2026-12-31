@@ -218,7 +218,7 @@ KEY is (KIND DEPTH-FUNC DEPTH-WRITE ALPHA . DETAIL)."
             (setq key (cons 'uniform head))))
          (t (let ((d (nl-webgl--sampler gl nil (aref values (nth 1 shape)))))
               ;; Only filtering that needs no level of detail.
-              (when (and d (not (nl-webgl--needs-lod d)))
+              (when (and d (not (aref d 7)) (not (nl-webgl--needs-lod d)))
                 (let ((level (aref (aref (aref d 5) 0) 0)))
                   (aset st 36 (aref level 4))
                   (let ((linear (aref d 0)))

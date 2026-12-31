@@ -41,6 +41,21 @@ mkdir -p "$tmp/apps"
 packages=$(dirname "$pkg")
 ( ulimit -v 8388608
   "$lisp" -Q --batch -L "$pkg/src" -L "$packages/nl-glsl/src" -L "$packages/nl-js/src" \
-      -L "$packages/nl-jsregexp/src" -l "$pkg/test/webgl-apps.el" \
+      -L "$packages/nl-jsregexp/src" \
+      -L "$packages/nl-canvas/src" -L "$packages/nl-image/src" -l "$pkg/test/webgl-apps.el" \
       --eval "(nla-main \"$pkg/test/apps\" \"$tmp/apps\" 64)" ) || status=1
+
+# The programs of test/lib-apps use public libraries, downloaded to NL_LIBS.
+if [ -n "${NL_LIBS:-}" ]; then
+    mkdir -p "$tmp/lib-apps"
+    [ -f "$NL_LIBS/twgl.js.tgz" ] || "$pkg/test/fetch-libs.sh" "$NL_LIBS" || exit 1
+    "$node" "$pkg/test/webgl-apps.js" "$pkg/test/lib-apps" "$tmp/lib-apps" 64 "$NL_LIBS" "$pkg/test/apps" || exit 1
+    ( ulimit -v 8388608
+      "$lisp" -Q --batch -L "$pkg/src" -L "$packages/nl-glsl/src" -L "$packages/nl-js/src" \
+          -L "$packages/nl-jsregexp/src" -L "$packages/nl-canvas/src" -L "$packages/nl-image/src" \
+          -l "$pkg/test/webgl-apps.el" \
+          --eval "(nla-main \"$pkg/test/lib-apps\" \"$tmp/lib-apps\" 64 nil \"$NL_LIBS\" \"$pkg/test/apps\")" ) || status=1
+else
+    echo "skip programs with public libraries: set NL_LIBS to a directory to run them"
+fi
 exit $status

@@ -129,6 +129,7 @@
   "A WebGL 1 rendering context."
   width height attributes color depth stencil
   (spans nil)
+  (vertex-array nil) (default-array nil)
   (samples nil)                         ; vector of 4 [COLOR DEPTH STENCIL]
   (unresolved nil)                      ; non-nil when COLOR is behind SAMPLES
   (extensions nil)
@@ -152,7 +153,8 @@
 
 (cl-defstruct (nl-webgl--attrib (:constructor nl-webgl--attrib-make) (:copier nil))
   "The state of one vertex attribute location."
-  enabled (size 4) (type nl-webgl-FLOAT) normalized (stride 0) (offset 0) buffer current)
+  enabled (size 4) (type nl-webgl-FLOAT) normalized (stride 0) (offset 0) buffer current
+  (divisor 0))
 
 (cl-defstruct (nl-webgl--texture (:constructor nl-webgl--texture-make) (:copier nil))
   "A texture object.  FACES is a vector of 1 or 6 vectors of levels."
@@ -604,7 +606,9 @@ are cleared afterwards, as a browser does after compositing."
       (progn (setf (nl-webgl--context-line-width gl) width) nil)
     (nl-webgl--error gl nl-webgl-INVALID_VALUE)))
 
-(defconst nl-webgl-extensions '("OES_element_index_uint" "OES_standard_derivatives")
+(defconst nl-webgl-extensions
+  '("ANGLE_instanced_arrays" "OES_element_index_uint" "OES_standard_derivatives"
+    "OES_texture_float" "OES_vertex_array_object" "WEBGL_depth_texture")
   "The extensions a context can enable.")
 
 (defun nl-webgl-enable-extension (gl name)
