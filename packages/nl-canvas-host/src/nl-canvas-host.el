@@ -104,6 +104,60 @@ suspend(){return Promise.resolve()},close(){return Promise.resolve()}}};
 globalThis.webkitAudioContext=globalThis.AudioContext;})();"
   "Silent stand-ins for sound.")
 
+(defconst nl-canvas-host--fetch "
+(function () {
+  const read = globalThis.__nlRead; delete globalThis.__nlRead;
+  const utf8 = s => decodeURIComponent(s.replace(/[\\s\\S]/g, c => '%' + (256 + c.charCodeAt(0)).toString(16).slice(1)));
+  class Headers {
+    constructor(type) { this.type = type; }
+    get(name) { return String(name).toLowerCase() === 'content-type' ? this.type : null; }
+    has(name) { return this.get(name) !== null; }
+  }
+  class Request {
+    constructor(url, options) {
+      this.url = String(url && url.url !== undefined ? url.url : url);
+      this.method = (options && options.method) || 'GET';
+    }
+  }
+  class Response {
+    constructor(url, type, body) {
+      this.url = url; this.body = body; this.ok = body !== null;
+      this.status = this.ok ? 200 : 404; this.statusText = this.ok ? 'OK' : 'Not Found';
+      this.headers = new Headers(type);
+    }
+    bytes_() { const b = this.body || '', a = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) a[i] = b.charCodeAt(i); return a; }
+    arrayBuffer() { return Promise.resolve(this.bytes_().buffer); }
+    text() { return Promise.resolve(utf8(this.body || '')); }
+    json() { return this.text().then(t => JSON.parse(t)); }
+    blob() { return Promise.resolve({ size: (this.body || '').length, type: this.headers.type }); }
+    clone() { return new Response(this.url, this.headers.type, this.body); }
+  }
+  globalThis.Headers = Headers; globalThis.Request = Request; globalThis.Response = Response;
+  globalThis.fetch = function (input) {
+    const url = new Request(input).url, found = read(url);
+    if (found === null) return Promise.reject(new TypeError('Failed to fetch'));
+    return Promise.resolve(new Response(url, found[0], found[1]));
+  };
+})();"
+  "fetch for what a page can read: data: addresses and the files beside it.")
+
+(defun nl-canvas-host--read-for-page (url)
+  "The global __nlRead: [TYPE BYTES-AS-TEXT] of URL, or null."
+  (let* ((address (nl-canvas-host--str url))
+         (bytes (nl-canvas-host-res-read
+                 (nl-canvas-host-root nl-canvas-host--current) address)))
+    (if (not bytes)
+        :null
+      (nl-canvas-host--array
+       (list (nl-canvas-host--js-string
+              (cond ((string-prefix-p "data:" address)
+                     (car (nl-canvas-host-res-data-url address)))
+                    ((string-suffix-p ".json" address) "application/json")
+                    ((string-suffix-p ".png" address) "image/png")
+                    ((string-suffix-p ".gif" address) "image/gif")
+                    (t "text/plain")))
+             (nl-canvas-host--js-string (concat (append bytes nil))))))))
+
 (defun nl-canvas-host--prelude (host source seed)
   "Run in HOST the helper scripts that SOURCE needs, and seed it with SEED."
   (let ((realm (nl-canvas-host-realm host))
@@ -113,8 +167,16 @@ globalThis.webkitAudioContext=globalThis.AudioContext;})();"
         (nl-js-run realm (replace-regexp-in-string
                           "SEED" (number-to-string (logand seed #xffffffff))
                           nl-canvas-host--random t t)))
+      ;; Libraries take a global object of another class for a server.
+      (nl-js-run realm "Object.defineProperty(globalThis, Symbol.toStringTag,
+  { value: 'Window', configurable: true });")
       (when (string-match-p "createImageBitmap\\|convertToBlob\\|\\.decode *(" source)
         (nl-js-run realm nl-canvas-host--promises))
+      (when (string-match-p "\\_<fetch\\_>" source)
+        (nl-canvas-host--with
+         host (lambda ()
+                (nl-canvas-host--function "__nlRead" #'nl-canvas-host--read-for-page)))
+        (nl-js-run realm nl-canvas-host--fetch))
       (when (string-match-p "Audio" source)
         (nl-js-run realm nl-canvas-host--audio)))))
 
@@ -125,37 +187,70 @@ globalThis.webkitAudioContext=globalThis.AudioContext;})();"
           ((equal type "module") 'module))))
 
 (defun nl-canvas-host--script-source (host attrs text)
-  "The text of the script element with ATTRS and content TEXT, or nil."
+  "The script element with ATTRS and content TEXT as (TEXT . URL), or nil.
+URL names the file of the src attribute and is nil for an inline script."
   (let ((src (cdr (assoc "src" attrs))))
     (if (not src)
-        text
-      (let ((bytes (nl-canvas-host-res-read (nl-canvas-host-root host) src)))
+        (list text)
+      (let* ((url (nl-canvas-host-res-resolve src nil))
+             (bytes (and url (nl-canvas-host-res-read (nl-canvas-host-root host) url))))
         (if bytes
-            (decode-coding-string bytes 'utf-8)
+            (cons (decode-coding-string bytes 'utf-8) url)
           (nl-canvas-host--report host (format "Script not loaded: %.80s" src))
           nil)))))
 
-(defun nl-canvas-host--run-script (host source kind)
-  "Run SOURCE, a script of KIND, in HOST."
+(defun nl-canvas-host--run-script (host source kind &optional url)
+  "Run SOURCE, a script of KIND from the file named URL, in HOST."
   (nl-canvas-host--running host
     (if (eq kind 'module)
-        (nl-js-run-module (nl-canvas-host-realm host) source)
+        (nl-js-run-module (nl-canvas-host-realm host) source url)
       (nl-js-run (nl-canvas-host-realm host) source))))
+
+(defun nl-canvas-host--run-scripts (host scripts seed)
+  "Run SCRIPTS, a list of (ATTRS . TEXT) in document order, in HOST with SEED.
+Classic scripts run first; module scripts and classic scripts of a file with
+`defer' run after them, when `readyState' is interactive."
+  (let (now later modules)
+    (dolist (s scripts)
+      (let* ((attrs (car s))
+             (kind (nl-canvas-host--script-type attrs))
+             (source (and kind (nl-canvas-host--script-source host attrs (cdr s)))))
+        (when source
+          (let ((entry (list kind (car source) (cdr source))))
+            (cond ((eq kind 'module) (setq modules t) (push entry later))
+                  ((and (cdr source) (assoc "defer" attrs)) (push entry later))
+                  (t (push entry now)))))))
+    (setq now (nreverse now) later (nreverse later))
+    ;; The helpers are chosen by what the scripts name; what modules import is
+    ;; not known yet.
+    (nl-canvas-host--prelude
+     host (concat (mapconcat #'cadr (append now later) "\n")
+                  (if modules " createImageBitmap Audio" ""))
+     seed)
+    (dolist (s now)
+      (nl-canvas-host--run-script host (cadr s) (car s) (nth 2 s)))
+    (setf (nl-canvas-host-ready-state host) "interactive")
+    (dolist (s later)
+      (nl-canvas-host--run-script host (cadr s) (car s) (nth 2 s)))))
 
 ;;;; Opening
 
 (defun nl-canvas-host--build (host items)
   "Make the elements of the page ITEMS in HOST; return the scripts."
-  (let (scripts)
+  (let (scripts elements)
     (dolist (item items)
       (pcase item
         (`(script ,attrs ,text) (push (cons attrs text) scripts))
         (`(body ,attrs)
          (setf (nl-canvas-host-node-attrs (nl-canvas-host-body host)) attrs))
-        (`(element ,tag ,attrs ,text)
+        (`(element ,tag ,attrs ,text ,parent)
          (let ((node (nl-canvas-host-dom-create host tag attrs)))
            (setf (nl-canvas-host-node-text node) text)
-           (nl-canvas-host-dom-append host (nl-canvas-host-body host) node)
+           (nl-canvas-host-dom-append
+            host (if parent (nth (- (length elements) parent 1) elements)
+                   (nl-canvas-host-body host))
+            node)
+           (push node elements)
            (let ((src (cdr (assoc "src" attrs))))
              (when (and src (equal tag "img"))
                (nl-canvas-host-dom--load host node src)))))))
@@ -249,12 +344,16 @@ Signal `nl-canvas-host-error' when it cannot be read."
              :clock (lambda () (+ epoch (floor (nl-js-realm-time (nl-canvas-host-realm host)))))
              :step-limit (or (plist-get options :step-limit) 100000000)
              :time-limit (or (plist-get options :time-limit) 60)
+             :module-resolver
+             (lambda (specifier base)
+               (let ((spec (nl-js-from-utf16 specifier)))
+                 (or (nl-canvas-host-res-resolve spec base t)
+                     (nl-canvas-host--type-error "Module not found: %.80s" spec))))
              :module-loader
-             (lambda (specifier)
-               (let ((bytes (nl-canvas-host-res-read (nl-canvas-host-root host)
-                                                     (nl-js-from-utf16 specifier))))
+             (lambda (url)
+               (let ((bytes (nl-canvas-host-res-read (nl-canvas-host-root host) url)))
                  (unless bytes
-                   (nl-canvas-host--type-error "Module not found"))
+                   (nl-canvas-host--type-error "Module not found: %.80s" url))
                  (decode-coding-string bytes 'utf-8)))))
       (nl-canvas-host--init host)
       (if (eq type 'js)
@@ -271,24 +370,17 @@ Signal `nl-canvas-host-error' when it cannot be read."
             (nl-canvas-host--prelude host source (plist-get options :seed))
             (nl-canvas-host--run-script host source
                                         (if (and file (string-suffix-p ".mjs" file)) 'module 'classic)))
-        (let* ((scripts (nl-canvas-host--with
-                         host (lambda () (nl-canvas-host--build
-                                          host (nl-canvas-host-html-parse source)))))
-               (sources (delq nil
-                              (mapcar (lambda (s)
-                                        (let* ((kind (nl-canvas-host--script-type (car s)))
-                                               (text (and kind (nl-canvas-host--script-source
-                                                                host (car s) (cdr s)))))
-                                          (and text (cons kind text))))
-                                      scripts)))
-               (onload (nl-canvas-host-dom-attribute (nl-canvas-host-body host) "onload")))
-          (nl-canvas-host--prelude host (mapconcat #'cdr sources "\n") (plist-get options :seed))
-          (dolist (s sources)
-            (nl-canvas-host--run-script host (cdr s) (car s)))
+        (let ((scripts (nl-canvas-host--with
+                        host (lambda () (nl-canvas-host--build
+                                         host (nl-canvas-host-html-parse source)))))
+              (onload (nl-canvas-host-dom-attribute (nl-canvas-host-body host) "onload")))
+          (nl-canvas-host--run-scripts host scripts (plist-get options :seed))
           (when onload
             (nl-canvas-host--run-script host onload 'classic))))
       (nl-canvas-host--running host
+        (setf (nl-canvas-host-ready-state host) "interactive")
         (nl-canvas-host-dom-dispatch host (nl-canvas-host-document host) "DOMContentLoaded" nil nil t)
+        (setf (nl-canvas-host-ready-state host) "complete")
         (nl-canvas-host-dom-dispatch host nil "load")))
       host)))
 
@@ -347,12 +439,14 @@ Animation frames come 60 times a second.  Return HOST."
             (setf (nl-canvas-host-time host) next)
             (nl-canvas-host--tasks host)
             (nl-canvas-host--animate host next)
+            (nl-canvas-host-webgl-composite host)
             (setf (nl-canvas-host-vsync host) (1+ (nl-canvas-host-vsync host)))
             (setq next (* (1+ (nl-canvas-host-vsync host)) nl-canvas-host--frame-ms)))))
       (when (> time (nl-canvas-host-time host))
         (nl-canvas-host--timers host time)
         (setf (nl-canvas-host-time host) (float time)))
-      (nl-canvas-host--tasks host))
+      (nl-canvas-host--tasks host)
+      (nl-canvas-host-webgl-composite host))
     host))
 
 ;;;; Pictures
@@ -374,6 +468,7 @@ itself; :width and :height; :changed, non-nil when pixels may have changed
 since the last call for this canvas; :rect, (X Y WIDTH HEIGHT) that holds all
 such pixels, or nil."
   (nl-canvas-host--public
+    (nl-canvas-host-webgl-composite host)
     (let ((node (nl-canvas-host--canvas-node host id)))
       (when node
         (let* ((w (nl-canvas-host-node-width node))
@@ -468,16 +563,41 @@ listener prevented the default action."
         (setq found n)))
     found))
 
-(defun nl-canvas-host-mouse (host type x y &optional button modifiers)
+(defun nl-canvas-host-wheel (host x y delta-y &optional delta-x modifiers)
+  "Send a wheel event to HOST at X, Y in the page.
+DELTA-Y and DELTA-X are distances in pixels, positive downwards and to the
+right; MODIFIERS as for `nl-canvas-host-key'.  Return nil when a listener
+prevented the default action."
+  (nl-canvas-host--public
+    (let ((dx (or delta-x 0)))
+      (unless (cl-every (lambda (n) (and (numberp n) (nl-canvas-host--finite n)))
+                        (list x y delta-y dx))
+        (nl-canvas-host--error "Bad wheel event"))
+      (let ((ok (nl-canvas-host-dom-dispatch
+                 host (nl-canvas-host--target host x y) "wheel" 'WheelEvent
+                 (append (list "clientX" x "clientY" y "pageX" x "pageY" y "x" x "y" y
+                               "offsetX" x "offsetY" y "screenX" x "screenY" y
+                               "button" 0 "buttons" (nl-canvas-host-buttons host)
+                               "deltaX" dx "deltaY" delta-y "deltaZ" 0 "deltaMode" 0
+                               "detail" 0)
+                         (nl-canvas-host--modifiers modifiers))
+                 t)))
+        (nl-canvas-host--tasks host)
+        ok))))
+
+(defun nl-canvas-host-mouse (host type x y &optional button modifiers count)
   "Send a mouse event to HOST at X, Y in the page.
 TYPE is `move', `down' or `up'; BUTTON is 0 (left), 1 (middle) or 2 (right).
-A press and release on the same element also click it.  Return nil when a
-listener prevented the default action."
+A press and release on the same element also click it.  COUNT says which click
+of a series this is (1 when nil); the release of a second left click also sends
+dblclick.  Return nil when a listener prevented the default action."
   (nl-canvas-host--public
     (unless (and (numberp x) (numberp y) (nl-canvas-host--finite x) (nl-canvas-host--finite y)
-                 (memq type '(move down up)) (memq (or button 0) '(0 1 2)))
+                 (memq type '(move down up)) (memq (or button 0) '(0 1 2))
+                 (or (null count) (and (integerp count) (< 0 count 1000))))
       (nl-canvas-host--error "Bad mouse event"))
     (let* ((button (or button 0))
+           (count (or count 1))
            (bit (pcase button (0 1) (1 4) (_ 2)))
            (mx (- x (nl-canvas-host-mouse-x host)))
            (my (- y (nl-canvas-host-mouse-y host)))
@@ -491,6 +611,11 @@ listener prevented the default action."
                              "button" (if (eq type 'move) 0 button)
                              "buttons" (nl-canvas-host-buttons host)
                              "movementX" mx "movementY" my
+                             "detail" (if (and (eq class 'MouseEvent)
+                                               (member name '("mousedown" "mouseup"
+                                                              "click" "dblclick")))
+                                          count
+                                        0)
                              "pointerId" 1 "pointerType" "mouse" "isPrimary" t)
                        (nl-canvas-host--modifiers modifiers))
                bubbles)))
@@ -527,7 +652,9 @@ listener prevented the default action."
            (setf (nl-canvas-host-node-data target)
                  (assq-delete-all 'pressed (nl-canvas-host-node-data target)))
            (when (= button 0)
-             (funcall send target "click" 'MouseEvent t)))))
+             (funcall send target "click" 'MouseEvent t)
+             (when (= count 2)
+               (funcall send target "dblclick" 'MouseEvent t))))))
       (nl-canvas-host--tasks host)
       ok)))
 

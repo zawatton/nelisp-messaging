@@ -48,6 +48,8 @@
 
 (defun nl-js--typeof-global (cell)
   (let ((v (symbol-value cell)))
+    (when (eq v :unbound)
+      (setq v (or (nl-js--named-global (symbol-name cell)) v)))
     (if (eq v :unbound) "undefined" (nl-js--typeof v))))
 
 ;;;; Iterators
@@ -226,7 +228,7 @@
           (aset (aref o 6) i value)
           (when (>= i (aref o 8)) (aset o 8 (1+ i)))))
        ((eq (aref o 3) 'TypedArray) (nl-js--put o key value t))
-       ((eq (aref o 3) 'Global)
+       ((and (eq (aref o 3) 'Global) (stringp key))
         (set (nl-js--global-cell key) value))
        (t
         (unless exists (nl-js--add-key o key))

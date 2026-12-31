@@ -1,0 +1,17 @@
+<!DOCTYPE html>
+<!-- plan {"times": [100], "tol": "soft"} -->
+<html><body style="margin:0">
+<canvas id="c" width="320" height="240"></canvas>
+<script src="lib/pixi.js-legacy.js"></script>
+<script>
+var app = new PIXI.Application({ view: document.getElementById('c'), width: 320, height: 240,
+  forceCanvas: true, background: 0xeeeeee, antialias: true });
+if (app.renderer.type !== PIXI.RENDERER_TYPE.CANVAS) throw new Error('PixiJS did not use 2D');
+var g = new PIXI.Graphics();
+g.beginFill(0x2a9d8f); g.drawRect(20, 20, 100, 60); g.endFill();
+g.lineStyle(3, 0x000000); g.beginFill(0xe76f51); g.drawCircle(200, 70, 45); g.endFill();
+g.beginFill(0xe9c46a); g.drawPolygon([40, 200, 80, 120, 120, 200]); g.endFill();
+app.stage.addChild(g);
+app.renderer.render(app.stage);
+</script>
+</body></html>

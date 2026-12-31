@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<!-- plan {"times": [100, 250], "tol": "text"} -->
+<html><body style="margin:0">
+<div id="box"></div>
+<canvas id="c" width="320" height="240"></canvas>
+<script src="lib/p5.js"></script>
+<script>
+var cnv, n = 0;
+function setup() {
+  pixelDensity(1);
+  cnv = createCanvas(320, 240);
+  cnv.parent('box');
+}
+function draw() {
+  n = frameCount;
+  background(240);
+  noStroke(); fill(42, 157, 143); rect(20, 20, 100, 60, 8);
+  stroke(0); strokeWeight(3); fill(231, 111, 81); ellipse(200, 70, 90, 90);
+  push(); translate(80, 160); rotate(PI / 8); fill(233, 196, 106); triangle(-40, 30, 40, 30, 0, -40); pop();
+  noStroke(); fill(38, 70, 83); textFont('NL'); textSize(24); text('frame ' + n, 160, 180);
+  drawingContext.canvas.ownerDocument.getElementById('c').getContext('2d').drawImage(cnv.elt, 0, 0);
+}
+</script>
+</body></html>

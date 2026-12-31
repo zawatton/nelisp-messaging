@@ -1,5 +1,5 @@
 // Write src/nl-jsregexp-tables.el: General_Category, Script and
-// Script_Extensions as sorted runs, taken from node's own \p{...} answers.
+// Script_Extensions as sorted runs, the emoji properties as ranges, taken from node's own \p{...} answers.
 // Usage: node test/gen-tables.js > src/nl-jsregexp-tables.el
 'use strict';
 const categories = ('Lu Ll Lt Lm Lo Mn Mc Me Nd Nl No Pc Pd Ps Pe Pi Pf Po ' +
@@ -123,6 +123,20 @@ function lines(items) {
 const table = (name, items, doc) =>
   `(defconst ${name}\n  '[\n${lines(items)}]\n  ${JSON.stringify(doc)})\n`;
 
+// The binary properties of emoji, as ranges; each with its aliases.
+const emoji = [['Emoji'], ['Emoji_Component', 'EComp'], ['Emoji_Modifier', 'EMod'],
+               ['Emoji_Modifier_Base', 'EBase'], ['Emoji_Presentation', 'EPres'],
+               ['Extended_Pictographic', 'ExtPict']].flatMap(names => {
+  const re = new RegExp(`\\p{${names[0]}}`, 'u'), out = [];
+  for (let c = 0, from = -1; c <= 0x110000; c++) {
+    const has = c <= 0x10ffff && re.test(String.fromCodePoint(c));
+    if (has && from < 0) from = c;
+    if (!has && from >= 0) { out.push(`(${from} . ${c - 1})`); from = -1; }
+  }
+  out[0] = `((${names.map(n => JSON.stringify(n)).join(' ')}) ${out[0]}`;
+  out[out.length - 1] += ')';
+  return out;
+});
 process.stdout.write(`;;; nl-jsregexp-tables.el --- Unicode property tables  -*- lexical-binding: t; -*-
 
 ;; SPDX-License-Identifier: GPL-3.0-or-later
@@ -145,6 +159,10 @@ ${table('nl-jsregexp-tables-extension-sets', sets.map(s => `[${s.join(' ')}]`),
   'The sets of scripts that Script_Extensions values are.')}
 ${table('nl-jsregexp-tables-extension-runs', runs(scxId, 10),
   'Runs of Script_Extensions, as numbers of sets, shifted by 10.')}
+(defconst nl-jsregexp-tables-emoji
+  '(
+${lines(emoji)})
+  "The emoji properties: (NAMES . RANGES).")
 (provide 'nl-jsregexp-tables)
 ;;; nl-jsregexp-tables.el ends here
 `);

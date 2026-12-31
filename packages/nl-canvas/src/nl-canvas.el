@@ -85,7 +85,7 @@
   (nl-canvas--check-size width height)
   (nl-canvas--make-canvas
    :width width :height height
-   :pixels (make-vector (* width height)
+   :store (make-vector (* width height)
                         (if background (nl-canvas-parse-color background) 0))
    :state (nl-canvas--state-make)))
 

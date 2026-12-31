@@ -49,6 +49,9 @@
   hover                          ; node under the mouse
   protos                         ; alist (NAME . prototype)
   webgl                          ; value of `nl-canvas-host-webgl-function'
+  webgl-classes                  ; the WebGL prototypes of the realm
+  webgl-drawn                    ; WebGL canvas nodes to be shown
+  (ready-state "loading")        ; document.readyState
   shown)                         ; node whose picture was last returned
 
 (defvar nl-canvas-host--current nil

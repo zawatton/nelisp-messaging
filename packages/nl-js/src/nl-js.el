@@ -46,7 +46,7 @@ four times as fast.")
     nl-js--global nl-js--error-protos nl-js--error-ctors nl-js--global-cells
     nl-js--array-values nl-js--microtasks nl-js--generator-proto nl-js--async-generator-proto
     nl-js--promise-proto nl-js--regexp-proto nl-js--buffer-proto nl-js--typed-protos nl-js--clock
-    nl-js--function-kinds nl-js--eval-forbidden)
+    nl-js--function-kinds nl-js--eval-forbidden nl-js--named-globals)
   "Variables holding the state of a realm.")
 
 (cl-defstruct (nl-js-realm (:constructor nl-js--realm-new))
@@ -59,7 +59,8 @@ four times as fast.")
   time-limit
   max-depth
   modules                               ; alist SPECIFIER . namespace
-  loader)
+  loader
+  resolver)                             ; function (SPECIFIER URL) or nil
 
 (defvar nl-js--running nil "Non-nil inside a realm.")
 
@@ -120,14 +121,16 @@ OPTIONS is a plist: :step-limit (loop iterations and calls per entry),
 (nested JavaScript calls),
 :console (a function (LEVEL STRING)), :clock (a function returning
 milliseconds for `Date'), :module-loader (a function from a module specifier
-to its source text)."
+to its source text), :module-resolver (a function from a specifier and the URL
+of the importing module, or nil, to the URL the loader is then given)."
   (nl-js--compile-runtime)
   (let* ((realm (nl-js--realm-new :step-limit (plist-get options :step-limit)
                                   :time-limit (if (plist-member options :time-limit)
                                                   (plist-get options :time-limit)
                                                 30)
                                   :max-depth (plist-get options :max-depth)
-                                  :loader (plist-get options :module-loader)))
+                                  :loader (plist-get options :module-loader)
+                                  :resolver (plist-get options :module-resolver)))
          (op (nl-js--make nil 'Object))
          (fp (nl-js--make op 'Function))
          (cells (make-hash-table :test 'equal)))
@@ -138,7 +141,8 @@ to its source text)."
                 (plist-get options :clock)
                 nil
                 (and (plist-member options :function-constructor)
-                     (not (plist-get options :function-constructor)))))
+                     (not (plist-get options :function-constructor)))
+                nil))
     (nl-js--call-in
      realm
      (lambda ()
@@ -204,14 +208,40 @@ An uncaught exception signals `nl-js-uncaught' with (DESCRIPTION VALUE)."
        (excessive-lisp-nesting
         (signal 'nl-js-uncaught (list "RangeError: Maximum call stack size exceeded" :undefined)))))))
 
+(defconst nl-js--max-compiled-conses 150000
+  "Largest compiled form, in conses, that is worth byte compiling.
+Minified libraries are beyond it: the compiler takes a minute on them and
+mostly fails on the size of their byte code.")
+
+(defun nl-js--small-p (form)
+  "Non-nil when FORM has at most `nl-js--max-compiled-conses' conses."
+  (let ((left nl-js--max-compiled-conses)
+        (rest (list form))
+        x)
+    (while (and rest (>= left 0))
+      (setq x (pop rest))
+      (while (and (consp x) (>= left 0))
+        (setq left (1- left))
+        (when (consp (car x))
+          (push (car x) rest))
+        (setq x (cdr x))))
+    (>= left 0)))
+
 (defun nl-js--compile (tree &optional module)
   (let ((form (nl-js--compile-program (nl-js--early tree) module)))
-    (if (nl-js--compiler-p)
-        (let ((byte-compile-warnings nil)
-              ;; The host may call from dynamically bound code.
-              (lexical-binding t))
-          (byte-compile form))
-      (eval (nl-js--plain-form form) t))))
+    (or (and (nl-js--compiler-p)
+             (nl-js--small-p form)
+             (let* ((byte-compile-warnings nil)
+                    (inhibit-message t)
+                    ;; The host may call from dynamically bound code.
+                    (lexical-binding t)
+                    ;; A script too large for byte code, as a minified
+                    ;; library can be, gives an error or no function.
+                    (compiled (condition-case nil
+                                  (byte-compile (copy-tree form))
+                                (error nil))))
+               (and (functionp compiled) compiled)))
+        (eval (nl-js--reuse-names (nl-js--plain-form form)) t))))
 
 ;;;; Functions made from strings
 
@@ -291,18 +321,29 @@ An uncaught exception signals `nl-js-uncaught' with (DESCRIPTION VALUE)."
     (nl-js--define o "url" "file:///module.mjs" t t t)
     o))
 
+(defconst nl-js--max-modules 500
+  "Most modules of one realm.")
+
+(defvar nl-js--module-url nil
+  "The URL of the module whose body is running, or nil.")
+
 (defun nl-js--import-module (specifier)
-  (let ((found (assoc specifier (nl-js-realm-modules nl-js--realm))))
+  (let* ((resolve (nl-js-realm-resolver nl-js--realm))
+         (url (if resolve (funcall resolve specifier nl-js--module-url) specifier))
+         (found (assoc url (nl-js-realm-modules nl-js--realm))))
     (if found (cdr found)
       (let ((loader (nl-js-realm-loader nl-js--realm))
             (ns (nl-js--make nil 'Object)))
         (unless loader (nl-js--type-error "No module loader for '%s'" specifier))
-        (push (cons specifier ns) (nl-js-realm-modules nl-js--realm))
-        (nl-js--load-module (funcall loader specifier) ns)
+        (when (>= (length (nl-js-realm-modules nl-js--realm)) nl-js--max-modules)
+          (nl-js--range-error "Too many modules"))
+        (push (cons url ns) (nl-js-realm-modules nl-js--realm))
+        (nl-js--load-module (funcall loader url) ns url)
         ns))))
 
-(defun nl-js--load-module (source ns)
-  (funcall (nl-js--compile (nl-js--parse source t) t) ns))
+(defun nl-js--load-module (source ns &optional url)
+  (let ((nl-js--module-url url))
+    (funcall (nl-js--compile (nl-js--parse source t) t) ns)))
 
 (defun nl-js--forward (exports name from key)
   "Export as NAME in EXPORTS the live binding KEY of the namespace FROM."
@@ -319,12 +360,18 @@ An uncaught exception signals `nl-js-uncaught' with (DESCRIPTION VALUE)."
                           (eq (nl-js--own exports k) nl-js--absent))
                  (nl-js--forward exports k from k)))))))
 
-(defun nl-js-run-module (realm source)
-  "Run SOURCE as a module in REALM and return its namespace object."
+(defun nl-js-run-module (realm source &optional url)
+  "Run SOURCE as a module in REALM and return its namespace object.
+URL names the module: its imports are resolved against it, and one that was
+loaded already is not run again."
   (nl-js--enter realm (lambda ()
-                        (let ((ns (nl-js--make nil 'Object)))
-                          (nl-js--load-module source ns)
-                          ns))))
+                        (let ((found (and url (assoc url (nl-js-realm-modules realm))))
+                              (ns (nl-js--make nil 'Object)))
+                          (if found (cdr found)
+                            (when url
+                              (push (cons url ns) (nl-js-realm-modules realm)))
+                            (nl-js--load-module source ns url)
+                            ns)))))
 
 ;;;; Conversions for the host
 
@@ -373,6 +420,13 @@ functions; `:null' and `:undefined' stay."
                       (lambda (&rest args) (apply #'nl-js-call realm v args))))
         (t (mapcar (lambda (k) (cons (nl-js--from-utf16 k) (nl-js--to-lisp (nl-js--get v k) (1+ depth))))
                    (nl-js--enumerable-keys v)))))
+
+(defun nl-js-set-named-globals (realm function)
+  "Let FUNCTION name the globals of REALM that no script defined.
+It is called with a name and returns the JavaScript value of that name, or nil
+when there is none.  Declared and assigned globals shadow it, as named access
+on the window object does in browsers.  A nil FUNCTION removes it."
+  (nl-js--call-in realm (lambda () (setq nl-js--named-globals function))))
 
 (defun nl-js-get (realm name)
   "Value of the global NAME of REALM."

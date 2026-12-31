@@ -4,10 +4,10 @@
 
 (nelix-package
  :name "nl-canvas"
- :version "0.4.0"
+ :version "0.4.1"
  :class 'emacs-package
  :systems
- '((x86_64-linux :source (:type url :url "file://dist/nl-canvas-0.4.0.tar.gz" :sha256 "sha256-62045caaa2f8c72ffc75b362c5a125096773f5e44ca5bafdc041fa0b02eb24ce") :dependencies nil :install (:type build :build-system emacs-package :pname "nl-canvas" :load-paths ("src") :extra-data-paths ("README.org") :features (nl-canvas)))
-   (x86_64-windows :source (:type url :url "file://dist/nl-canvas-0.4.0.tar.gz" :sha256 "sha256-62045caaa2f8c72ffc75b362c5a125096773f5e44ca5bafdc041fa0b02eb24ce") :dependencies nil :install (:type build :build-system emacs-package :pname "nl-canvas" :load-paths ("src") :extra-data-paths ("README.org") :features (nl-canvas)))))
+ '((x86_64-linux :source (:type url :url "file://dist/nl-canvas-0.4.1.tar.gz" :sha256 "sha256-f0141b71759b6cee9be82ac6da00d74c6ce7603c9134a36f57fa6883d2dbfba5") :dependencies nil :install (:type build :build-system emacs-package :pname "nl-canvas" :load-paths ("src") :extra-data-paths ("README.org") :features (nl-canvas)))
+   (x86_64-windows :source (:type url :url "file://dist/nl-canvas-0.4.1.tar.gz" :sha256 "sha256-f0141b71759b6cee9be82ac6da00d74c6ce7603c9134a36f57fa6883d2dbfba5") :dependencies nil :install (:type build :build-system emacs-package :pname "nl-canvas" :load-paths ("src") :extra-data-paths ("README.org") :features (nl-canvas)))))
 
 ;;; nl-canvas.el ends here

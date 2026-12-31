@@ -12,11 +12,15 @@ caller moves the clock, sends input and takes the picture.
 (nl-canvas-host-frame host 100)              ; run up to 100 ms
 (nl-canvas-host-key host 'down "ArrowLeft")
 (nl-canvas-host-mouse host 'move 40 60)
+(nl-canvas-host-mouse host 'up 40 60 0 nil 2) ; a second click sends dblclick
+(nl-canvas-host-wheel host 40 60 100)
 (nl-canvas-host-frame host 200)
 (nl-canvas-write-png (plist-get (nl-canvas-host-canvas host) :picture) "f.png")
 #+end_src
 A page gets the 2D context, Path2D, Image, OffscreenCanvas, timers,
-requestAnimationFrame, key and mouse events and a small part of the DOM.
+requestAnimationFrame, key, mouse and wheel events and a small part of the DOM.
+An element of the document with an id is a global of the page, below the
+globals that scripts declare or assign.
 
 * What a page can reach
 - =data:= addresses and plain files below its own directory.  Symbolic links
@@ -25,13 +29,81 @@ requestAnimationFrame, key and mouse events and a small part of the DOM.
 - Anyone who can write to the page's directory while it runs could swap a file
   between the check and the reading; do not open pages in shared directories.
 
+
+* Scripts
+Classic scripts run in document order, from files below the page's directory
+too; =defer= ones and =type="module"= ones run after them.  A module imports
+with =./= or =../= (and =data:=), resolved against its own file and never above
+the page's directory.  Dynamic =import()= and import maps are missing.
+
 * Checks
 - =tools/test.sh= with =NL_TEST_PACKAGES=nl-canvas-host=.
 - =tools/canvas-host-compare.sh=: 27 pages (games, charts, a clock, painting,
   text) against Chrome through playwright, with a fixed clock and seed;
-  =NL_IMPL=nelisp= draws with NeLisp, =NL_TAMPER=1= must fail.
+  =NL_IMPL=nelisp= draws with NeLisp, =NL_TAMPER=1= must fail.  =NL_GPU=1=
+  draws WebGL on the GPU, with =NL_GPU_LISP= and =NL_GPU_SERVER=.
+
+- Public libraries, unchanged: =test/libs/fetch.sh DIR= fetches them by
+  version and SHA-256 and makes pages that
+  =NL_PROGRAMS=DIR tools/canvas-host-compare.sh= compares with Chromium:
+  Chart.js 4.4.9, Konva 9.3.20, Fabric.js 6.7.1, PixiJS (legacy) 7.4.3,
+  three.js 0.160.0 and Phaser 3.88.2 (MIT), p5.js 1.11.10 (LGPL-2.1), with
+  animation, mouse and keys.  On NeLisp, with the engine of nl-js compiled
+  (=tools/js-compile.sh=, once per runtime), most load in a few seconds,
+  p5.js in about 8 and Phaser in about 14; drawing WebGL on the CPU takes
+  seconds a frame.
+
+=fetch= reads =data:= addresses and the files beside the page, nothing else.
+The document keeps only canvases, images and elements with an id, each inside
+the nearest such element around it; other markup is left out.
+
+=fetch= reads =data:= addresses and the files beside the page, nothing else.
+The document keeps only canvases, images and elements with an id, each inside
+the nearest such element around it; other markup is left out.
 
 * Missing
 CSS layout, HTML other than what canvas pages use, audio, video, network,
-workers.  =getContext('webgl')= returns null unless
-=nl-canvas-host-webgl-function= supplies a context ([[file:../nl-webgl/README.org][nl-webgl]] is not joined yet).
+workers, WebGL 2.
+
+=getContext('webgl')= is [[file:../nl-webgl/README.org][nl-webgl]] when it can be loaded, else null: =gl.canvas= is
+the element, a new width or height is followed, and =toDataURL=, =drawImage=
+and =texImage2D= pass pictures both ways.  As in a browser, only a canvas of
+the document loses its drawing buffer after a frame.
+
+** GPU
+With =nl-canvas-host-gpu= (default t) every WebGL context is attached to
+[[file:../nl-webgl-gpu/README.org][nl-webgl-gpu]] when that can be loaded and
+finds a device; else the CPU draws and one message says so.
+
+A frame of the GPU stays the bytes which were read back (ARGB32) until
+something needs the pixel vector of the canvas: 2D drawing on it, or a reader
+in Lisp.  =nl-canvas-image= shows those bytes without the vector: as they are
+when every alpha byte is 255, else over the background.
+=nl-canvas-frame-unpacks=, =nl-canvas-image-direct= and
+=nl-canvas-image-composed= count which way was taken.
+
+Milliseconds per shown frame of one triangle on a transparent canvas with
+default attributes, GeForce GTX 1060, load average 8 to 14, sources.  Each
+cell is =nl-canvas-host-frame= with =nl-canvas-host-canvas=, plus the update
+of the canvas image data (string on GNU Emacs, vector on NeLisp).  The display
+of the image is not included.
+
+| Runtime, GPU      | 400x300  | 800x600   | 1920x1080   |
+|-------------------+----------+-----------+-------------|
+| GNU Emacs, before | 67 + 140 | 243 + 500 | 1108 + 2021 |
+| GNU Emacs, after  | 3 + 41   | 7 + 96    | 26 + 236    |
+| NeLisp, before    | 70 + 124 | 183 + 487 | 776 + 2121  |
+| NeLisp, after     | 28 + 39  | 16 + 152  | 36 + 649    |
+
+What is left of a frame at 400x300 with the GPU (GNU Emacs / NeLisp): a turning
+textured cube takes 13 / 35 ms before the image; 500 small draw calls take
+102 / 204 ms in another run, of which encoding the draws is 73 / 116 ms and
+most of the rest is the scripts.
+
+The GPU server turns the rows and says whether a frame is opaque, so that
+needs no Lisp (nelisp-gpu with =nelisp-gpu-server-read-frame=).  Frames per
+second of a turning cube in a window of Emacs 32 on Xvfb, load average about
+15, before and after these changes: 6.6 to 59 at 400x300, 2.1 to 48 at
+800x600, 0.5 to 19 at 1920x1080.  Garbage collection of the frame strings is
+then the largest cost at the two larger sizes; see
+=nl-canvas-view-gc-threshold=.

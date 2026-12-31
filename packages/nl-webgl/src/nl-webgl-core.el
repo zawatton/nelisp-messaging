@@ -188,6 +188,11 @@
   discard       ; (gl object): replaced entirely in Lisp, nothing to read back
   release       ; (gl object): deleted
   finish        ; (gl)
+  present       ; (gl out): write the shown picture, straight alpha, into the
+                ;   pixel vector OUT and do what compositing does
+  present-bytes ; (gl): (BYTES . OPAQUE) of the shown picture, see
+                ;   `nl-webgl-present-bytes', and do what compositing does;
+                ;   or nil
   data)
 
 (defvar nl-webgl--instances nil
@@ -239,6 +244,9 @@ date."
       (setf (nl-webgl--context-errors gl) (cdr errors))
       (car errors))))
 
+(defvar nl-webgl-context-functions nil
+  "Functions called with each new context.")
+
 (defun nl-webgl-create-context (width height &optional attributes)
   "Return a context with a WIDTH by HEIGHT drawing buffer.
 ATTRIBUTES is a plist of :alpha :depth :stencil :antialias
@@ -262,7 +270,7 @@ then shaded 4 times."
     (while (< i nl-webgl-max-attribs)
       (aset attribs i (nl-webgl--attrib-make :current (vector 0.0 0.0 0.0 1.0)))
       (setq i (1+ i)))
-    (nl-webgl--context-make
+    (let ((gl (nl-webgl--context-make
      :width width :height height
      :attributes (list :alpha alpha :depth depth :stencil stencil :antialias antialias
                        :premultiplied-alpha (funcall get :premultiplied-alpha t)
@@ -290,6 +298,35 @@ then shaded 4 times."
      :blend-color (vector 0.0 0.0 0.0 0.0)
      :depth-range (vector 0.0 1.0)
      :attribs attribs :units2d units2d :unitscube unitscube)))
+      (run-hook-with-args 'nl-webgl-context-functions gl)
+      gl)))
+
+(defun nl-webgl-resize-drawing-buffer (gl width height)
+  "Give GL a new cleared drawing buffer of WIDTH by HEIGHT, as a canvas does.
+The state of GL, the viewport and the scissor box included, stays."
+  (nl-webgl--check gl)
+  (unless (and (integerp width) (integerp height)
+               (<= 1 width nl-webgl-max-size) (<= 1 height nl-webgl-max-size))
+    (nl-webgl--fail "bad drawing buffer size"))
+  (let* ((attributes (nl-webgl--context-attributes gl))
+         (empty (if (plist-get attributes :alpha) 0 255))
+         (n (* width height))
+         (depth (plist-get attributes :depth))
+         (stencil (plist-get attributes :stencil)))
+    (setf (nl-webgl--context-width gl) width
+          (nl-webgl--context-height gl) height
+          (nl-webgl--context-color gl) (make-vector n empty)
+          (nl-webgl--context-depth gl) (and depth (make-vector n #xffffff))
+          (nl-webgl--context-stencil gl) (and stencil (make-vector n 0))
+          (nl-webgl--context-unresolved gl) nil)
+    (when (nl-webgl--context-samples gl)
+      (let ((planes (make-vector 4 nil)))
+        (dotimes (k 4)
+          (aset planes k (vector (make-vector n empty)
+                                 (and depth (make-vector n #xffffff))
+                                 (and stencil (make-vector n 0)))))
+        (setf (nl-webgl--context-samples gl) planes))))
+  (nl-webgl--discard gl 'drawing-buffer))
 
 (defun nl-webgl-get-context-attributes (gl)
   "Return a copy of the attribute plist of GL."
@@ -364,17 +401,37 @@ the context attribute :premultiplied-alpha is on."
   (nl-webgl--resolve gl)
   (nl-webgl--context-color gl))
 
-(defun nl-webgl-present (gl)
-  "Return the picture shown by GL as a new nl-canvas pixel vector.
+(defun nl-webgl-present (gl &optional out)
+  "Return the picture shown by GL as an nl-canvas pixel vector.
 The colours are straight (not premultiplied) alpha.  Unless the context
 preserves its drawing buffer, the buffer and the depth and stencil planes
-are cleared afterwards, as a browser does after compositing."
+are cleared afterwards, as a browser does after compositing.  OUT, when
+given, is a vector of one element per pixel that takes the picture."
   (nl-webgl--check gl)
+  (let ((out (or out (make-vector (length (nl-webgl--context-color gl)) 0)))
+        (b (nl-webgl--context-backend gl)))
+    (unless (and b (nl-webgl--backend-present b)
+                 (funcall (nl-webgl--backend-present b) gl out))
+      (nl-webgl--present-cpu gl out))
+    out))
+
+(defun nl-webgl-present-bytes (gl)
+  "Show the picture of GL as ARGB32 bytes, when its back end has them.
+Return nil otherwise, having done nothing; then use `nl-webgl-present'.
+The result is (BYTES . OPAQUE): BYTES are B G R A per pixel, top row first,
+premultiplied by alpha when the context attributes say so; OPAQUE is non-nil
+when every alpha byte is 255."
+  (nl-webgl--check gl)
+  (let ((b (nl-webgl--context-backend gl)))
+    (and b (nl-webgl--backend-present-bytes b)
+         (funcall (nl-webgl--backend-present-bytes b) gl))))
+
+(defun nl-webgl--present-cpu (gl out)
+  "Do `nl-webgl-present' for GL into OUT from the Lisp buffers."
   (nl-webgl--sync gl 'drawing-buffer t)
   (nl-webgl--resolve gl)
   (let* ((src (nl-webgl--context-color gl))
          (n (length src))
-         (out (make-vector n 0))
          (attributes (nl-webgl--context-attributes gl))
          (un (and (plist-get attributes :premultiplied-alpha)
                   (plist-get attributes :alpha)))
@@ -402,8 +459,8 @@ are cleared afterwards, as a browser does after compositing."
           (let ((plane (aref (nl-webgl--context-samples gl) k)))
             (fillarray (aref plane 0) (if (plist-get attributes :alpha) 0 255))
             (when (aref plane 1) (fillarray (aref plane 1) #xffffff))
-            (when (aref plane 2) (fillarray (aref plane 2) 0))))))
-    out))
+            (when (aref plane 2) (fillarray (aref plane 2) 0)))))
+      (nl-webgl--discard gl 'drawing-buffer))))
 
 ;;;; Capabilities and state.
 

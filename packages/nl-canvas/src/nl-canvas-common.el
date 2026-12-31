@@ -36,7 +36,17 @@
 ;; state, PATH the current path.
 (cl-defstruct (nl-canvas--canvas (:constructor nl-canvas--make-canvas)
                                  (:copier nil))
-  width height pixels state stack path
+  width height
+  ;; The pixel vector; read it through `nl-canvas--canvas-pixels' only,
+  ;; because it is stale while FRAME is set.
+  store
+  ;; Nil, or a picture which STORE does not hold yet: a list
+  ;; (BYTES PREMULTIPLIED OPAQUE).  BYTES is unibyte ARGB32 (B G R A per
+  ;; pixel, top row first), PREMULTIPLIED says that the colours have to be
+  ;; divided by alpha for STORE.  OPAQUE is t when every alpha byte is 255,
+  ;; the symbol `no' when not, and nil when nobody has looked.
+  frame
+  state stack path
   ;; Nil, or a `nl-canvas--backend' which draws somewhere else.
   backend)
 
@@ -55,7 +65,72 @@
   layer         ; (canvas width height): a layer drawn the same way
   release       ; (canvas): a layer is no longer used
   image-data    ; (canvas sx sy width height)
+  bytes         ; (canvas): (BYTES . OPAQUE), straight ARGB32 it has ready, or nil
   data)
+
+;;;; Frames
+
+(defvar nl-canvas-frame-unpacks 0
+  "How many frames of bytes were turned into pixel vectors.")
+
+(defun nl-canvas--unframe (canvas)
+  "Turn the frame of CANVAS into its pixel vector."
+  (let* ((frame (nl-canvas--canvas-frame canvas))
+         (bytes (car frame))
+         (straighten (nth 1 frame))
+         (out (nl-canvas--canvas-store canvas))
+         (n (length out))
+         (i 0)
+         (j 0))
+    (while (< i n)
+      (let ((a (aref bytes (+ j 3))))
+        (aset out i
+              (cond
+               ((or (= a 255) (not straighten))
+                (logior (ash (aref bytes (+ j 2)) 24) (ash (aref bytes (+ j 1)) 16)
+                        (ash (aref bytes j) 8) a))
+               ((= a 0) 0)
+               (t (let ((half (ash a -1)))
+                    (logior
+                     (ash (min 255 (/ (+ (* (aref bytes (+ j 2)) 255) half) a)) 24)
+                     (ash (min 255 (/ (+ (* (aref bytes (+ j 1)) 255) half) a)) 16)
+                     (ash (min 255 (/ (+ (* (aref bytes j) 255) half) a)) 8)
+                     a))))))
+      (setq i (1+ i) j (+ j 4)))
+    (setf (nl-canvas--canvas-frame canvas) nil)
+    (setq nl-canvas-frame-unpacks (1+ nl-canvas-frame-unpacks))))
+
+(defsubst nl-canvas--canvas-pixels (canvas)
+  "Return the pixel vector of CANVAS, without asking its back end.
+A frame held as bytes is turned into the vector first."
+  (when (nl-canvas--canvas-frame canvas) (nl-canvas--unframe canvas))
+  (nl-canvas--canvas-store canvas))
+
+(defun nl-canvas--set-frame (canvas bytes premultiplied opaque)
+  "Make BYTES the picture of CANVAS, see the `frame' slot.
+CANVAS must have no back end and BYTES must not be changed afterwards."
+  (unless (= (length bytes) (* 4 (length (nl-canvas--canvas-store canvas))))
+    (error "nl-canvas: a frame of the wrong size"))
+  (setf (nl-canvas--canvas-frame canvas) (list bytes premultiplied opaque)))
+
+(defun nl-canvas--drop-frame (canvas)
+  "Forget the frame of CANVAS, whose pixels are about to be replaced."
+  (setf (nl-canvas--canvas-frame canvas) nil))
+
+(defun nl-canvas--ready-p (canvas)
+  "Non-nil when `nl-canvas--ready-bytes' of CANVAS is likely to give bytes."
+  (or (nl-canvas--canvas-frame canvas)
+      (let ((b (nl-canvas--canvas-backend canvas)))
+        (and b (nl-canvas--backend-bytes b) t))))
+
+(defun nl-canvas--ready-bytes (canvas)
+  "The frame of CANVAS, or bytes its back end has ready, or nil.
+The result is (BYTES PREMULTIPLIED OPAQUE), as in the `frame' slot."
+  (or (nl-canvas--canvas-frame canvas)
+      (let* ((b (nl-canvas--canvas-backend canvas))
+             (get (and b (nl-canvas--backend-bytes b)))
+             (ready (and get (funcall get canvas))))
+        (and ready (list (car ready) nil (if (cdr ready) t 'no))))))
 
 (defsubst nl-canvas--pixels (canvas)
   "Return the pixel vector of CANVAS, current and about to be changed."

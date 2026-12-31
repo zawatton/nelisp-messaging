@@ -1,0 +1,17 @@
+<!DOCTYPE html>
+<!-- plan {"times": [100], "tol": "text"} -->
+<html><body style="margin:0">
+<canvas id="c" width="320" height="240"></canvas>
+<script src="lib/chart.js.js"></script>
+<script>
+Chart.defaults.font.family = 'NL';
+Chart.defaults.animation = false;
+new Chart(document.getElementById('c'), {
+  type: 'bar',
+  data: { labels: ['jan', 'feb', 'mar', 'apr'],
+          datasets: [{ label: 'sales', data: [3, 9, 5, 7], backgroundColor: '#36a2eb' },
+                     { type: 'line', label: 'mean', data: [6, 6, 6, 6], borderColor: '#ff6384' }] },
+  options: { responsive: false, scales: { y: { beginAtZero: true } } }
+});
+</script>
+</body></html>

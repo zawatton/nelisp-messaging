@@ -101,7 +101,8 @@ requestAnimationFrame(f);
     (nl-canvas-view--mouse state 'move 3 4)
     (nl-canvas-view--mouse state 'down 3 4 0)
     (nl-canvas-view--mouse state 'up 3 4 0)
-    (nl-canvas-view--mouse state 'dblclick 3 4)
+    (nl-canvas-view--mouse state 'down 3 4 0)
+    (nl-canvas-view--mouse state 'up 3 4 0 nil 2)
     (nl-canvas-view--mouse state 'wheel 3 4 100)
     (let ((log (nl-canvas-view-test--log state)))
       (dolist (re '("mousemove 3 4" "mousedown 3 4" "mouseup 3 4" "click 3 4"
@@ -110,11 +111,10 @@ requestAnimationFrame(f);
 
 (ert-deftest nl-canvas-view-double-click ()
   (nl-canvas-view-test--with state nl-canvas-view-test--page
-    (nl-canvas-view--click state 3 4 1.0)
-    (nl-canvas-view--click state 3 4 2.0)
-    (should-not (string-match-p "dblclick" (nl-canvas-view-test--log state)))
-    (nl-canvas-view--click state 3 4 2.1)
-    (should (string-match-p "dblclick 3 4" (nl-canvas-view-test--log state)))))
+    (should (= (nl-canvas-view--click state 3 4 1.0) 1))
+    (should (= (nl-canvas-view--click state 3 4 2.0) 1))
+    (should (= (nl-canvas-view--click state 3 4 2.1) 2))
+    (should (= (nl-canvas-view--click state 3 4 2.2) 1))))
 
 (ert-deftest nl-canvas-view-off-image ()
   (let ((posn (list t 1 '(5 . 6) 0 nil 1 '(0 . 0) nil '(10 . 12) '(40 . 30))))
@@ -145,4 +145,93 @@ requestAnimationFrame(f);</script>"
     (nl-canvas-view--tick state)
     (should-not (nl-canvas-view--state-timer state))))
 
+(declare-function nl-webgl-gpu-attach "nl-webgl-gpu")
+(defvar nl-webgl-gpu-total-draws)
+(defvar nelisp-gpu-server-bin)
+
+(ert-deftest nl-canvas-view-webgl-uses-the-gpu ()
+  (let ((dir (getenv "NELISP_GPU_LISP")))
+    (when dir (add-to-list 'load-path dir)))
+  (unless (condition-case nil (require 'nl-webgl-gpu nil t) (error nil))
+    (ert-skip "no nl-webgl-gpu"))
+  (when (getenv "NELISP_GPU_SERVER")
+    (setq nelisp-gpu-server-bin (getenv "NELISP_GPU_SERVER")))
+  (require 'nl-webgl)
+  (unless (nl-webgl-gpu-attach (nl-webgl-create-context 4 4 nil))
+    (ert-skip "no GPU"))
+  (let ((page "<canvas width=32 height=32></canvas><script>
+var gl = document.querySelector('canvas').getContext('webgl');
+var p = gl.createProgram();
+[[gl.VERTEX_SHADER, 'attribute vec2 a; void main(){gl_Position=vec4(a,0.,1.);}'],
+ [gl.FRAGMENT_SHADER, 'void main(){gl_FragColor=vec4(1.,0.,0.,1.);}']].forEach(function (x) {
+  var s = gl.createShader(x[0]); gl.shaderSource(s, x[1]); gl.compileShader(s); gl.attachShader(p, s); });
+gl.linkProgram(p); gl.useProgram(p);
+gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1, 1,-1, -1,1]), gl.STATIC_DRAW);
+gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+gl.drawArrays(gl.TRIANGLES, 0, 3);
+</script>")
+        (pictures nil))
+    (dolist (gpu '(nil t))
+      (let ((nl-canvas-host-gpu gpu)
+            (before nl-webgl-gpu-total-draws))
+        (nl-canvas-view-test--with state page
+          (nl-canvas-view--render state)
+          (push (copy-sequence
+                 (nl-canvas--canvas-pixels
+                  (nl-canvas-view--state-picture state)))
+                pictures))
+        (should (eq (> nl-webgl-gpu-total-draws before) gpu))))
+    ;; The average of the samples of an edge pixel may be rounded either way.
+    (should (cl-every (lambda (p q)
+                        (cl-every (lambda (at)
+                                    (<= (abs (- (logand (ash p at) 255)
+                                                (logand (ash q at) 255)))
+                                        1))
+                                  '(0 -8 -16 -24)))
+                      (car pictures) (cadr pictures)))))
+
 ;;; nl-canvas-view-test.el ends here
+(defvar nl-canvas-view--gc)
+(defvar nl-canvas-view--states)
+
+(ert-deftest nl-canvas-view-gc-threshold-while-playing ()
+  (let* ((nl-canvas-view--states nil)
+         (nl-canvas-view--gc nil)
+         (nl-canvas-view-gc-threshold (* 64 1024 1024))
+         (shown t)
+         (nl-canvas-view-visible-function (lambda (_) shown))
+         (gc-cons-threshold 1000000)
+         (page "<canvas width=4 height=4></canvas>")
+         a b)
+    (unwind-protect
+        (progn
+          (setq a (car (nl-canvas-view-test--open page)))
+          (should (= gc-cons-threshold (* 64 1024 1024)))
+          (with-current-buffer a (nl-canvas-view-toggle-pause))
+          (should (= gc-cons-threshold 1000000))
+          (with-current-buffer a (nl-canvas-view-toggle-pause))
+          (should (= gc-cons-threshold (* 64 1024 1024)))
+          (setq b (car (nl-canvas-view-test--open page)))
+          (kill-buffer a)
+          (should (= gc-cons-threshold (* 64 1024 1024)))
+          (setq shown nil)
+          (nl-canvas-view--gc-update)
+          (should (= gc-cons-threshold 1000000))
+          (setq shown t)
+          (nl-canvas-view--gc-update)
+          (with-current-buffer b
+            (nl-canvas-view--fail nl-canvas-view--state "broken")
+            (nl-canvas-view--step nl-canvas-view--state 0.0))
+          (should (= gc-cons-threshold 1000000))
+          (kill-buffer b)
+          (should (= gc-cons-threshold 1000000))
+          ;; A larger value of the user stays.
+          (setq gc-cons-threshold (* 128 1024 1024))
+          (setq a (car (nl-canvas-view-test--open page)))
+          (should (= gc-cons-threshold (* 128 1024 1024)))
+          (kill-buffer a)
+          (should (= gc-cons-threshold (* 128 1024 1024))))
+      (dolist (x (list a b))
+        (when (buffer-live-p x) (kill-buffer x))))))
+

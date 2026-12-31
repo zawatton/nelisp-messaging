@@ -189,5 +189,29 @@ console.log(innerWidth, document.getElementById('c') === c, c.getContext('2d'))"
                   (nl-js-limit 'stopped))
                 'stopped))))
 
+;; Run as a NeLisp runs a program, where bindings of one name share a symbol:
+;; scopes must resolve as before.  The expected line is what node prints.
+(ert-deftest nl-js-shared-binding-names ()
+  (let ((source "let o=1, x='outer'; const out=[];
+function f(o){ let r=[x,o]; { let x='block', o=2; r.push(x,o, ()=>x+o) } r.push(x,o); return r }
+const r=f(3); out.push(r[0],r[1],r[2],r[3],r[4](),r[5],r[6]);
+for(let i=0;i<3;i++){ const g=()=>i*10+o; { let i=7; out.push(g(), i) } }
+try{ throw 'a' }catch(x){ out.push(x, ((x)=>x+o)('b')) } out.push(x);
+const p={v:1}, q={v:2}; p.v += q.v += ((o)=>o.v)({v:5}); out.push(p.v,q.v,x,o);
+function g(a){ var a2=a; return function(a){ return function(){ return [a,a2] } } }
+out.push(g(1)(2)()); const [o2,{x:x2}=q]=[o,undefined]; out.push(o2,x2,(function x(n){return n?x(n-1):typeof x})(2));
+console.log(JSON.stringify(out))")
+        (expected "[\"outer\",3,\"block\",2,\"block2\",\"outer\",3,1,7,11,7,21,7,\"a\",\"b1\",\"outer\",8,7,\"outer\",1,[2,1],1,null,\"function\"]"))
+    (should (equal (nl-js-test--output source) expected))
+    (let ((nl-js--max-compiled-conses 0))
+      (should (equal (nl-js-test--output source) expected)))))
+
+;; The expected line is what node prints.
+(nl-js-test--deftest nl-js-symbol-keys-of-the-global-object
+  "const s=Symbol('k'); Object.defineProperty(globalThis,Symbol.toStringTag,{value:'Window',configurable:true});
+   globalThis[s]=5; console.log({}.toString.call(globalThis), globalThis[s], Object.getOwnPropertySymbols(globalThis).includes(s), delete globalThis[s], globalThis[s])"
+  "[object Window] 5 true true undefined")
+
 (provide 'nl-js-test)
+
 ;;; nl-js-test.el ends here

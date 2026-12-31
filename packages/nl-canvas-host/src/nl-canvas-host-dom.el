@@ -369,6 +369,38 @@ prevented the default action."
                     (not have))))
     o))
 
+(defun nl-canvas-host-dom--insert (parent child before)
+  "Make CHILD a child of PARENT ahead of the node BEFORE, else its last."
+  (nl-canvas-host-dom-append nl-canvas-host--current parent child)
+  (let ((children (delq child (nl-canvas-host-node-children parent))))
+    (setf (nl-canvas-host-node-children parent)
+          (if (memq before children)
+              (let (out)
+                (dolist (c children (nreverse out))
+                  (when (eq c before) (push child out))
+                  (push c out)))
+            (append children (list child))))))
+
+(defun nl-canvas-host-dom--style (&rest _)
+  "A style object: nothing is laid out, so it only keeps what a page sets."
+  (let ((style (nl-js--new-object)))
+    (nl-canvas-host--method
+     style "setProperty"
+     (lambda (_this &optional name value &rest _)
+       (nl-js--putp style (nl-canvas-host--str name) (nl-canvas-host--str value) nil)
+       :undefined))
+    (nl-canvas-host--method
+     style "getPropertyValue"
+     (lambda (_this &optional name &rest _)
+       (let ((v (nl-js--getp style (nl-canvas-host--str name))))
+         (if (eq v :undefined) "" v))))
+    (nl-canvas-host--method
+     style "removeProperty"
+     (lambda (_this &optional name &rest _)
+       (nl-js--putp style (nl-canvas-host--str name) "" nil)
+       :undefined))
+    style))
+
 (defun nl-canvas-host-dom--init-element (host)
   "Define EventTarget, HTMLElement and the document methods of HOST."
   (let* ((target (nl-canvas-host--class host "EventTarget"))
@@ -392,13 +424,17 @@ prevented the default action."
            (setf (nl-canvas-host-node-text (nl-canvas-host-dom--node this)) s)))))
     (nl-canvas-host--accessor
      element "style"
-     (lambda (this) (nl-canvas-host-dom--lazy-object this 'style (lambda (_) (nl-js--new-object)))))
+     (lambda (this) (nl-canvas-host-dom--lazy-object this 'style #'nl-canvas-host-dom--style)))
     (nl-canvas-host--accessor
      element "dataset"
      (lambda (this) (nl-canvas-host-dom--lazy-object this 'dataset (lambda (_) (nl-js--new-object)))))
     (nl-canvas-host--accessor
      element "classList"
      (lambda (this) (nl-canvas-host-dom--lazy-object this 'classes #'nl-canvas-host-dom--class-list)))
+    (nl-canvas-host--accessor
+     element "ownerDocument"
+     (lambda (_) (nl-canvas-host-node-object
+                  (nl-canvas-host-document nl-canvas-host--current))))
     (nl-canvas-host--accessor
      element "parentNode"
      (lambda (this) (let ((p (nl-canvas-host-node-parent (nl-canvas-host-dom--node this))))
@@ -451,10 +487,20 @@ prevented the default action."
        :undefined))
     (nl-canvas-host--method
      element "insertBefore"
-     (lambda (this &optional child _before &rest _)
-       (nl-canvas-host-dom-append nl-canvas-host--current (nl-canvas-host-dom--node this)
-                                  (nl-canvas-host-dom--child this child))
+     (lambda (this &optional child before &rest _)
+       (nl-canvas-host-dom--insert (nl-canvas-host-dom--node this)
+                                   (nl-canvas-host-dom--child this child)
+                                   (nl-canvas-host--data before))
        child))
+    (nl-canvas-host--method
+     element "replaceChild"
+     (lambda (this &optional child old &rest _)
+       (let ((gone (nl-canvas-host-dom--child this old)))
+         (unless (eq gone (nl-canvas-host-dom--child this child))
+           (nl-canvas-host-dom--insert (nl-canvas-host-dom--node this)
+                                       (nl-canvas-host-dom--child this child) gone)
+           (nl-canvas-host-dom--remove gone)))
+       old))
     (nl-canvas-host--method
      element "removeChild"
      (lambda (this &optional child &rest _)
@@ -483,6 +529,20 @@ prevented the default action."
                                               (downcase (nl-canvas-host--str name)))))
          (if v (nl-canvas-host--js-string v) :null))))
     (nl-canvas-host--method
+     element "hasAttribute"
+     (lambda (this &optional name &rest _)
+       (and (nl-canvas-host-dom-attribute (nl-canvas-host-dom--node this)
+                                          (downcase (nl-canvas-host--str name)))
+            t)))
+    (nl-canvas-host--method
+     element "removeAttribute"
+     (lambda (this &optional name &rest _)
+       (let ((node (nl-canvas-host-dom--node this))
+             (n (downcase (nl-canvas-host--str name))))
+         (setf (nl-canvas-host-node-attrs node)
+               (assoc-delete-all n (nl-canvas-host-node-attrs node))))
+       :undefined))
+    (nl-canvas-host--method
      element "getBoundingClientRect"
      (lambda (this &rest _) (nl-canvas-host-dom--rect (nl-canvas-host-dom--node this))))
     (dolist (name '("focus" "blur" "scrollIntoView" "requestPointerLock" "requestFullscreen"
@@ -494,12 +554,15 @@ prevented the default action."
        (nl-canvas-host-dom--send nl-canvas-host--current (nl-canvas-host-dom--node this)
                                  (nl-canvas-host-dom--event "click" 'MouseEvent) "click" t)
        :undefined))
-    (dolist (spec '(("querySelector" . nil) ("querySelectorAll" . t)))
-      (let ((all (cdr spec)))
+    (dolist (spec '(("querySelector" nil "") ("querySelectorAll" t "")
+                    ("getElementsByTagName" t "") ("getElementsByClassName" t ".")))
+      (let ((all (nth 1 spec))
+            (prefix (nth 2 spec)))
         (nl-canvas-host--method
          element (car spec)
          (lambda (this &optional selector &rest _)
-           (let ((test (nl-canvas-host-dom--matches (nl-canvas-host--str selector)))
+           (let ((test (nl-canvas-host-dom--matches
+                        (concat prefix (nl-canvas-host--str selector))))
                  (root (nl-canvas-host-dom--node this))
                  out)
              (nl-canvas-host-dom-walk
@@ -519,19 +582,20 @@ prevented the default action."
      nl-canvas-host--current node
      (if width (nl-canvas-host-dom--size width 300) (nl-canvas-host-node-width node))
      (if height (nl-canvas-host-dom--size height 150) (nl-canvas-host-node-height node)))
-    (nl-canvas-host-2d-resized node)))
+    (nl-canvas-host-2d-resized node)
+    (nl-canvas-host-webgl-resized node)))
 
 (defun nl-canvas-host-dom--data-url (node)
   "The data: address of the PNG of the canvas NODE."
   (if (or (= (nl-canvas-host-node-width node) 0) (= (nl-canvas-host-node-height node) 0))
       "data:,"
-    (nl-canvas-host--guard (nl-canvas-to-data-url (nl-canvas-host-node-pic node)))))
+    (nl-canvas-host--guard (nl-canvas-to-data-url (nl-canvas-host-webgl-source node)))))
 
 (defun nl-canvas-host-dom--blob (node)
   "A Blob object for the PNG of the canvas NODE, or null when it is empty."
   (if (or (= (nl-canvas-host-node-width node) 0) (= (nl-canvas-host-node-height node) 0))
       :null
-    (let ((png (nl-canvas-host--guard (nl-canvas-to-png (nl-canvas-host-node-pic node)))))
+    (let ((png (nl-canvas-host--guard (nl-canvas-to-png (nl-canvas-host-webgl-source node)))))
       (nl-canvas-host--plain "size" (length png) "type" "image/png"))))
 
 (defun nl-canvas-host-dom--size-accessors (proto)
@@ -630,7 +694,7 @@ prevented the default action."
                     p)
                 (let ((node (nl-canvas-host-2d-source source)))
                   (unless node (nl-canvas-host--state-error "The image has not loaded"))
-                  (nl-canvas-host-node-pic node))))
+                  (nl-canvas-host-webgl-source node))))
          (crop (and (nl-canvas-host--given a)
                     (mapcar #'nl-canvas-host-objects--long (list a b c d))))
          (w (if crop (abs (nth 2 crop)) (nl-canvas-width pic)))
@@ -747,6 +811,12 @@ prevented the default action."
         (nl-canvas-host-dom-create nl-canvas-host--current
                                    (downcase (nl-canvas-host--str tag))))))
     (nl-canvas-host--method
+     proto "createElementNS"
+     (lambda (_this &optional _namespace tag &rest _)
+       (nl-canvas-host-node-object
+        (nl-canvas-host-dom-create nl-canvas-host--current
+                                   (downcase (nl-canvas-host--str tag))))))
+    (nl-canvas-host--method
      proto "createTextNode"
      (lambda (_this &optional text &rest _)
        (let ((n (nl-canvas-host-dom-create nl-canvas-host--current "#text")))
@@ -767,10 +837,13 @@ prevented the default action."
                     (nl-canvas-host-dom-find
                      nl-canvas-host--current
                      (nl-canvas-host-dom--matches (concat prefix (nl-canvas-host--str name))))))))))
+    (nl-canvas-host--accessor proto "defaultView" (lambda (_) nl-js--global))
     (nl-canvas-host--accessor proto "body" (lambda (_) (nl-canvas-host-node-object body)))
     (nl-canvas-host--accessor proto "head" (lambda (_) (nl-canvas-host-node-object head)))
     (nl-canvas-host--accessor proto "documentElement" (lambda (_) (nl-canvas-host-node-object html)))
-    (nl-canvas-host--accessor proto "readyState" (lambda (_) "complete"))
+    (nl-canvas-host--accessor
+     proto "readyState" (lambda (_) (nl-canvas-host-ready-state nl-canvas-host--current)))
+    (nl-canvas-host--method proto "hasFocus" (lambda (&rest _) t))
     (nl-canvas-host--accessor proto "hidden" (lambda (_) nil))
     (nl-canvas-host--accessor proto "visibilityState" (lambda (_) "visible"))
     (nl-canvas-host--accessor
@@ -810,6 +883,12 @@ prevented the default action."
     (set (nl-js--global-cell "innerWidth") (nl-canvas-host-window-width host))
     (set (nl-js--global-cell "innerHeight") (nl-canvas-host-window-height host))
     (set (nl-js--global-cell "devicePixelRatio") 1)
+    (let ((width (nl-canvas-host-window-width host))
+          (height (nl-canvas-host-window-height host)))
+      (set (nl-js--global-cell "screen")
+           (nl-canvas-host--plain "width" width "height" height
+                                  "availWidth" width "availHeight" height
+                                  "colorDepth" 24 "pixelDepth" 24)))
     (set (nl-js--global-cell "scrollX") 0)
     (set (nl-js--global-cell "scrollY") 0)
     (nl-canvas-host--function
@@ -856,9 +935,23 @@ prevented the default action."
      (set (nl-js--global-cell "innerHeight") height)))
   (nl-canvas-host-dom-dispatch host nil "resize"))
 
+(defun nl-canvas-host-dom--named (host name)
+  "The JavaScript object of the element of the document of HOST with id NAME.
+Return nil when there is none."
+  (declare-function nl-canvas-host-webgl-global "nl-canvas-host-webgl")
+  (let* ((node (and (not (equal name "")) (gethash name (nl-canvas-host-by-id host))))
+         (p node) (n 0))
+    (while (and p (not (eq p (nl-canvas-host-document host))) (< n 200))
+      (setq p (nl-canvas-host-node-parent p) n (1+ n)))
+    (if (and p (equal (nl-canvas-host-node-id node) name))
+        (nl-canvas-host-node-object node)
+      (nl-canvas-host-webgl-global host name))))
+
 (defun nl-canvas-host-dom-install (host)
   "Define the DOM of HOST.  Its realm must be current."
   (setf (nl-canvas-host-by-id host) (make-hash-table :test 'equal))
+  (nl-js-set-named-globals (nl-canvas-host-realm host)
+                           (lambda (name) (nl-canvas-host-dom--named host name)))
   (nl-canvas-host-dom--init-events host)
   (let ((element (nl-canvas-host-dom--init-element host)))
     (nl-canvas-host-dom--init-canvas host element)

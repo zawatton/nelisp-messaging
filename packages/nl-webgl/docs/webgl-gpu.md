@@ -136,3 +136,16 @@ A GPU will not give the software rasterizer's pixels. The reference is unchanged
 against Chromium, with a tolerance stated per program. Build in this order, each step passing before the
 next: clear and read back; one triangle with a constant colour; attributes and uniforms; depth and blending;
 textures; framebuffers; the rest.
+
+## The back end as built: nl-webgl-gpu
+
+Two points differ from the note above.  All images, the drawing buffer too,
+hold the bottom row first and are drawn with a viewport that is not flipped, so
+that ties on pixel centres fall as in a browser; rows of the drawing buffer are
+reversed on the way to and from Lisp for colour, while the Lisp depth and
+stencil vectors are bottom row first already.  A 4-sample image cannot be copied
+out of Vulkan, so the server moves samples with shaders (opcode 30): a compute
+shader writes colour, depth and stencil of every sample to a buffer, and a
+full-screen draw per sample, depth and stencil bit puts them back.  The float
+conversion of 24-bit depth does not round trip on all hardware, so only depths
+the CPU changed are written.

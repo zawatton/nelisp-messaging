@@ -1,0 +1,14 @@
+<!DOCTYPE html>
+<!-- plan {"times":[300,1300,1800],"events":[[1400,"mousemove",200,120]],"tol":"text"} -->
+<html><body style="margin:0">
+<canvas id="c" width="320" height="240"></canvas>
+<script src="lib/chart.js.js"></script>
+<script>
+Chart.defaults.font.family = 'NL';
+const ctx = document.getElementById('c');
+
+new Chart(ctx, { type: 'doughnut',
+  data: { labels: ['red', 'blue', 'yellow'], datasets: [{ data: [30, 50, 20], backgroundColor: ['#ff6384', '#36a2eb', '#ffcd56'] }] },
+  options: { responsive: false, animation: { duration: 1000 } } });
+</script>
+</body></html>

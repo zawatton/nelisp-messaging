@@ -13,10 +13,6 @@
 (require 'nl-canvas-image)
 (require 'nl-canvas-host)
 
-(declare-function nl-webgl-js-canvas "nl-webgl-js")
-(declare-function nl-webgl-js--new-context "nl-webgl-js")
-(declare-function nl-webgl-present "nl-webgl-core")
-(declare-function nl-webgl-js-context "nl-webgl-js")
 
 (defgroup nl-canvas-view nil
   "Canvas pages in a buffer."
@@ -34,6 +30,22 @@
   "Pixel data of canvas images, see `nl-canvas-image-data-type'.
 In nemacs a vector is converted natively, about 70 times faster than a string."
   :type '(choice (const vector) (const string)))
+
+(defcustom nl-canvas-view-ready-data-type
+  (if (boundp 'nelisp-version) 'vector 'string)
+  "Image data used for pictures whose bytes are ready, see `nl-canvas-image'.
+With `string' the frames of the GPU go to the image without a loop over the
+pixels.  nemacs converts vectors natively and strings slowly, so there the
+default is `vector'."
+  :type '(choice (const vector) (const string)))
+
+(defcustom nl-canvas-view-gc-threshold (* 64 1024 1024)
+  "`gc-cons-threshold' while a page is playing in a window, or nil.
+Every frame is a new string (2 MB at 800x600, 8 MB at 1920x1080), so the usual
+threshold collects garbage at each frame.  The value in force before comes back
+when no page plays: paused, stopped, not shown or killed.  A larger value of the
+user is never lowered.  Emacs may use about this much more memory meanwhile."
+  :type '(choice (const :tag "Leave it alone" nil) integer))
 
 (defcustom nl-canvas-view-load-time-limit 30
   "Seconds the scripts of a page may take while it loads."
@@ -65,8 +77,7 @@ In nemacs a vector is converted natively, about 70 times faster than a string."
   paused stopped errored
   (frames 0)
   releases                              ; (KEY CODE MODIFIERS DEADLINE)
-  click                                 ; (CLOCK X Y) of the last left click
-  webgl)                                ; (NODE . CONTEXT)
+  click)                                ; (CLOCK X Y) of the last left click
 
 (defvar-local nl-canvas-view--state nil)
 (defvar-local nl-canvas-view--source nil
@@ -132,6 +143,35 @@ At most one animation frame runs; a long gap is not made up."
       (nl-canvas-host-key (nl-canvas-view--state-host state)
                           'up (nth 0 r) (nth 1 r) (nth 2 r)))))
 
+(defvar nl-canvas-view--states nil
+  "The states of the pages which have a buffer.")
+
+(defvar nl-canvas-view--gc nil
+  "(BEFORE . SET) while `gc-cons-threshold' is raised, else nil.")
+
+(defun nl-canvas-view--playing-p (state)
+  (let ((buffer (nl-canvas-view--state-buffer state)))
+    (and (buffer-live-p buffer)
+         (nl-canvas-view--state-timer state)
+         (not (nl-canvas-view--state-paused state))
+         (not (nl-canvas-view--state-stopped state))
+         (funcall nl-canvas-view-visible-function buffer))))
+
+(defun nl-canvas-view--gc-update ()
+  "Raise `gc-cons-threshold' while a page plays, else put it back."
+  (if (and nl-canvas-view-gc-threshold
+           (cl-some #'nl-canvas-view--playing-p nl-canvas-view--states))
+      (unless nl-canvas-view--gc
+        (when (< gc-cons-threshold nl-canvas-view-gc-threshold)
+          (setq nl-canvas-view--gc
+                (cons gc-cons-threshold nl-canvas-view-gc-threshold)
+                gc-cons-threshold nl-canvas-view-gc-threshold)))
+    (when nl-canvas-view--gc
+      ;; A value which somebody else set meanwhile stays.
+      (when (= gc-cons-threshold (cdr nl-canvas-view--gc))
+        (setq gc-cons-threshold (car nl-canvas-view--gc)))
+      (setq nl-canvas-view--gc nil))))
+
 (defun nl-canvas-view--step (state now)
   "Do the work of one tick of STATE at the clock value NOW."
   (condition-case err
@@ -146,7 +186,8 @@ At most one animation frame runs; a long gap is not made up."
             (nl-canvas-view--fail state (nl-canvas-view--state-errored state))))
         (nl-canvas-view--render state))
     ((error quit)
-     (nl-canvas-view--fail state (error-message-string err)))))
+     (nl-canvas-view--fail state (error-message-string err))))
+  (nl-canvas-view--gc-update))
 
 (defun nl-canvas-view--schedule (state delay)
   "Run the next tick of STATE after DELAY seconds."
@@ -158,9 +199,13 @@ At most one animation frame runs; a long gap is not made up."
 (defun nl-canvas-view--tick (state)
   "Timer function of STATE."
   (let ((buffer (nl-canvas-view--state-buffer state)))
-    (when (buffer-live-p buffer)
+    (if (not (buffer-live-p buffer))
+        ;; Where killing a buffer runs no hook.
+        (progn (setq nl-canvas-view--states (delq state nl-canvas-view--states))
+               (nl-canvas-view--gc-update))
       (if (not (funcall nl-canvas-view-visible-function buffer))
           (progn (setf (nl-canvas-view--state-last state) nil)
+                 (nl-canvas-view--gc-update)
                  (nl-canvas-view--schedule state 0.25))
         (let ((start (float-time)))
           (nl-canvas-view--step state start)
@@ -175,27 +220,27 @@ At most one animation frame runs; a long gap is not made up."
       (when (nl-canvas-view--state-timer state)
         (cancel-timer (nl-canvas-view--state-timer state)))
       (setf (nl-canvas-view--state-timer state) nil
-            (nl-canvas-view--state-buffer state) nil))))
+            (nl-canvas-view--state-buffer state) nil)
+      (setq nl-canvas-view--states (delq state nl-canvas-view--states))
+      (nl-canvas-view--gc-update))))
 
 ;;;; Display
 
-(defun nl-canvas-view--present-webgl (state)
-  "Copy the WebGL drawing buffers of STATE to their canvases."
-  (dolist (pair (nl-canvas-view--state-webgl state))
-    (let ((node (car pair)))
-      (cl-replace (nl-canvas--canvas-pixels (nl-canvas-host-node-pic node))
-               (nl-webgl-present (cdr pair)))
-      (setf (nl-canvas-host-node-dirty node) t))))
-
 (defun nl-canvas-view--render (state)
   "Bring the image in the buffer of STATE up to date."
-  (nl-canvas-view--present-webgl state)
   (let ((shown (nl-canvas-host-canvas (nl-canvas-view--state-host state)))
         (buffer (nl-canvas-view--state-buffer state)))
     (when (and shown (plist-get shown :changed) (buffer-live-p buffer))
       (let* ((picture (plist-get shown :picture))
              (image (nl-canvas-view--state-image state))
+             (data-type (if (nl-canvas--ready-p picture)
+                            nl-canvas-view-ready-data-type
+                          nl-canvas-view-data-type))
              (same (and image (eq picture (nl-canvas-view--state-picture state))
+                        ;; A string takes either kind of picture.
+                        (or (eq data-type 'vector)
+                            (stringp (plist-get (cdr image) :data))
+                            (not (eq (plist-get (cdr image) :type) 'canvas)))
                         (eql (plist-get (cdr image) :data-width)
                              (plist-get shown :width))
                         (eql (plist-get (cdr image) :data-height)
@@ -203,7 +248,7 @@ At most one animation frame runs; a long gap is not made up."
         (cl-incf (nl-canvas-view--state-frames state))
         (if same
             (apply #'nl-canvas-image-refresh image picture (plist-get shown :rect))
-          (let ((nl-canvas-image-data-type nl-canvas-view-data-type))
+          (let ((nl-canvas-image-data-type data-type))
             (setq image (nl-canvas-image picture :scale nl-canvas-view-scale
                                          :pointer 'arrow)))
           (setf (nl-canvas-view--state-image state) image
@@ -215,25 +260,6 @@ At most one animation frame runs; a long gap is not made up."
               (goto-char (point-min)))))
         (when (fboundp 'force-window-update)
           (force-window-update buffer))))))
-
-;;;; WebGL
-
-(defun nl-canvas-view--webgl (state host node attributes)
-  "Return a WebGL context for NODE of HOST, with ATTRIBUTES, or nil."
-  (when (require 'nl-webgl-js nil t)
-    (let* ((canvas (nl-webgl-js-canvas (nl-canvas-host-realm host) "__nlWebGL"
-                                       (nl-canvas-host-node-width node)
-                                       (nl-canvas-host-node-height node)))
-           (context (nl-webgl-js--new-context canvas attributes))
-           (gl (nl-webgl-js-context canvas)))
-      ;; A frame without drawing must not blank the canvas.
-      ;; The type is not a constant: nl-webgl is not loaded at compile time.
-      (let* ((offset (cl-struct-slot-offset (intern "nl-webgl--context")
-                                            'attributes))
-             (plist (aref gl offset)))
-        (aset gl offset (plist-put plist :preserve-drawing-buffer t)))
-      (push (cons node gl) (nl-canvas-view--state-webgl state))
-      context)))
 
 ;;;; Events
 
@@ -317,42 +343,25 @@ the object under the pointer but not the image, so SIZE identifies it there."
                (round (* nl-canvas-view-scale
                          (plist-get (cdr image) :data-height)))))))
 
-(defun nl-canvas-view--extra (host x y type class properties)
-  "Send the event TYPE of CLASS with PROPERTIES at X, Y to the page of HOST."
-  (let ((nl-canvas-host--current host))
-    (nl-canvas-host--running host
-      (nl-canvas-host--with
-       host
-       (lambda ()
-         (nl-canvas-host-dom-dispatch
-          host (nl-canvas-host--target host x y) type class
-          (append (list "clientX" x "clientY" y "pageX" x "pageY" y
-                        "offsetX" x "offsetY" y "x" x "y" y)
-                  properties)
-          t))))
-    (nl-canvas-host--tasks host)))
-
-(defun nl-canvas-view--mouse (state type x y &optional button modifiers)
-  "Send the mouse TYPE (move down up dblclick wheel) at X, Y to STATE.
-BUTTON is the button, or for `wheel' the vertical delta."
+(defun nl-canvas-view--mouse (state type x y &optional button modifiers count)
+  "Send the mouse TYPE (move down up wheel) at X, Y to STATE.
+BUTTON is the button, or for `wheel' the vertical delta.  COUNT is the click
+count of a release."
   (let ((host (nl-canvas-view--state-host state)))
-    (pcase type
-      ('dblclick (nl-canvas-view--extra host x y "dblclick" 'MouseEvent
-                                        (list "button" 0 "detail" 2)))
-      ('wheel (nl-canvas-view--extra host x y "wheel" 'WheelEvent
-                                     (list "deltaX" 0 "deltaY" button
-                                           "deltaZ" 0 "deltaMode" 0)))
-      (_ (nl-canvas-host-mouse host type x y button modifiers)))))
+    (if (eq type 'wheel)
+        (nl-canvas-host-wheel host x y button nil modifiers)
+      (nl-canvas-host-mouse host type x y button modifiers count))))
 
 (defun nl-canvas-view--click (state x y now)
-  "Note a left click at X, Y of STATE at NOW and send dblclick for a second one.
+  "Note a left click at X, Y of STATE at NOW and return its click count.
 nemacs makes no double click events, so they are timed here."
   (let ((old (nl-canvas-view--state-click state)))
     (if (and old (< (- now (nth 0 old)) 0.4)
              (< (abs (- x (nth 1 old))) 5) (< (abs (- y (nth 2 old))) 5))
         (progn (setf (nl-canvas-view--state-click state) nil)
-               (nl-canvas-view--mouse state 'dblclick x y))
-      (setf (nl-canvas-view--state-click state) (list now x y)))))
+               2)
+      (setf (nl-canvas-view--state-click state) (list now x y))
+      1)))
 
 (defun nl-canvas-view-mouse (event)
   "Send the mouse EVENT to the page under it."
@@ -384,9 +393,10 @@ nemacs makes no double click events, so they are timed here."
                   ((memq 'down mods)
                    (nl-canvas-view--mouse state 'down x y button keys))
                   (t (nl-canvas-view--mouse state 'move x y nil keys)
-                     (nl-canvas-view--mouse state 'up x y button keys)
-                     (when (= button 0)
-                       (nl-canvas-view--click state x y (float-time)))))))))))
+                     (nl-canvas-view--mouse
+                      state 'up x y button keys
+                      (and (= button 0)
+                           (nl-canvas-view--click state x y (float-time))))))))))))
 
 ;;;; The mode
 
@@ -397,6 +407,7 @@ nemacs makes no double click events, so they are timed here."
     (when state
       (setf (nl-canvas-view--state-paused state)
             (not (nl-canvas-view--state-paused state)))
+      (nl-canvas-view--gc-update)
       (message "nl-canvas-view: %s"
                (if (nl-canvas-view--state-paused state) "paused" "running")))))
 
@@ -458,10 +469,7 @@ nemacs makes no double click events, so they are timed here."
   "Open the page SOURCE with OPTIONS in the current view buffer."
   (let* ((log (get-buffer-create
                (format "*nl-canvas-view log: %s*" (buffer-name))))
-         (state (nl-canvas-view--state-make :buffer (current-buffer) :log log))
-         (nl-canvas-host-webgl-function
-          (lambda (host node attributes)
-            (nl-canvas-view--webgl state host node attributes))))
+         (state (nl-canvas-view--state-make :buffer (current-buffer) :log log)))
     (setq nl-canvas-view--state state
           nl-canvas-view--source (cons source options))
     (with-current-buffer log
@@ -488,6 +496,8 @@ nemacs makes no double click events, so they are timed here."
         (erase-buffer)
         (insert "The page has no canvas.\n")))
     (nl-canvas-view--schedule state (/ 1.0 nl-canvas-view-fps))
+    (push state nl-canvas-view--states)
+    (nl-canvas-view--gc-update)
     state))
 
 (defun nl-canvas-view--open (source name options)

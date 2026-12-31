@@ -47,7 +47,11 @@
 (require 'nl-webgl)
 
 (cl-defstruct (nl-webgl-js--canvas (:constructor nl-webgl-js--canvas-make) (:copier nil))
-  realm object width height gl context wrappers prototypes (extensions nil))
+  realm object width height gl context wrappers prototypes (extensions nil) on-draw source-function)
+
+(defvar nl-webgl-js-source-function nil
+  "Function (OBJECT) returning the nl-canvas of an element of the host, or nil.
+`texImage2D' asks it before reading OBJECT itself.")
 
 (defconst nl-webgl-js--methods
   '(("activeTexture" 1) ("attachShader" 2) ("bindAttribLocation" 3) ("bindBuffer" 2)
@@ -187,11 +191,16 @@ It keeps them premultiplied, so translucent colours lose precision."
 
 (defun nl-webgl-js--image (object)
   "Return the image, canvas or ImageData OBJECT as an image source."
-  (let ((entry (gethash object nl-webgl-js--sources)))
+  (let ((entry (gethash object nl-webgl-js--sources))
+        (host (and nl-webgl-js-source-function
+                   (funcall nl-webgl-js-source-function object))))
+    (when host
+      (setq entry (cons '2d host)))
     (pcase (car entry)
       ('image (nth 1 entry))
       ('2d
-       (let ((image (nl-webgl-js--canvas-image (nl-webgl-js--surface object))))
+       (let ((image (nl-webgl-js--canvas-image
+                     (or host (nl-webgl-js--surface object)))))
          (nl-webgl-image (nl-webgl--image-width image) (nl-webgl--image-height image)
                          (nl-webgl-js--unpremultiplied (nl-webgl--image-pixels image)))))
       ('webgl
@@ -379,13 +388,24 @@ LISP is the function to call when it is not the one NAME gives."
               (condition-case err
                   (if (equal name "readPixels")
                       (nl-webgl-js--read-pixels gl arguments)
-                    (let ((converted (mapcar #'nl-webgl-js--value arguments)))
+                    (let* ((nl-webgl-js-source-function
+                            (or (nl-webgl-js--canvas-source-function canvas)
+                                nl-webgl-js-source-function))
+                           (converted (mapcar #'nl-webgl-js--value arguments)))
+                      ;; A script's true, false and null are numbers to GL.
+                      (when (and converted
+                                 (string-match-p "\\`\\(?:uniform[1-4][fi]\\|vertexAttrib[1-4]f\\)\\'" name))
+                        (setcdr converted (mapcar (lambda (v) (pcase v ('t 1) ('nil 0) (_ v)))
+                                                  (cdr converted))))
                       (nl-webgl-js--result canvas name (apply function gl converted) converted)))
                 (nl-webgl-error (setq problem (format "%s" (car (cdr err)))) nil)
                 (wrong-number-of-arguments (setq problem "wrong number of arguments") nil)
                 (wrong-type-argument (setq problem "bad argument") nil))))
         (if problem
             (nl-js--throw-error "TypeError" "%s: %s" name problem)
+          (when (and (nl-webgl-js--canvas-on-draw canvas)
+                     (string-match-p "\\`\\(?:clear\\'\\|draw\\)" name))
+            (funcall (nl-webgl-js--canvas-on-draw canvas)))
           result)))))
 
 (defconst nl-webgl-js--extensions
@@ -481,6 +501,126 @@ LISP is the function to call when it is not the one NAME gives."
       (nl-js--define context "drawingBufferWidth" (nl-webgl-js--canvas-width canvas) nil t nil)
       (nl-js--define context "drawingBufferHeight" (nl-webgl-js--canvas-height canvas) nil t nil)
       context)))
+
+;;;; A canvas element of a host that has its own document.
+
+(defun nl-webgl-js--classes-of (realm)
+  "Define the WebGL classes in REALM and return the alist of their prototypes."
+  (let ((classes (mapcar (lambda (name) (cons name (nl-js-define-class realm name)))
+                         (cons "WebGLRenderingContext" nl-webgl-js--classes))))
+    (nl-js--call-in
+     realm
+     (lambda ()
+       (nl-webgl-js--constants (cdr (car classes)))
+       (mapcar (lambda (c)
+                 (let ((prototype (nl-js--get (cdr c) "prototype")))
+                   (nl-js--define prototype nl-js--sym-to-string-tag
+                                  (nl-js-to-utf16 (car c)) nil nil t)
+                   (cons (car c) prototype)))
+               classes)))))
+
+(defun nl-webgl-js-attach (realm element width height attributes
+                                 &optional prototypes on-draw source)
+  "Make the WebGL context of ELEMENT, a canvas object of REALM.
+WIDTH and HEIGHT size the drawing buffer and ATTRIBUTES is the JavaScript
+argument of getContext.  PROTOTYPES is `nl-webgl-js-prototypes' of an earlier
+handle of REALM, so that the classes are defined once.  ON-DRAW is called
+after each call that draws or clears.  SOURCE is used as
+`nl-webgl-js-source-function` in the calls of this context.
+Return a handle."
+  (let ((canvas (nl-webgl-js--canvas-make
+                 :realm realm :object element :width width :height height
+                 :wrappers (make-hash-table :test 'eq :weakness 'key)
+                 :on-draw on-draw :source-function source
+                 :prototypes (or prototypes (nl-webgl-js--classes-of realm)))))
+    (nl-js--call-in realm (lambda () (nl-webgl-js--new-context canvas attributes)))
+    canvas))
+
+(defun nl-webgl-js-define-classes (realm)
+  "Define the WebGL classes in REALM before any context of it exists.
+Return what `nl-webgl-js-attach' takes as PROTOTYPES."
+  (nl-webgl-js--classes-of realm))
+
+(defun nl-webgl-js-prototypes (handle)
+  "The class prototypes of HANDLE, for `nl-webgl-js-attach'."
+  (nl-webgl-js--canvas-prototypes handle))
+
+(defun nl-webgl-js-context-object (handle)
+  "The JavaScript context object of HANDLE."
+  (nl-webgl-js--canvas-context handle))
+
+(defun nl-webgl-js-resize (handle width height)
+  "Give the drawing buffer of HANDLE the new WIDTH and HEIGHT, cleared."
+  (nl-webgl-resize-drawing-buffer (nl-webgl-js--canvas-gl handle) width height)
+  (setf (nl-webgl-js--canvas-width handle) width
+        (nl-webgl-js--canvas-height handle) height)
+  (let ((context (nl-webgl-js--canvas-context handle)))
+    (nl-js--call-in
+     (nl-webgl-js--canvas-realm handle)
+     (lambda ()
+       (nl-js--define context "drawingBufferWidth" width nil t nil)
+       (nl-js--define context "drawingBufferHeight" height nil t nil)))))
+
+(defun nl-webgl-js-picture (handle &optional composite dest)
+  "The drawing buffer of HANDLE as an nl-canvas.
+With COMPOSITE non-nil, clear the buffer afterwards unless the context
+preserves it, as a browser does when it shows the canvas.  DEST, an earlier
+picture, is overwritten and returned when it has the size of the buffer."
+  (require 'nl-canvas)
+  (require 'nl-canvas-data)
+  (let* ((gl (nl-webgl-js--canvas-gl handle))
+         (width (nl-webgl-js--canvas-width handle))
+         (height (nl-webgl-js--canvas-height handle))
+         (canvas (if (and dest
+                          (= (nl-canvas--canvas-width dest) width)
+                          (= (nl-canvas--canvas-height dest) height)
+                          (not (nl-canvas--canvas-backend dest)))
+                     dest
+                   (nl-canvas-create width height))))
+    (let ((ready (and composite
+                      (not (nl-canvas--canvas-backend canvas))
+                      (nl-webgl-present-bytes gl))))
+      (cond
+       (ready
+        (let* ((attributes (nl-webgl--context-attributes gl))
+               (alpha (plist-get attributes :alpha)))
+          (nl-canvas--set-frame
+           canvas (car ready)
+           (and alpha (plist-get attributes :premultiplied-alpha) t)
+           (if (or (not alpha) (cdr ready)) t 'no))))
+       ((nl-canvas--canvas-backend canvas)
+        ;; Its pixels live elsewhere: hand them over as image data.
+        (nl-webgl-js--put-picture canvas (nl-webgl-js--shown gl composite) width height))
+       (t
+        ;; All of it is replaced, so an older frame need not be unpacked.
+        (nl-canvas--drop-frame canvas)
+        (if composite
+            (nl-webgl-present gl (nl-canvas--canvas-pixels canvas))
+          (cl-replace (nl-canvas--canvas-pixels canvas) (nl-webgl-js--shown gl nil))))))
+    canvas))
+
+(defun nl-webgl-js--shown (gl composite)
+  "Return the straight pixels of GL, composited when COMPOSITE."
+  (if composite
+      (nl-webgl-present gl)
+    (let ((live (nl-webgl-pixels gl)))
+      (if (plist-get (nl-webgl--context-attributes gl) :premultiplied-alpha)
+          (nl-webgl-js--straight live)
+        live))))
+
+(defun nl-webgl-js--put-picture (canvas pixels width height)
+  "Put the packed PIXELS of WIDTH by HEIGHT on CANVAS."
+  (let ((bytes (make-vector (* width height 4) 0))
+        (i 0) (at 0) (n (* width height)))
+    (while (< i n)
+      (let ((p (aref pixels i)))
+        (aset bytes at (ash p -24))
+        (aset bytes (+ at 1) (logand (ash p -16) 255))
+        (aset bytes (+ at 2) (logand (ash p -8) 255))
+        (aset bytes (+ at 3) (logand p 255)))
+      (setq i (1+ i) at (+ at 4)))
+    (nl-canvas-put-image-data
+     canvas (nl-canvas--image-data-make :width width :height height :data bytes) 0 0)))
 
 ;;;; The host side.
 

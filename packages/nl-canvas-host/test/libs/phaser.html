@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<!-- plan {"times": [300, 600], "tol": "text"} -->
+<html><body style="margin:0">
+<canvas id="c" width="320" height="240"></canvas>
+<script src="lib/phaser.js"></script>
+<script>
+var box, game = new Phaser.Game({ type: Phaser.CANVAS, canvas: document.getElementById('c'),
+  width: 320, height: 240, backgroundColor: '#eeeeee', banner: false, audio: { noAudio: true },
+  scene: {
+    create: function () {
+      if (this.sys.game.renderer.type !== Phaser.CANVAS) throw new Error('Phaser did not use 2D');
+      var g = this.make.graphics({ x: 0, y: 0, add: false });
+      g.fillStyle(0xe76f51); g.fillCircle(24, 24, 24); g.generateTexture('ball', 48, 48);
+      this.add.rectangle(70, 60, 100, 60, 0x2a9d8f);
+      box = this.add.image(60, 160, 'ball');
+      this.add.text(150, 30, 'Phaser', { fontFamily: 'NL', fontSize: '28px', color: '#264653' });
+      this.tweens.add({ targets: box, x: 260, duration: 500 });
+    }
+  } });
+</script>
+</body></html>

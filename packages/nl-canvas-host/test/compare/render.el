@@ -11,6 +11,15 @@
 
 (require 'nl-canvas-host)
 
+;; NL_GPU=1 draws WebGL with nl-webgl-gpu, else the CPU does.
+(defvar nl-canvas-host-gpu)
+(defvar nelisp-gpu-server-bin)
+(setq nl-canvas-host-gpu (equal (getenv "NL_GPU") "1"))
+(when nl-canvas-host-gpu
+  (require 'nl-webgl-gpu)
+  (when (getenv "NL_GPU_SERVER")
+    (setq nelisp-gpu-server-bin (getenv "NL_GPU_SERVER"))))
+
 (defun render--event (host event)
   "Send EVENT to HOST."
   (pcase event
@@ -51,6 +60,9 @@
   (dolist (job jobs)
     (condition-case err
         (render--one job out)
-      (error (princ (format "ERR %s: %S\n" (car job) err))))))
+      (error (princ (format "ERR %s: %S\n" (car job) err)))))
+  ;; Some NeLisp runtimes go on to read the plan and directory arguments as
+  ;; their own and then exit 2.
+  (kill-emacs 0))
 
 ;;; render.el ends here

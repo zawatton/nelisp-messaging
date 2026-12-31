@@ -156,11 +156,19 @@
       (nl-js--throw-error "ReferenceError" "Cannot access '%s' before initialization" name)
     value))
 
+(defvar nl-js--named-globals nil
+  "Function naming the globals that no script defined, or nil.")
+
+(defsubst nl-js--named-global (name)
+  "The value the host gives the undefined global NAME, or nil."
+  (and nl-js--named-globals (funcall nl-js--named-globals name)))
+
 (defun nl-js--gref (cell name)
   "Read global CELL called NAME."
   (let ((v (symbol-value cell)))
     (cond ((eq v :unbound)
-           (nl-js--throw-error "ReferenceError" "%s is not defined" name))
+           (or (nl-js--named-global name)
+               (nl-js--throw-error "ReferenceError" "%s is not defined" name)))
           ((eq v :tdz) (nl-js--tdz v name))
           (t v))))
 
@@ -368,7 +376,7 @@
   "Raw own property of object O for KEY, or `nl-js--absent'."
   (let ((class (aref o 3)) i)
     (cond
-     ((eq class 'Proxy) (nl-js--own (aref (aref o 6) 3) key))
+     ((eq class 'Proxy) (nl-js--proxy-own o key))
      ((and (eq class 'Array) (setq i (nl-js--index key)))
       (if (< i (aref o 8))
           (let ((v (aref (aref o 6) i))) (if (eq v nl-js--hole) nl-js--absent v))
@@ -398,7 +406,10 @@
   (let ((cell (and (stringp key) (gethash key nl-js--global-cells))))
     (if (and cell (not (memq (symbol-value cell) '(:unbound :tdz))))
         (vector (symbol-value cell) nil nil t t t)
-      nl-js--absent)))
+      (let ((named (and (stringp key)
+                        (or (not cell) (eq (symbol-value cell) :unbound))
+                        (nl-js--named-global key))))
+        (if named (vector named nil nil t nil t) nl-js--absent)))))
 
 (defun nl-js--get-from (o key this)
   "Look KEY up along the prototype chain of O with receiver THIS."
@@ -557,7 +568,7 @@
           (cond
            ((and (not this) (not (eq v nl-js--absent)) (not (vectorp v)))
             (puthash key value (aref o 1)) (setq done t))
-           ((and (eq class 'Global) (eq v nl-js--absent))
+           ((and (eq class 'Global) (stringp key) (eq v nl-js--absent))
             (set (nl-js--global-cell key) value) (setq done t)))
           (unless done
             (let ((p o))
