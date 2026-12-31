@@ -13,6 +13,7 @@
 
 (require 'nl-js-gen)
 (require 'nl-js-flat)
+(require 'nl-js-cache)
 (require 'nl-js-lib)
 (require 'nl-js-lib2)
 (require 'nl-js-lib3)
@@ -83,21 +84,26 @@ A plain NeLisp has `byte-compile' as an autoload with no library behind it."
   (and nl-js-byte-compile (fboundp 'byte-compile) (require 'bytecomp nil t)))
 
 (defun nl-js--compile-runtime ()
-  "Byte-compile the functions of the engine that were loaded from source."
-  (when (and nl-js-compile-engine (not nl-js--runtime-compiled) (nl-js--compiler-p))
-    (setq nl-js--runtime-compiled t)
-    (let ((byte-compile-warnings nil)
-          names)
-      (mapatoms (lambda (s)
-                  (when (and (string-prefix-p "nl-js--" (symbol-name s))
-                             (fboundp s)
-                             (let ((f (symbol-function s)))
-                               (and (not (symbolp f)) (not (eq (car-safe f) 'macro))
-                                    (not (byte-code-function-p f))
-                                    (not (subrp f)))))
-                    (push s names))))
-      (dolist (s names)
-        (condition-case nil (let ((inhibit-message t)) (byte-compile s)) (error nil))))))
+  "Make the engine run compiled, from the cache or by compiling it."
+  (unless nl-js--runtime-compiled
+    (cond
+     ((nl-js-cache-load) (setq nl-js--runtime-compiled 'cache))
+     ((and nl-js-compile-engine (nl-js--compiler-p))
+      (setq nl-js--runtime-compiled t)
+      (let ((byte-compile-warnings nil)
+            names)
+        (mapatoms (lambda (s)
+                    (when (and (string-prefix-p "nl-js--" (symbol-name s))
+                               (fboundp s)
+                               (let ((f (symbol-function s)))
+                                 (and (not (symbolp f)) (not (eq (car-safe f) 'macro))
+                                      (not (byte-code-function-p f))
+                                      (not (subrp f)))))
+                      (push s names))))
+        (dolist (s names)
+          (condition-case nil (let ((inhibit-message t)) (byte-compile s)) (error nil)))))
+     ;; Nothing to do, and no need to look again.
+     (t (setq nl-js--runtime-compiled 'no)))))
 
 (defun nl-js-make-realm (&rest options)
   "Create a realm.

@@ -17,9 +17,14 @@
           (push (+ #xdc00 (logand (- c #x10000) #x3ff)) out)))
       (concat (nreverse out)))))
 
+(defconst nl-js--high-surrogates (string ?\[ #xd800 ?- #xdbff ?\])
+  "Regexp of the first halves of surrogate pairs.
+Not written as a literal: a compiled file does not carry such characters
+into another runtime.")
+
 (defun nl-js--from-utf16 (s)
   "Join surrogate pairs of S."
-  (if (not (string-match-p "[\ud800-\udbff]" s)) s
+  (if (not (string-match-p nl-js--high-surrogates s)) s
     (let ((i 0) (n (length s)) out)
       (while (< i n)
         (let ((c (aref s i)))

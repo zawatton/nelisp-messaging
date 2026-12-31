@@ -73,11 +73,18 @@ They need the separate package =nl-jsregexp=, loaded on first use.  Without it
 any regular expression throws =SyntaxError=, and literals are only checked
 when evaluated.
 
-* Starting on a plain NeLisp
-The first realm and the first program of a process take longer than later
-ones: NeLisp compiles each runtime function natively when it is first used.
-Measured with =NELISP_NO_RUNTIME_DUMP=1= on a 4-core x86-64 machine: loading
-0.3 s, first realm 0.3 s, a second realm 0.012 s.
+* The engine compiled ahead of time
+Byte-compiling the engine when the first realm is made is what
+=nl-js-compile-engine= does; it is on for Emacs and off for NeLisp, where it
+takes about 15 seconds.  =(nl-js-compile-cache)= (or =tools/js-compile.sh=,
+which uses GNU Emacs when the NeLisp has no compiler) does that work once and
+writes =engine-HASH.elc= into =nl-js-cache-directory= (=$NL_JS_CACHE=, else
+=$XDG_CACHE_HOME/nl-js= or =~/.cache/nl-js=).  Later processes load it when
+the first realm is made.  HASH covers the sources and the version of the
+runtime that loads it, and the file is used only when it and its directory
+belong to the current user and the directory is closed to others.  With a
+file from GNU Emacs, a NeLisp without compiler made its first realm in 0.08 s
+instead of 0.31 s and its first program in 0.03 s instead of 0.47 s.
 
 * Modules and the rest of the language
 =import= and =export= (all forms, live bindings, =import.meta=) work between

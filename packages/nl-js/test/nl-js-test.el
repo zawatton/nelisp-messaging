@@ -136,5 +136,44 @@ console.log(innerWidth, document.getElementById('c') === c, c.getContext('2d'))"
     (nl-js-dom-dispatch realm 'document "keydown" :key "a" :code "KeyA")
     (should (equal (nreverse lines) '("320 true null" "document KeyA" "window a")))))
 
+(defvar nl-js-test--loaded nil)
+
+(ert-deftest nl-js-cache-trust ()
+  "Only a private file made for these sources and this runtime is loaded."
+  (let* ((dir (make-temp-file "nl-js-cache" t))
+         (nl-js-cache-directory dir)
+         (file (concat dir "/engine-" (nl-js-cache-key) ".elc"))
+         (other (concat dir "/engine-" (nl-js-cache-key "another-runtime") ".elc"))
+         (try (lambda () (setq nl-js-test--loaded nil)
+                (nl-js-cache-load)
+                nl-js-test--loaded)))
+    (unwind-protect
+        (progn
+          (set-file-modes dir #o700)
+          ;; GNU Emacs refuses a .elc it did not write.
+          (let ((source (concat dir "/probe.el")))
+            (with-temp-file source (insert "(setq nl-js-test--loaded t)\n"))
+            (if (require 'bytecomp nil t)
+                (progn (byte-compile-file source)
+                       (rename-file (concat source "c") other)
+                       (delete-file source))
+              (rename-file source other)))
+          (should-not (funcall try))
+          (rename-file other file)
+          (set-file-modes file #o600)
+          (should (funcall try))
+          (set-file-modes dir #o755)
+          (should-not (funcall try))
+          (set-file-modes dir #o700)
+          (set-file-modes file #o666)
+          (should-not (funcall try))
+          (set-file-modes file #o600)
+          (rename-file file other)
+          (make-symbolic-link other file)
+          (should-not (funcall try)))
+      (dolist (f (list file other))
+        (when (or (file-exists-p f) (file-symlink-p f)) (delete-file f)))
+      (delete-directory dir))))
+
 (provide 'nl-js-test)
 ;;; nl-js-test.el ends here
