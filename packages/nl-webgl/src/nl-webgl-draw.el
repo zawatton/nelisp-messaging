@@ -324,6 +324,8 @@ the same point."
                          0.0 0.0 0.0 nl-webgl-max-draw-fragments 0 (make-vector nv 0.0)))
       (aset st i value)
       (setq i (1+ i)))
+    (when (nl-webgl--program-prepare program)
+      (funcall (nl-webgl--program-prepare program) (nl-webgl--program-values program)))
     (aset st 35 #'nl-webgl--span)
     (nl-webgl--specialize gl program st)
     (vector st (nl-webgl--bounds gl target) (nl-webgl--context-viewport gl)
@@ -372,7 +374,13 @@ the same point."
                                                               size env))))
                               (nl-webgl--vertex vertex uniforms plan input (+ first i)
                                                 size env)))))
-                (nl-webgl--assemble p mode count get))))))))))
+                (if (not (nl-webgl--program-prepare program))
+                    (nl-webgl--assemble p mode count get)
+                  ;; A compiled shader signals when it runs too long.
+                  (condition-case err
+                      (nl-webgl--assemble p mode count get)
+                    (nl-glsl-error
+                     (nl-webgl--fail (format "shader: %s" (cadr err)))))))))))))))
 
 (defun nl-webgl--assemble (p mode count get)
   "Make primitives of MODE from COUNT vertices returned by GET."

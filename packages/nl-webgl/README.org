@@ -107,3 +107,16 @@ no level of detail is needed; otherwise the function is called.  =nl-webgl-speci
 
 On NeLisp a float operation costs about 0.4 us (every result is allocated) and a =+= or =logior= of more than two
 arguments many times a binary one: write shaders accordingly.
+
+* GLSL programs
+
+=create-shader=, =shader-source=, =compile-shader=, =create-program=, =attach-shader=, =link-program= and the
+rest are those of WebGL 1; nl-glsl is loaded at the first =compile-shader=.  A compiled fragment shader that is one
+assignment to =gl_FragColor= of a uniform, a =vec4= varying, =vec4(vec3 varying, 1.0)= or =texture2D= at a =vec2=
+varying is drawn by the span loops.
+
+What nl-glsl does not give, and what is done instead:
+- no level of detail: a lookup at unchanged varyings gets it from their derivatives, any other lookup uses the bias
+  or explicit level, 0 without one;
+- derivatives come from a hook only: a fragment shader that uses them runs three times per fragment (next pixel
+  right, next pixel up, the pixel), so they are forward differences, not those of 2x2 quads.

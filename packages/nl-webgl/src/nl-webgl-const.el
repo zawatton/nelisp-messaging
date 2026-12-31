@@ -270,6 +270,49 @@
 (defconst nl-webgl-UNPACK_PREMULTIPLY_ALPHA_WEBGL #x9241 "WebGL constant UNPACK_PREMULTIPLY_ALPHA_WEBGL.")
 (defconst nl-webgl-UNPACK_COLORSPACE_CONVERSION_WEBGL #x9243 "WebGL constant UNPACK_COLORSPACE_CONVERSION_WEBGL.")
 (defconst nl-webgl-BROWSER_DEFAULT_WEBGL #x9244 "WebGL constant BROWSER_DEFAULT_WEBGL.")
+(defconst nl-webgl-FRAGMENT_SHADER #x8B30 "WebGL constant FRAGMENT_SHADER.")
+(defconst nl-webgl-VERTEX_SHADER #x8B31 "WebGL constant VERTEX_SHADER.")
+(defconst nl-webgl-SHADER_TYPE #x8B4F "WebGL constant SHADER_TYPE.")
+(defconst nl-webgl-TEXTURE1 #x84C1 "WebGL constant TEXTURE1.")
+(defconst nl-webgl-TEXTURE2 #x84C2 "WebGL constant TEXTURE2.")
+(defconst nl-webgl-TEXTURE3 #x84C3 "WebGL constant TEXTURE3.")
+(defconst nl-webgl-TEXTURE4 #x84C4 "WebGL constant TEXTURE4.")
+(defconst nl-webgl-TEXTURE5 #x84C5 "WebGL constant TEXTURE5.")
+(defconst nl-webgl-TEXTURE6 #x84C6 "WebGL constant TEXTURE6.")
+(defconst nl-webgl-TEXTURE7 #x84C7 "WebGL constant TEXTURE7.")
+(defconst nl-webgl-TEXTURE8 #x84C8 "WebGL constant TEXTURE8.")
+(defconst nl-webgl-TEXTURE9 #x84C9 "WebGL constant TEXTURE9.")
+(defconst nl-webgl-TEXTURE10 #x84CA "WebGL constant TEXTURE10.")
+(defconst nl-webgl-TEXTURE11 #x84CB "WebGL constant TEXTURE11.")
+(defconst nl-webgl-TEXTURE12 #x84CC "WebGL constant TEXTURE12.")
+(defconst nl-webgl-TEXTURE13 #x84CD "WebGL constant TEXTURE13.")
+(defconst nl-webgl-TEXTURE14 #x84CE "WebGL constant TEXTURE14.")
+(defconst nl-webgl-TEXTURE15 #x84CF "WebGL constant TEXTURE15.")
+(defconst nl-webgl-TEXTURE16 #x84D0 "WebGL constant TEXTURE16.")
+(defconst nl-webgl-TEXTURE17 #x84D1 "WebGL constant TEXTURE17.")
+(defconst nl-webgl-TEXTURE18 #x84D2 "WebGL constant TEXTURE18.")
+(defconst nl-webgl-TEXTURE19 #x84D3 "WebGL constant TEXTURE19.")
+(defconst nl-webgl-TEXTURE20 #x84D4 "WebGL constant TEXTURE20.")
+(defconst nl-webgl-TEXTURE21 #x84D5 "WebGL constant TEXTURE21.")
+(defconst nl-webgl-TEXTURE22 #x84D6 "WebGL constant TEXTURE22.")
+(defconst nl-webgl-TEXTURE23 #x84D7 "WebGL constant TEXTURE23.")
+(defconst nl-webgl-TEXTURE24 #x84D8 "WebGL constant TEXTURE24.")
+(defconst nl-webgl-TEXTURE25 #x84D9 "WebGL constant TEXTURE25.")
+(defconst nl-webgl-TEXTURE26 #x84DA "WebGL constant TEXTURE26.")
+(defconst nl-webgl-TEXTURE27 #x84DB "WebGL constant TEXTURE27.")
+(defconst nl-webgl-TEXTURE28 #x84DC "WebGL constant TEXTURE28.")
+(defconst nl-webgl-TEXTURE29 #x84DD "WebGL constant TEXTURE29.")
+(defconst nl-webgl-TEXTURE30 #x84DE "WebGL constant TEXTURE30.")
+(defconst nl-webgl-TEXTURE31 #x84DF "WebGL constant TEXTURE31.")
+(defconst nl-webgl-COMPILE_STATUS #x8B81 "WebGL constant COMPILE_STATUS.")
+(defconst nl-webgl-LOW_FLOAT #x8DF0 "WebGL constant LOW_FLOAT.")
+(defconst nl-webgl-MEDIUM_FLOAT #x8DF1 "WebGL constant MEDIUM_FLOAT.")
+(defconst nl-webgl-HIGH_FLOAT #x8DF2 "WebGL constant HIGH_FLOAT.")
+(defconst nl-webgl-LOW_INT #x8DF3 "WebGL constant LOW_INT.")
+(defconst nl-webgl-MEDIUM_INT #x8DF4 "WebGL constant MEDIUM_INT.")
+(defconst nl-webgl-HIGH_INT #x8DF5 "WebGL constant HIGH_INT.")
+(defconst nl-webgl-RGB8 #x8051 "WebGL constant RGB8.")
+(defconst nl-webgl-RGBA8 #x8058 "WebGL constant RGBA8.")
 
 (defconst nl-webgl--constant-names
   '(DEPTH_BUFFER_BIT STENCIL_BUFFER_BIT COLOR_BUFFER_BIT POINTS
@@ -335,7 +378,18 @@
     STENCIL_ATTACHMENT DEPTH_STENCIL_ATTACHMENT NONE FRAMEBUFFER_COMPLETE
     FRAMEBUFFER_INCOMPLETE_ATTACHMENT FRAMEBUFFER_INCOMPLETE_MISSING_ATTACHMENT FRAMEBUFFER_INCOMPLETE_DIMENSIONS FRAMEBUFFER_UNSUPPORTED
     FRAMEBUFFER_BINDING RENDERBUFFER_BINDING MAX_RENDERBUFFER_SIZE UNPACK_FLIP_Y_WEBGL
-    UNPACK_PREMULTIPLY_ALPHA_WEBGL UNPACK_COLORSPACE_CONVERSION_WEBGL BROWSER_DEFAULT_WEBGL)
+    UNPACK_PREMULTIPLY_ALPHA_WEBGL UNPACK_COLORSPACE_CONVERSION_WEBGL BROWSER_DEFAULT_WEBGL
+    FRAGMENT_SHADER VERTEX_SHADER SHADER_TYPE TEXTURE1
+    TEXTURE2 TEXTURE3 TEXTURE4 TEXTURE5
+    TEXTURE6 TEXTURE7 TEXTURE8 TEXTURE9
+    TEXTURE10 TEXTURE11 TEXTURE12 TEXTURE13
+    TEXTURE14 TEXTURE15 TEXTURE16 TEXTURE17
+    TEXTURE18 TEXTURE19 TEXTURE20 TEXTURE21
+    TEXTURE22 TEXTURE23 TEXTURE24 TEXTURE25
+    TEXTURE26 TEXTURE27 TEXTURE28 TEXTURE29
+    TEXTURE30 TEXTURE31 COMPILE_STATUS LOW_FLOAT
+    MEDIUM_FLOAT HIGH_FLOAT LOW_INT MEDIUM_INT
+    HIGH_INT RGB8 RGBA8)
   "Names of every constant above.")
 
 (provide 'nl-webgl-const)

@@ -33,6 +33,7 @@
 (require 'nl-webgl-fbo)
 (require 'nl-webgl-raster)
 (require 'nl-webgl-draw)
+(require 'nl-webgl-shader)
 
 (defun nl-webgl--stencil-value (gl index back)
   "Return slot INDEX of the front or BACK stencil state of GL."
