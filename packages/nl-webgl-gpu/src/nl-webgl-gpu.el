@@ -1424,6 +1424,9 @@ Return nil when the GPU cannot read it."
    :present (lambda (_gl out)
               (and (nl-webgl-gpu--usable c)
                    (nl-webgl-gpu--guard c (nl-webgl-gpu--present c out))))
+   :present-bytes (lambda (_gl)
+                    (and (nl-webgl-gpu--usable c)
+                         (nl-webgl-gpu--guard c (nl-webgl-gpu--present-bytes c))))
    :data c))
 
 (defun nl-webgl-gpu--data (gl)
@@ -1505,9 +1508,8 @@ afterwards, as `nl-webgl-present' does.  Return nil without a GPU."
                                (nl-webgl-gpu--store-dimage store) 0 0)))
              (nl-webgl-gpu--current-color c store place)
              (nl-webgl-gpu--flush c)
-             (prog1 (nl-webgl-gpu--reverse-rows
-                     (nelisp-gpu-draw-read (nl-webgl-gpu--store-image store) :argb t)
-                     h)
+             (prog1 (car (nelisp-gpu-draw-read-frame
+                          (nl-webgl-gpu--store-image store) :flip t))
                (nl-webgl-gpu--composited c store place)))))))
 
 (defun nl-webgl-gpu--composited (c store place)
@@ -1571,6 +1573,17 @@ Return nil when the newest picture is not on the GPU."
         (nl-webgl-gpu--composited
          c store (list image (nl-webgl-gpu--store-dimage store) 0 0))
         t))))
+
+(defun nl-webgl-gpu--present-bytes (c)
+  "What context C shows, as `nl-webgl-present-bytes' returns it.
+Return nil when the newest picture is not on the GPU."
+  (let ((store (nl-webgl-gpu--context-drawing c)))
+    (when (and store (not (eq (nl-webgl-gpu--store-color store) 'cpu)))
+      (nl-webgl-gpu--flush c)
+      (let ((image (nl-webgl-gpu--store-image store)))
+        (prog1 (nelisp-gpu-draw-read-frame image :flip t)
+          (nl-webgl-gpu--composited
+           c store (list image (nl-webgl-gpu--store-dimage store) 0 0)))))))
 
 (defun nl-webgl-gpu--new-context (gl)
   "Attach the GPU to the new context GL when `nl-webgl-gpu-auto-attach'."

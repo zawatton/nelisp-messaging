@@ -588,7 +588,7 @@ STRIDE is the number of data bytes per row."
                             (t 255)))))))
               (setq x (1+ x))))
           (setq y (1+ y)))
-        (nl-canvas--make-canvas :width w :height h :pixels pixels)))))
+        (nl-canvas--make-canvas :width w :height h :store pixels)))))
 
 (provide 'nl-canvas-png)
 ;;; nl-canvas-png.el ends here

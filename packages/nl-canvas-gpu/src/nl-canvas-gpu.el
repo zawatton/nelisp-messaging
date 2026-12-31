@@ -990,6 +990,7 @@ The canvases KEEP must stay on the GPU."
          :layer #'nl-canvas-gpu--layer
          :release #'nl-canvas-gpu--release
          :image-data #'nl-canvas-gpu--image-data
+         :bytes #'nl-canvas-gpu--ready-bytes
          :data state)))
 
 ;;;; Public functions
@@ -1084,6 +1085,18 @@ ordinary one."
       (nl-canvas-gpu--drop state)
       (setf (nl-canvas--canvas-backend canvas) nil)
       (nl-canvas-gpu-flush))))
+
+(defun nl-canvas-gpu--ready-bytes (canvas)
+  "(BYTES . OPAQUE) of CANVAS when its picture is on the GPU, else nil.
+BYTES are as `nl-canvas-gpu-pixels' returns them; the server says OPAQUE."
+  (let ((state (nl-canvas-gpu--state canvas)))
+    (and state (not (eq (nl-canvas-gpu--state-where state) 'cpu))
+         (progn
+           (nl-canvas-gpu-flush)
+           (nl-canvas-gpu--guard
+            (nelisp-gpu-server-read-frame
+             (nl-canvas-gpu--state-handle state) 0 (nl-canvas-gpu--size canvas)
+             (nl-canvas--canvas-width canvas)))))))
 
 (defun nl-canvas-gpu-pixels (canvas)
   "Return the pixels of CANVAS as a unibyte string of unmultiplied ARGB32.

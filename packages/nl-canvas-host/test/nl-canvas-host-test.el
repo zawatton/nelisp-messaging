@@ -533,3 +533,77 @@ and unpremultiplying at this alpha doubles that step."
 
 (provide 'nl-canvas-host-test)
 ;;; nl-canvas-host-test.el ends here
+
+(defvar nl-canvas-image-direct)
+(defvar nl-canvas-image-composed)
+(defvar nl-canvas-image-use-bytes)
+
+(defun nl-canvas-host-test--frames (attributes short)
+  "What a turning WebGL page with context ATTRIBUTES shows and reads.
+SHORT non-nil uses the ready bytes of the GPU."
+  (let* ((nl-canvas-host-gpu t)
+         (present (symbol-function 'nl-webgl-present-bytes))
+         (nl-canvas-image-use-bytes short)
+         (nl-canvas-image-data-type 'string)
+         results)
+    (cl-letf (((symbol-function 'nl-webgl-present-bytes)
+               (lambda (gl) (and short (funcall present gl)))))
+      (setq nl-canvas-host-test--log nil)
+      (let ((host (nl-canvas-host-open
+                   (concat "<canvas id=c width=17 height=9></canvas>
+<canvas id=d width=17 height=9></canvas><script>
+var c = document.getElementById('c'), d = document.getElementById('d');
+var gl = c.getContext('webgl', " attributes ");
+var two = d.getContext('2d'), n = 0;
+function frame() {
+  n++;
+  if (n == 3) { c.width = 23; c.height = 7; }
+  gl.disable(gl.SCISSOR_TEST);
+  gl.clearColor(0.2, 0.4, 0.1, 0.5); gl.clear(gl.COLOR_BUFFER_BIT);
+  gl.enable(gl.SCISSOR_TEST); gl.scissor(n, 2, 5, 3);
+  gl.clearColor(0.9, 0.1, 0.3, 1); gl.clear(gl.COLOR_BUFFER_BIT);
+  // The readers: a 2D canvas and a data URL, of this buffer and, in the
+  // timer, of what is left of it after it was shown.
+  if (n >= 3) { read(); setTimeout(read, 0); }
+  requestAnimationFrame(frame);
+}
+function read() {
+  two.drawImage(c, 0, 0);
+  console.log(c.toDataURL(), String(two.getImageData(0, 0, 17, 9).data));
+}
+requestAnimationFrame(frame);
+</script>"
+                   )
+                   :console (lambda (_level text)
+                              (push text nl-canvas-host-test--log))))
+            (image nil))
+        (dotimes (n 5)
+          (nl-canvas-host-frame host (* (1+ n) 17))
+          (let ((picture (plist-get (nl-canvas-host-canvas host "c") :picture)))
+            (if (and image (= n 1))
+                (nl-canvas-image-refresh image picture)
+              (setq image (nl-canvas-image picture)))
+            (push (copy-sequence (plist-get (cdr image) :data)) results)
+            (when (>= n 3)
+              (push (copy-sequence (nl-canvas--canvas-pixels picture))
+                    results))))
+        (push (nl-canvas-host-test--lines) results)
+        (should (car results))))
+    results))
+
+(ert-deftest nl-canvas-host-webgl-ready-bytes-change-nothing ()
+  (nl-canvas-host-test--gpu)
+  (require 'nl-canvas-image)
+  ;; Canvas images, also where Emacs itself has none.
+  (cl-letf (((symbol-function 'nl-canvas-image--canvas-p) (lambda () t))
+            ((symbol-function 'create-image)
+             (lambda (data type _data-p &rest props)
+               (append (list 'image :type type :data data) props))))
+    (dolist (attributes '("{}" "{alpha: false}" "{premultipliedAlpha: false}"
+                          "{preserveDrawingBuffer: true}"))
+      (let* ((direct (+ nl-canvas-image-direct nl-canvas-image-composed))
+             (short (nl-canvas-host-test--frames attributes t)))
+        (should (> (+ nl-canvas-image-direct nl-canvas-image-composed) direct))
+        (setq direct (+ nl-canvas-image-direct nl-canvas-image-composed))
+        (should (equal short (nl-canvas-host-test--frames attributes nil)))
+        (should (= (+ nl-canvas-image-direct nl-canvas-image-composed) direct))))))

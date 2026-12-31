@@ -18,7 +18,7 @@
 
 (defun nl-canvas-gpu-test--need ()
   (unless (and nl-canvas-gpu-test--present (nl-canvas-gpu-available-p))
-    (message "SKIPPED: %s needs a usable GPU" (ert-test-name (ert-running-test)))
+    (message "nl-canvas-gpu tests: skipped, needs a usable GPU")
     (ert-skip "no usable GPU")))
 
 (defun nl-canvas-gpu-test--worst (a b)
@@ -114,6 +114,35 @@
     (should (equal (nl-canvas-get-pixel c 1 1) '(0 0 255 255)))
     ;; A later canvas gets a new server.
     (should (nl-canvas-gpu-p (nl-canvas-gpu-create 4 4)))))
+
+(defvar nl-canvas-image-direct)
+(defvar nl-canvas-image-composed)
+(defvar nl-canvas-frame-unpacks)
+
+(ert-deftest nl-canvas-gpu-test-ready-bytes-image ()
+  (nl-canvas-gpu-test--need)
+  (require 'nl-canvas-image)
+  (dolist (background '("#204060" nil))
+    (let ((gpu (nl-canvas-gpu-create 21 9))
+          (cpu (nl-canvas-create 21 9)))
+      (should (nl-canvas-gpu-p gpu))
+      (dolist (c (list gpu cpu))
+        (when background
+          (nl-canvas-set-fill-style c background)
+          (nl-canvas-fill-rect c 0 0 21 9))
+        (nl-canvas-set-fill-style c "rgba(200,40,90,0.5)")
+        (nl-canvas-fill-rect c 3 2 11 5))
+      (let* ((direct nl-canvas-image-direct)
+             (composed nl-canvas-image-composed)
+             (unpacks nl-canvas-frame-unpacks)
+             (short (nl-canvas-image--ready-string gpu #x336699))
+             (long (make-string (* 4 21 9) 0)))
+        (should short)
+        (should (= nl-canvas-frame-unpacks unpacks))
+        (should (= (- nl-canvas-image-direct direct) (if background 1 0)))
+        (should (= (- nl-canvas-image-composed composed) (if background 0 1)))
+        (nl-canvas-image--convert-string cpu long #x336699 0 0 21 9)
+        (should (equal short long))))))
 
 (provide 'nl-canvas-gpu-test)
 ;;; nl-canvas-gpu-test.el ends here

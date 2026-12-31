@@ -31,6 +31,22 @@
 In nemacs a vector is converted natively, about 70 times faster than a string."
   :type '(choice (const vector) (const string)))
 
+(defcustom nl-canvas-view-ready-data-type
+  (if (boundp 'nelisp-version) 'vector 'string)
+  "Image data used for pictures whose bytes are ready, see `nl-canvas-image'.
+With `string' the frames of the GPU go to the image without a loop over the
+pixels.  nemacs converts vectors natively and strings slowly, so there the
+default is `vector'."
+  :type '(choice (const vector) (const string)))
+
+(defcustom nl-canvas-view-gc-threshold (* 64 1024 1024)
+  "`gc-cons-threshold' while a page is playing in a window, or nil.
+Every frame is a new string (2 MB at 800x600, 8 MB at 1920x1080), so the usual
+threshold collects garbage at each frame.  The value in force before comes back
+when no page plays: paused, stopped, not shown or killed.  A larger value of the
+user is never lowered.  Emacs may use about this much more memory meanwhile."
+  :type '(choice (const :tag "Leave it alone" nil) integer))
+
 (defcustom nl-canvas-view-load-time-limit 30
   "Seconds the scripts of a page may take while it loads."
   :type 'number)
@@ -127,6 +143,35 @@ At most one animation frame runs; a long gap is not made up."
       (nl-canvas-host-key (nl-canvas-view--state-host state)
                           'up (nth 0 r) (nth 1 r) (nth 2 r)))))
 
+(defvar nl-canvas-view--states nil
+  "The states of the pages which have a buffer.")
+
+(defvar nl-canvas-view--gc nil
+  "(BEFORE . SET) while `gc-cons-threshold' is raised, else nil.")
+
+(defun nl-canvas-view--playing-p (state)
+  (let ((buffer (nl-canvas-view--state-buffer state)))
+    (and (buffer-live-p buffer)
+         (nl-canvas-view--state-timer state)
+         (not (nl-canvas-view--state-paused state))
+         (not (nl-canvas-view--state-stopped state))
+         (funcall nl-canvas-view-visible-function buffer))))
+
+(defun nl-canvas-view--gc-update ()
+  "Raise `gc-cons-threshold' while a page plays, else put it back."
+  (if (and nl-canvas-view-gc-threshold
+           (cl-some #'nl-canvas-view--playing-p nl-canvas-view--states))
+      (unless nl-canvas-view--gc
+        (when (< gc-cons-threshold nl-canvas-view-gc-threshold)
+          (setq nl-canvas-view--gc
+                (cons gc-cons-threshold nl-canvas-view-gc-threshold)
+                gc-cons-threshold nl-canvas-view-gc-threshold)))
+    (when nl-canvas-view--gc
+      ;; A value which somebody else set meanwhile stays.
+      (when (= gc-cons-threshold (cdr nl-canvas-view--gc))
+        (setq gc-cons-threshold (car nl-canvas-view--gc)))
+      (setq nl-canvas-view--gc nil))))
+
 (defun nl-canvas-view--step (state now)
   "Do the work of one tick of STATE at the clock value NOW."
   (condition-case err
@@ -141,7 +186,8 @@ At most one animation frame runs; a long gap is not made up."
             (nl-canvas-view--fail state (nl-canvas-view--state-errored state))))
         (nl-canvas-view--render state))
     ((error quit)
-     (nl-canvas-view--fail state (error-message-string err)))))
+     (nl-canvas-view--fail state (error-message-string err))))
+  (nl-canvas-view--gc-update))
 
 (defun nl-canvas-view--schedule (state delay)
   "Run the next tick of STATE after DELAY seconds."
@@ -153,9 +199,13 @@ At most one animation frame runs; a long gap is not made up."
 (defun nl-canvas-view--tick (state)
   "Timer function of STATE."
   (let ((buffer (nl-canvas-view--state-buffer state)))
-    (when (buffer-live-p buffer)
+    (if (not (buffer-live-p buffer))
+        ;; Where killing a buffer runs no hook.
+        (progn (setq nl-canvas-view--states (delq state nl-canvas-view--states))
+               (nl-canvas-view--gc-update))
       (if (not (funcall nl-canvas-view-visible-function buffer))
           (progn (setf (nl-canvas-view--state-last state) nil)
+                 (nl-canvas-view--gc-update)
                  (nl-canvas-view--schedule state 0.25))
         (let ((start (float-time)))
           (nl-canvas-view--step state start)
@@ -170,7 +220,9 @@ At most one animation frame runs; a long gap is not made up."
       (when (nl-canvas-view--state-timer state)
         (cancel-timer (nl-canvas-view--state-timer state)))
       (setf (nl-canvas-view--state-timer state) nil
-            (nl-canvas-view--state-buffer state) nil))))
+            (nl-canvas-view--state-buffer state) nil)
+      (setq nl-canvas-view--states (delq state nl-canvas-view--states))
+      (nl-canvas-view--gc-update))))
 
 ;;;; Display
 
@@ -181,7 +233,14 @@ At most one animation frame runs; a long gap is not made up."
     (when (and shown (plist-get shown :changed) (buffer-live-p buffer))
       (let* ((picture (plist-get shown :picture))
              (image (nl-canvas-view--state-image state))
+             (data-type (if (nl-canvas--ready-p picture)
+                            nl-canvas-view-ready-data-type
+                          nl-canvas-view-data-type))
              (same (and image (eq picture (nl-canvas-view--state-picture state))
+                        ;; A string takes either kind of picture.
+                        (or (eq data-type 'vector)
+                            (stringp (plist-get (cdr image) :data))
+                            (not (eq (plist-get (cdr image) :type) 'canvas)))
                         (eql (plist-get (cdr image) :data-width)
                              (plist-get shown :width))
                         (eql (plist-get (cdr image) :data-height)
@@ -189,7 +248,7 @@ At most one animation frame runs; a long gap is not made up."
         (cl-incf (nl-canvas-view--state-frames state))
         (if same
             (apply #'nl-canvas-image-refresh image picture (plist-get shown :rect))
-          (let ((nl-canvas-image-data-type nl-canvas-view-data-type))
+          (let ((nl-canvas-image-data-type data-type))
             (setq image (nl-canvas-image picture :scale nl-canvas-view-scale
                                          :pointer 'arrow)))
           (setf (nl-canvas-view--state-image state) image
@@ -348,6 +407,7 @@ nemacs makes no double click events, so they are timed here."
     (when state
       (setf (nl-canvas-view--state-paused state)
             (not (nl-canvas-view--state-paused state)))
+      (nl-canvas-view--gc-update)
       (message "nl-canvas-view: %s"
                (if (nl-canvas-view--state-paused state) "paused" "running")))))
 
@@ -436,6 +496,8 @@ nemacs makes no double click events, so they are timed here."
         (erase-buffer)
         (insert "The page has no canvas.\n")))
     (nl-canvas-view--schedule state (/ 1.0 nl-canvas-view-fps))
+    (push state nl-canvas-view--states)
+    (nl-canvas-view--gc-update)
     state))
 
 (defun nl-canvas-view--open (source name options)
