@@ -167,5 +167,14 @@ gl.texImage2D(gl.TEXTURE_2D, 0, gl.DEPTH_COMPONENT, 1, 1, 0, gl.DEPTH_COMPONENT,
 out += ' ' + gl.getError();" "out")
                  "1280 1281")))
 
+(ert-deftest nl-webgl-js-test-classes ()
+  ;; As libraries tell WebGL objects apart.
+  (should (equal (nwj-run "var gl = canvas.getContext('webgl');
+var t = gl.createTexture();
+var out = [Object.prototype.toString.call(t), t instanceof WebGLTexture,
+  Object.prototype.toString.call(gl), gl instanceof WebGLRenderingContext,
+  WebGLRenderingContext.TRIANGLES].join(' ');" "out")
+                 "[object WebGLTexture] true [object WebGLRenderingContext] true 4")))
+
 (provide 'nl-webgl-js-test)
 ;;; nl-webgl-js-test.el ends here

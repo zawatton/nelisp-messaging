@@ -156,6 +156,14 @@ The programs of =test/apps= (26, in the manner of tutorials) run unchanged in Ch
 =instances-by-loop.js= in 2 pixels, =canvas2d-texture.js= in 76 pixels on edges inside its 2D canvas,
 =shadow-map.js= antialiased in 2.  Each program also runs antialiased.
 
+* Public libraries
+
+The programs of =test/lib-apps= use gl-matrix 3.4.3 and TWGL 5.5.4 (both MIT), which
+=test/fetch-libs.sh= downloads by version and SHA-256; they are not kept here.  They run unchanged and give
+Chromium's pictures, but for one antialiased pixel in two of them.  Run with
+=NL_LIBS=DIRECTORY tools/webgl-compare.sh=.  regl does not run: it builds its draw functions with the
+=Function= constructor, which nl-js does not have.
+
 * Antialiasing
 
 =:antialias= gives 4x multisampling at the standard sample positions: coverage, depth and stencil per

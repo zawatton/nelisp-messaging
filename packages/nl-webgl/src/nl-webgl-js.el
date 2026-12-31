@@ -450,7 +450,9 @@ LISP is the function to call when it is not the one NAME gives."
       (setq plist (cons :antialias (cons t plist))))
     (let ((gl (nl-webgl-create-context (nl-webgl-js--canvas-width canvas)
                                        (nl-webgl-js--canvas-height canvas) plist))
-          (context (nl-js--new-object)))
+          (context (nl-js--make (cdr (assoc "WebGLRenderingContext"
+                                            (nl-webgl-js--canvas-prototypes canvas)))
+                                'Object)))
       (setf (nl-webgl-js--canvas-gl canvas) gl
             (nl-webgl-js--canvas-context canvas) context)
       (nl-webgl-js--constants context)
@@ -483,18 +485,20 @@ LISP is the function to call when it is not the one NAME gives."
 (defun nl-webgl-js--realm-setup (canvas)
   "Give the realm of CANVAS the WebGL classes and constants."
   (let* ((realm (nl-webgl-js--canvas-realm canvas))
-         (classes (mapcar (lambda (class)
-                            (cons class (nl-js-define-class realm class)))
-                          nl-webgl-js--classes)))
+         (names (cons "WebGLRenderingContext" nl-webgl-js--classes))
+         (classes (mapcar (lambda (name) (cons name (nl-js-define-class realm name)))
+                          names)))
+    ;; Libraries tell the objects apart by their class tags.
+    (nl-js-run realm (format "[%s].forEach(function (c) {
+  Object.defineProperty(c.prototype, Symbol.toStringTag, { value: c.name, configurable: true });
+});" (mapconcat #'identity names ",")))
     (nl-js--call-in
      realm
      (lambda ()
+       (nl-webgl-js--constants (cdr (car classes)))
        (setf (nl-webgl-js--canvas-prototypes canvas)
              (mapcar (lambda (c) (cons (car c) (nl-js--get (cdr c) "prototype")))
-                     classes))
-       (let ((global (nl-js--new-object)))
-         (nl-webgl-js--constants global)
-         (set (nl-js--global-cell "WebGLRenderingContext") global))))))
+                     classes))))))
 
 (defun nl-webgl-js-canvas (realm name &optional width height)
   "Define in REALM the global canvas NAME of WIDTH by HEIGHT (300 by 150).

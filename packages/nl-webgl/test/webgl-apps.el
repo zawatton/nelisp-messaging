@@ -27,6 +27,8 @@ var __out = Array.prototype.join.call(__px, \",\");")
     ;; Edges inside a 2D canvas, which nl-canvas antialiases its own way.
     ("canvas2d-texture.js" 76 3)
     ("canvas2d-texture.js.aa" 76 3)
+    ("gl-matrix-cube.js.aa" 1 3)        ; 1 pixel on an edge of the cube
+    ("twgl-primitives.js.aa" 1 3)       ; 1 pixel on an edge
     ("shadow-map.js.aa" 2 3)            ; 2 pixels on an edge of the box
     ("instances-by-loop.js" 2 3)        ; 2 pixels on edges of rotated squares
     ("instances-by-loop.js.aa" 2 3))
@@ -36,10 +38,12 @@ var __out = Array.prototype.join.call(__px, \",\");")
   "Return the text of FILE."
   (with-temp-buffer (insert-file-contents file) (buffer-string)))
 
-(defun nla-run (source size)
-  "Run SOURCE with a canvas of SIZE and return the channel values it read."
+(defun nla-run (source size &optional library)
+  "Run SOURCE with a canvas of SIZE and return the channel values it read.
+LIBRARY is a file run before it."
   (let ((realm (nl-webgl-js-install (nl-js-make-realm))))
     (nl-js-dom-add-element realm "c" "canvas" size size)
+    (when library (nl-js-run realm (nla-file library)))
     (nl-js-run realm source)
     (nl-js-run-timers realm 1000)
     (nl-js-run realm nla-read)
@@ -58,13 +62,15 @@ var __out = Array.prototype.join.call(__px, \",\");")
         (setq count (+ count bad))))
     (cons count largest)))
 
-(defun nla-main (apps browser size &optional only)
+(defun nla-main (apps browser size &optional only libs shared)
   "Compare the programs of the directory APPS with the pictures in BROWSER.
 SIZE is the width and height of the canvas; ONLY limits the run to one file.
-Every program runs twice, the second time antialiased."
+Every program runs twice, the second time antialiased.  With LIBS a program
+names a library file there on its first line; SHARED is the directory of
+common.js when it is not APPS."
   (setq nl-webgl-subpixel-bits 4        ; as SwiftShader
         nl-webgl-mirror-sample-depth t)
-  (let ((common (nla-file (expand-file-name "common.js" apps)))
+  (let ((common (nla-file (expand-file-name "common.js" (or shared apps))))
         (failures 0)
         (count 0))
     (dolist (file (directory-files apps nil "\\.js\\'"))
@@ -74,13 +80,16 @@ Every program runs twice, the second time antialiased."
           (let* ((name (concat file suffix))
                  (allowance (assoc name nla-allowances))
                  (source (concat common (nla-file (expand-file-name file apps))))
+                 (text (nla-file (expand-file-name file apps)))
+                 (library (and libs (string-match "\\`// lib: \\([^ \n]+\\)" text)
+                               (expand-file-name (match-string 1 text) libs)))
                  (result
                   (condition-case err
                       (nla-compare
                        (nla-run (if (equal suffix "")
                                     source
                                   (string-replace "antialias: false" "antialias: true" source))
-                                size)
+                                size library)
                        (mapcar #'string-to-number
                                (split-string
                                 (nla-file (expand-file-name (concat name ".pixels") browser)) ","))
