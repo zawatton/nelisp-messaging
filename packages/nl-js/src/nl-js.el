@@ -12,6 +12,7 @@
 ;;; Code:
 
 (require 'nl-js-gen)
+(require 'nl-js-flat)
 (require 'nl-js-lib)
 (require 'nl-js-lib2)
 (require 'nl-js-lib3)
@@ -23,7 +24,13 @@
 (require 'nl-js-reflect)
 
 (defvar nl-js-byte-compile t
-  "Byte-compile generated code and, on first use, the runtime.")
+  "Byte-compile generated code.")
+
+(defvar nl-js-compile-engine (not (boundp 'nelisp-version))
+  "Byte-compile the engine itself when the first realm is made.
+Needs `nl-js-byte-compile'.  Engine files loaded compiled are left alone.
+On NeLisp this takes about 15 seconds and makes long programs up to three
+times as fast, so it is off there.")
 
 (defconst nl-js--realm-vars
   '(nl-js--object-proto nl-js--function-proto nl-js--array-proto nl-js--string-proto
@@ -77,7 +84,7 @@ A plain NeLisp has `byte-compile' as an autoload with no library behind it."
 
 (defun nl-js--compile-runtime ()
   "Byte-compile the functions of the engine that were loaded from source."
-  (when (and (not nl-js--runtime-compiled) (nl-js--compiler-p))
+  (when (and nl-js-compile-engine (not nl-js--runtime-compiled) (nl-js--compiler-p))
     (setq nl-js--runtime-compiled t)
     (let ((byte-compile-warnings nil)
           names)
@@ -185,7 +192,7 @@ An uncaught exception signals `nl-js-uncaught' with (DESCRIPTION VALUE)."
               ;; The host may call from dynamically bound code.
               (lexical-binding t))
           (byte-compile form))
-      (eval form t))))
+      (eval (nl-js--plain-form form) t))))
 
 (defun nl-js-run (realm source)
   "Run SOURCE, a script, in REALM; return the value of its last expression."
