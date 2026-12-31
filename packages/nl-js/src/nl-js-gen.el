@@ -735,7 +735,9 @@ SETTER is a function from a value form to a form."
 (defun nl-js--try (block param handler finalizer)
   (let ((body (nl-js--stmt block)))
     (when handler
-      (let ((err (make-symbol "err")))
+      ;; Interned on purpose: a plain NeLisp does not bind an uninterned
+      ;; `condition-case' variable in interpreted code.
+      (let ((err 'nl-js--caught))
         (setq body
               `(condition-case ,err ,body
                  ((nl-js-error error)
@@ -1207,7 +1209,7 @@ the (LOOP-BODY . CONTINUE-BODY) forms."
          (let ((resume `(lambda () (setq ,tmp (nl-js--gen-received ,gs)) (funcall ,k)))
                (value (if arg (nl-js--expr arg) :undefined)))
            (if delegate
-               `(nl-js--gen-delegate ,gs (nl-js--iterator ,value)
+               `(nl-js--gen-delegate ,gs ,value ,(and (nl-js--fnc-async nl-js--fnc) t)
                                      (lambda (v) (setq ,tmp v) (funcall ,k)))
              `(nl-js--gen-yield ,gs ,value ,resume ,await))))
         (`(expr ,e) `(progn ,(nl-js--expr e) (funcall ,k)))

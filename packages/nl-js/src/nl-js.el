@@ -70,9 +70,14 @@
 (defvar byte-boolean-vars nil)
 (defvar byte-compile-warnings)
 
+(defun nl-js--compiler-p ()
+  "Non-nil when compiling is wanted and there is a byte compiler.
+A plain NeLisp has `byte-compile' as an autoload with no library behind it."
+  (and nl-js-byte-compile (fboundp 'byte-compile) (require 'bytecomp nil t)))
+
 (defun nl-js--compile-runtime ()
   "Byte-compile the functions of the engine that were loaded from source."
-  (when (and nl-js-byte-compile (not nl-js--runtime-compiled) (fboundp 'byte-compile))
+  (when (and (not nl-js--runtime-compiled) (nl-js--compiler-p))
     (setq nl-js--runtime-compiled t)
     (let ((byte-compile-warnings nil)
           names)
@@ -175,7 +180,7 @@ An uncaught exception signals `nl-js-uncaught' with (DESCRIPTION VALUE)."
 
 (defun nl-js--compile (tree &optional module)
   (let ((form (nl-js--compile-program (nl-js--early tree) module)))
-    (if (and nl-js-byte-compile (fboundp 'byte-compile))
+    (if (nl-js--compiler-p)
         (let ((byte-compile-warnings nil)
               ;; The host may call from dynamically bound code.
               (lexical-binding t))

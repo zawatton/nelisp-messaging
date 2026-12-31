@@ -57,14 +57,69 @@
           ((car entry) (aset gs 0 (lambda () (funcall (car entry) value))))
           (t (aset gs 0 (lambda () (funcall (cdr entry) (lambda () (nl-js--gen-raise gs value)))))))))
 
-(defun nl-js--gen-delegate (gs iterator done)
-  "yield* over ITERATOR, then call DONE with its value."
-  (let ((step nil))
-    (setq step (lambda ()
-                 (let ((v (funcall (car iterator))))
-                   (if (eq v nl-js--done) (funcall done :undefined)
-                     (nl-js--gen-yield gs v (lambda () (nl-js--gen-received gs) (aset gs 0 step)) nil)))))
-    (funcall step)))
+(defun nl-js--gen-delegate (gs value async done)
+  "yield* over VALUE, then call DONE with the value the inner iterator returns.
+ASYNC says the delegating generator is asynchronous."
+  (let* ((method (and async (not (memq value '(:undefined :null)))
+                      (nl-js--get value nl-js--sym-async-iterator)))
+         (from-sync (and async (not (nl-js--functionp method))))
+         (plain (and (nl-js--array-iterable-p value) (or (not async) from-sync)))
+         (it nil) (next nil) (step nil) (handle nil) (suspend nil) (await nil))
+    (if plain
+        (setq next (car (nl-js--iterator value)))
+      (when (or (not async) from-sync)
+        (setq method (and (not (memq value '(:undefined :null)))
+                          (nl-js--get value nl-js--sym-iterator))))
+      (unless (nl-js--functionp method) (nl-js--type-error "value is not iterable"))
+      (setq it (funcall (nl-js--fnof method) value))
+      (unless (nl-js--objectp it) (nl-js--type-error "iterator is not an object"))
+      (setq next (nl-js--get it "next")))
+    ;; Suspend for an await inside the delegation, then call K with the value.
+    (setq await (lambda (v k)
+                  (nl-js--gen-yield gs v (lambda () (funcall k (nl-js--gen-received gs))) t)))
+    (setq suspend (lambda (v)
+                    (nl-js--gen-yield
+                     gs v
+                     (lambda ()
+                       (let ((mode (aref gs 2)) (sent (aref gs 1)))
+                         (aset gs 2 'next)
+                         (funcall step mode sent)))
+                     nil)))
+    (setq handle
+          (lambda (mode r)
+            (unless (nl-js--objectp r) (nl-js--type-error "iterator result is not an object"))
+            (let ((finished (nl-js--truthy (nl-js--get r "done")))
+                  (v (nl-js--get r "value")))
+              (let ((go (lambda (v)
+                          (cond ((not finished) (funcall suspend v))
+                                ((eq mode 'return) (nl-js--gen-return gs v))
+                                (t (funcall done v))))))
+                (if from-sync (funcall await v go) (funcall go v))))))
+    (setq step
+          (lambda (mode sent)
+            (cond
+             (plain
+              (cond ((eq mode 'return) (nl-js--gen-return gs sent))
+                    ((eq mode 'throw) (nl-js--type-error "iterator has no throw method"))
+                    (t (let ((v (funcall next)))
+                         (cond ((eq v nl-js--done) (funcall done :undefined))
+                               (from-sync (funcall await v suspend))
+                               (t (funcall suspend v)))))))
+             (t
+              (let ((fn (cond ((eq mode 'next) next)
+                              ((eq mode 'throw) (nl-js--get it "throw"))
+                              (t (nl-js--get it "return")))))
+                (cond
+                 ((nl-js--functionp fn)
+                  (let ((r (funcall (nl-js--fnof fn) it sent)))
+                    (if (and async (not from-sync))
+                        (funcall await r (lambda (r) (funcall handle mode r)))
+                      (funcall handle mode r))))
+                 ((eq mode 'return) (nl-js--gen-return gs sent))
+                 (t (let ((ret (nl-js--get it "return")))
+                      (when (nl-js--functionp ret) (funcall (nl-js--fnof ret) it))
+                      (nl-js--type-error "iterator has no throw method")))))))))
+    (funcall step 'next :undefined)))
 
 (defun nl-js--gen-run (gs mode value)
   "Resume GS until it yields or finishes."
@@ -259,6 +314,12 @@
                 ((aref gs 6)
                  (nl-js--reaction (nl-js--resolved (aref gs 5))
                                   (lambda (state v) (nl-js--agen-step d (if (eq state 'fulfilled) 'next 'throw) v r))))
+                ((and (nl-js--objectp (aref gs 5)) (nl-js--functionp (nl-js--get (aref gs 5) "then")))
+                 ;; `yield' in an async generator awaits its operand.
+                 (nl-js--reaction (nl-js--resolved (aref gs 5))
+                                  (lambda (state v)
+                                    (if (eq state 'fulfilled) (nl-js--agen-settle d r 'yield v)
+                                      (nl-js--agen-step d 'throw v r)))))
                 (t (nl-js--agen-settle d r 'yield (aref gs 5)))))
       ((nl-js-error error) (aset gs 8 t) (nl-js--agen-settle d r 'throw (nl-js--exception err))))))
 

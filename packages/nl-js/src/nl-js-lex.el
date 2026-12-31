@@ -42,14 +42,46 @@
   (let ((i (+ nl-js--pos (or offset 0))))
     (if (< i (length nl-js--src)) (aref nl-js--src i) 0)))
 
+(defconst nl-js--letter-ranges
+  [#xaa #xaa #xb5 #xb5 #xba #xba #x2b0 #x2c1 #x370 #x3ff #x400 #x52f
+   #x5d0 #x5ea #x620 #x64a #x671 #x6d3 #x904 #x939 #x958 #x961
+   #xe01 #xe30 #x3041 #x3096 #x309d #x309f #x30a1 #x30fa #x30fc #x30ff
+   #x3400 #x4dbf #x4e00 #x9fff #xac00 #xd7a3 #xff66 #xff9d]
+  "Pairs of letters without case, used where Unicode properties are missing.")
+
+(defconst nl-js--mark-ranges
+  [#x300 #x36f #x64b #x669 #x93a #x94f #x962 #x963 #x966 #x96f #xe31 #xe3a
+   #xe47 #xe4e #xe50 #xe59 #x3099 #x309a #xff10 #xff19]
+  "Pairs of marks and digits, used where Unicode properties are missing.")
+
+(defun nl-js--in-ranges-p (c ranges)
+  (let ((i 0) (found nil))
+    (while (and (not found) (< i (length ranges)))
+      (when (and (>= c (aref ranges i)) (<= c (aref ranges (1+ i))))
+        (setq found t))
+      (setq i (+ i 2)))
+    found))
+
+(defun nl-js--category (c)
+  "The general category of C, approximated on a plain NeLisp."
+  (cond ((fboundp 'get-char-code-property)
+         (get-char-code-property c 'general-category))
+        ((nl-js--in-ranges-p c nl-js--letter-ranges) 'Lo)
+        ((nl-js--in-ranges-p c nl-js--mark-ranges) 'Mn)
+        ((/= (upcase c) (downcase c)) 'Ll)
+        (t 'So)))
+
 (defun nl-js--id-start-p (c)
   (or (and (>= c ?a) (<= c ?z)) (and (>= c ?A) (<= c ?Z)) (eq c ?$) (eq c ?_)
       (and (> c 127) (not (memq c '(#x2028 #x2029 #xa0 #xfeff)))
-           (memq (get-char-code-property c 'general-category) '(Lu Ll Lt Lm Lo Nl)))))
+           (or (memq (nl-js--category c) '(Lu Ll Lt Lm Lo Nl))
+               ;; Other_ID_Start.
+               (memq c '(#x1885 #x1886 #x2118 #x212e #x309b #x309c))))))
 
 (defun nl-js--id-part-p (c)
-  (or (nl-js--id-start-p c) (and (>= c ?0) (<= c ?9)) (memq c '(#x200c #x200d))
-      (and (> c 127) (memq (get-char-code-property c 'general-category) '(Mn Mc Nd Pc)))))
+  (or (nl-js--id-start-p c) (and (>= c ?0) (<= c ?9)) (memq c '(#x200c #x200d #xb7 #x387 #x19da))
+      (and (>= c #x1369) (<= c #x1371))
+      (and (> c 127) (memq (nl-js--category c) '(Mn Mc Nd Pc)))))
 
 (defun nl-js--skip ()
   "Skip blanks and comments; return non-nil if a line break was crossed."

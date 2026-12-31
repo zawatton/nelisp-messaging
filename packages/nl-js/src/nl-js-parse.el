@@ -500,7 +500,10 @@
          (unless nl-js--module (nl-js--syntax-error "Cannot use 'import.meta' outside a module"))
          (nl-js--advance) (nl-js--advance) (nl-js--advance)
          (list 'lisp '(nl-js--import-meta)))
-        (t (nl-js--advance) (list 'id (nl-js--check-binding v) (aref tok 2)))))
+        (t (nl-js--advance)
+          ;; Strict code may read `eval' and `arguments', not bind them.
+          (unless (member v '("eval" "arguments")) (nl-js--check-binding v))
+          (list 'id v (aref tok 2)))))
       ('punct
        (nl-js--advance)
        (pcase v
