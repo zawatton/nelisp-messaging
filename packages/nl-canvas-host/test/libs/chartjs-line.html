@@ -1,0 +1,17 @@
+<!DOCTYPE html>
+<!-- plan {"times":[200,500,1400,1900],"events":[[1500,"mousemove",170,100]],"tol":"text"} -->
+<html><body style="margin:0">
+<canvas id="c" width="320" height="240"></canvas>
+<script src="lib/chart.js.js"></script>
+<script>
+Chart.defaults.font.family = 'NL';
+const ctx = document.getElementById('c');
+
+new Chart(ctx, { type: 'line',
+  data: { labels: ['a', 'b', 'c', 'd', 'e'], datasets: [
+    { label: 'up', data: [2, 5, 4, 8, 9], borderColor: '#36a2eb', tension: 0.3, fill: true, backgroundColor: 'rgba(54,162,235,0.2)' },
+    { label: 'down', data: [8, 6, 7, 3, 1], borderColor: '#ff6384', pointStyle: 'rectRot', pointRadius: 5 }] },
+  options: { responsive: false, animation: { duration: 1000, easing: 'linear' },
+             interaction: { mode: 'index', intersect: false } } });
+</script>
+</body></html>

@@ -52,6 +52,10 @@ the page's directory.  Dynamic =import()= and import maps are missing.
   compiled (=tools/js-compile.sh=, once per runtime); without that they take
   two to three times as long.  Phaser 3 runs out of the step or time limit while it loads.
 
+=fetch= reads =data:= addresses and the files beside the page, nothing else.
+The document keeps only canvases, images and elements with an id, each inside
+the nearest such element around it; other markup is left out.
+
 * Missing
 CSS layout, HTML other than what canvas pages use, audio, video, network,
 workers, WebGL 2.

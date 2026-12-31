@@ -159,7 +159,9 @@ SKEW is added to every expected value."
     ("int f(int k) { if (k > 0) { for (int i = 0; i < 9; i++) { if (i == k) return i * 2; } } return -1; }" "gl_FragColor = vec4(f(0), f(3), f(20), f(f(1)));"
              [-1.0 6.0 -1.0 4.0] nil)
     ("" "float a[30]; for (int i = 0; i < 30; i++) a[i] = float(i); float s = 0.0; for (int i = 29; i >= 0; i--) s += a[i]; vec4 w[2]; w[1] = vec4(1); w[1][int(a[2])] = 7.0; gl_FragColor = vec4(s, w[1].zyx);"
-             [435.0 7.0 1.0 1.0] nil))
+             [435.0 7.0 1.0 1.0] nil)
+    ("float twice(const in float x, const in highp float y) { return x * 2.0 + y; }" "gl_FragColor = vec4(twice(2.0, 1.0), twice(1.0, 0.0), 0, 1);"
+             [5.0 2.0 0.0 1.0] nil))
   "Cases (DECLARATIONS BODY EXPECTED-COLOR UNIFORMS).")
 
 (ert-deftest nl-glsl-semantics ()

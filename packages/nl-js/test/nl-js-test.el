@@ -206,5 +206,12 @@ console.log(JSON.stringify(out))")
     (let ((nl-js--max-compiled-conses 0))
       (should (equal (nl-js-test--output source) expected)))))
 
+;; The expected line is what node prints.
+(nl-js-test--deftest nl-js-symbol-keys-of-the-global-object
+  "const s=Symbol('k'); Object.defineProperty(globalThis,Symbol.toStringTag,{value:'Window',configurable:true});
+   globalThis[s]=5; console.log({}.toString.call(globalThis), globalThis[s], Object.getOwnPropertySymbols(globalThis).includes(s), delete globalThis[s], globalThis[s])"
+  "[object Window] 5 true true undefined")
+
 (provide 'nl-js-test)
+
 ;;; nl-js-test.el ends here
