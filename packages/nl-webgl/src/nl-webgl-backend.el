@@ -17,6 +17,8 @@
 
 (require 'cl-lib)
 (require 'nl-webgl-core)
+(declare-function nl-webgl2--link-floats "nl-webgl2")
+(declare-function nl-webgl2--state-read-framebuffer "nl-webgl2")
 (require 'nl-webgl-texture)
 (require 'nl-webgl-program)
 
@@ -57,6 +59,12 @@
 
 (defun nl-webgl--sync-target (gl write)
   "Bring the current target of GL up to date; WRITE if it will change."
+  ;; WebGL 2 may read from another framebuffer than it draws into: take
+  ;; everything back then.
+  (when (and (not write) (nl-webgl--context-es3 gl)
+             (not (eq (nl-webgl2--state-read-framebuffer (nl-webgl--context-es3 gl))
+                      (nl-webgl--context-framebuffer gl))))
+    (nl-webgl--sync gl 'drawing-buffer t))
   (dolist (object (nl-webgl--target-objects gl))
     (nl-webgl--sync gl object write)))
 
@@ -161,6 +169,17 @@
                   out)))))
     (nreverse out)))
 
+(defun nl-webgl--backend-values (program)
+  "Return the uniform floats of PROGRAM in the layout of its IR."
+  (let ((values (nl-webgl--program-values program))
+        (data (nl-webgl--program-es3 program)))
+    (if (not data) values
+      ;; A 3.00 program has the uniform blocks and unsigned types in a vector
+      ;; of its own, which `prepare' fills.
+      (when (nl-webgl--program-prepare program)
+        (funcall (nl-webgl--program-prepare program) values))
+      (nl-webgl2--link-floats data))))
+
 (defun nl-webgl--backend-draws (gl program mode indices first count max-index instances)
   "Offer the checked draw call to the back end of GL; non-nil if it drew.
 When it did not, bring up to date what the CPU is about to use."
@@ -174,7 +193,7 @@ When it did not, bring up to date what the CPU is about to use."
                :indices indices :max-index max-index
                :program program :ir (nl-webgl--program-ir program)
                :attributes (nl-webgl--attributes gl program)
-               :uniforms (let ((v (vconcat (nl-webgl--program-values program))))
+               :uniforms (let ((v (vconcat (nl-webgl--backend-values program))))
                            (dotimes (i (length v)) (aset v i (float (aref v i))))
                            v)
                :textures (nl-webgl--sampled gl program)

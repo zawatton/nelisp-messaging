@@ -603,9 +603,15 @@ POINT is `color', `depth', `stencil' or `both'."
             (nl-webgl--clear-target gl (if first mask color)))
           (setq first nil))))))
 
+(defun nl-webgl2--cpu-takes (gl)
+  "Before the CPU reads or writes pixels of GL, take them back from a back end."
+  (when (nl-webgl--context-backend gl)
+    (nl-webgl--sync gl 'drawing-buffer t)))
+
 (defun nl-webgl2--clear-buffer (gl buffer drawbuffer values kind)
   "Do `clear-buffer-*v': clear BUFFER number DRAWBUFFER to VALUES of KIND."
   (nl-webgl2--state gl)
+  (nl-webgl2--cpu-takes gl)
   (setq drawbuffer (nl-webgl--int drawbuffer))
   (let ((v (and values (nl-webgl--vector values 1)))
         (saved-color (copy-sequence (nl-webgl--context-clear-color gl)))
@@ -736,6 +742,7 @@ POINT is `color', `depth', `stencil' or `both'."
 (defun nl-webgl2-blit-framebuffer (gl sx0 sy0 sx1 sy1 dx0 dy0 dx1 dy1 mask filter)
   "Copy a rectangle of the read framebuffer into the draw framebuffer."
   (nl-webgl2--state gl)
+  (nl-webgl2--cpu-takes gl)
   (setq sx0 (nl-webgl--int sx0) sy0 (nl-webgl--int sy0)
         sx1 (nl-webgl--int sx1) sy1 (nl-webgl--int sy1)
         dx0 (nl-webgl--int dx0) dy0 (nl-webgl--int dy0)

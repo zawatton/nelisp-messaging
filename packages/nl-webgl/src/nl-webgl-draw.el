@@ -457,7 +457,6 @@ Points and lines keep the whole of BOUNDS."
          (plan (nl-webgl--fetch-plan gl program max-index input)))
     (unless (or (eq plan 'error)
                 (and (nl-webgl--context-backend gl)
-                     (not (nl-webgl--context-es3 gl))
                      (nl-webgl--backend-draws gl program mode indices first count
                                               max-index instances)))
       (dotimes (instance (or instances 1))

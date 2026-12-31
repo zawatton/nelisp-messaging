@@ -276,7 +276,7 @@ function compare(a, b, edge) {
     if (!ok) failed++;
     console.log(`${name.padEnd(12)} ${ok ? 'ok  ' : 'FAIL'}${line}`);
   }
-  if (process.env.NL_GPU === '1') for (const l of log.split('\n').filter(l => l.startsWith('2d '))) console.log(l.slice(0, 160));
+  if (process.env.NL_GPU === '1') for (const l of log.split('\n').filter(l => l.startsWith('2d ') || l.startsWith('webgl '))) console.log(l.slice(0, 600));
   for (const l of log.split('\n').filter(l => /^(ERR|warn)/.test(l)).slice(0, 8)) console.log(l.slice(0, 200));
   console.log(`canvas-host-compare.sh: ${impl} ${jobs.length} programs, ${shots} frames, ${failed} failed`);
   if (!process.env.NL_LOOK) fs.rmSync(tmp, { recursive: true, force: true });

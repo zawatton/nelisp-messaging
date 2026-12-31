@@ -149,3 +149,7 @@ shader writes colour, depth and stencil of every sample to a buffer, and a
 full-screen draw per sample, depth and stencil bit puts them back.  The float
 conversion of 24-bit depth does not round trip on all hardware, so only depths
 the CPU changed are written.
+
+A WebGL 2 context is offered to the same back end (see the package README for what it takes).  Its CPU paths
+write textures and renderbuffers in ways that are not all reported, so there a write to Lisp pixels, a fallback,
+or a read of another framebuffer than the one drawn into reads every GPU image back.

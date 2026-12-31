@@ -57,26 +57,24 @@ packages=$(dirname "$pkg")
       -L "$packages/nl-canvas/src" -L "$packages/nl-image/src" $gpu -l "$pkg/test/webgl-apps.el" \
       --eval "(nla-main \"$pkg/test/apps\" \"$tmp/apps\" 64)" ) || status=1
 
-# The programs of test/apps2 use WebGL 2, which only the CPU rasterizer draws.
+# The programs of test/apps2 use WebGL 2.
 # A second run with red and blue exchanged must fail.
-if [ "${NL_GPU:-}" != 1 ]; then
-    mkdir -p "$tmp/apps2"
-    "$node" "$pkg/test/webgl-apps.js" "$pkg/test/apps2" "$tmp/apps2" 64 || exit 1
-    render2() { # TAMPER
-        ( ulimit -v 8388608
-          NL_TAMPER=$1 "$lisp" -Q --batch -L "$pkg/src" -L "$packages/nl-glsl/src" \
-              -L "$packages/nl-js/src" -L "$packages/nl-jsregexp/src" \
-              -L "$packages/nl-canvas/src" -L "$packages/nl-image/src" \
-              -l "$pkg/test/webgl-apps.el" \
-              --eval "(nla-main \"$pkg/test/apps2\" \"$tmp/apps2\" 64)" )
-    }
-    render2 0 || status=1
-    if render2 channel >"$tmp/tampered2.log"; then
-        echo "FAIL negative control: a tampered WebGL 2 rendering passed"
-        status=1
-    else
-        echo "ok   negative control: tampered WebGL 2 rendering fails ($(tail -n 1 "$tmp/tampered2.log"))"
-    fi
+mkdir -p "$tmp/apps2"
+"$node" "$pkg/test/webgl-apps.js" "$pkg/test/apps2" "$tmp/apps2" 64 || exit 1
+render2() { # TAMPER
+    ( ulimit -v 8388608
+      NL_TAMPER=$1 "$lisp" -Q --batch -L "$pkg/src" -L "$packages/nl-glsl/src" \
+          -L "$packages/nl-js/src" -L "$packages/nl-jsregexp/src" \
+          -L "$packages/nl-canvas/src" -L "$packages/nl-image/src" $gpu \
+          -l "$pkg/test/webgl-apps.el" \
+          --eval "(nla-main \"$pkg/test/apps2\" \"$tmp/apps2\" 64)" )
+}
+render2 0 || status=1
+if render2 channel >"$tmp/tampered2.log"; then
+    echo "FAIL negative control: a tampered WebGL 2 rendering passed"
+    status=1
+else
+    echo "ok   negative control: tampered WebGL 2 rendering fails ($(tail -n 1 "$tmp/tampered2.log"))"
 fi
 
 # The programs of test/lib-apps use public libraries, downloaded to NL_LIBS.
