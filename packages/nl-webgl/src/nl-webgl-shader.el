@@ -20,6 +20,8 @@
 
 (declare-function nl-webgl--glsl-compile "nl-webgl-glsl" (source stage))
 (declare-function nl-webgl--glsl-link "nl-webgl-glsl" (program vertex fragment))
+(declare-function nl-webgl2--link "nl-webgl2" (program vertex fragment))
+(defvar nl-webgl--glsl-es3)
 
 (defconst nl-webgl--max-source (ash 1 18) "Largest shader source in characters.")
 
@@ -48,10 +50,11 @@
   (nl-webgl--check gl)
   (when (nl-webgl--owned gl shader #'nl-webgl--shader-p)
     (require 'nl-webgl-glsl)
-    (let ((result (nl-webgl--glsl-compile
-                   (nl-webgl--shader-source shader)
-                   (if (= (nl-webgl--shader-type shader) nl-webgl-VERTEX_SHADER)
-                       'vertex 'fragment))))
+    (let ((result (let ((nl-webgl--glsl-es3 (nl-webgl--context-es3 gl)))
+                    (nl-webgl--glsl-compile
+                     (nl-webgl--shader-source shader)
+                     (if (= (nl-webgl--shader-type shader) nl-webgl-VERTEX_SHADER)
+                         'vertex 'fragment)))))
       (setf (nl-webgl--shader-object shader) (car result)
             (nl-webgl--shader-log shader) (cdr result))
       nil)))
@@ -155,7 +158,9 @@
         (progn (setf (nl-webgl--program-linked program) nil)
                (setf (nl-webgl--program-log program)
                      "ERROR: link: a compiled vertex and a compiled fragment shader are needed\n"))
-      (nl-webgl--glsl-link program vertex fragment))
+      (if (nl-webgl--context-es3 (nl-webgl--program-owner program))
+          (nl-webgl2--link program vertex fragment)
+        (nl-webgl--glsl-link program vertex fragment)))
     (setf (nl-webgl--program-generation program)
           (1+ (nl-webgl--program-generation program)))))
 

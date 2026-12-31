@@ -49,11 +49,12 @@ in the form \"ERROR: 0:LINE: ...\", if the shader is not accepted."
      (nl-glsl--check (nl-glsl--parse tokens (>= version 300))
                      stage version extensions))))
 
-(defun nl-glsl-link (vertex fragment &optional bindings)
+(defun nl-glsl-link (vertex fragment &optional bindings capture)
   "Link the shader objects VERTEX and FRAGMENT into a program.
-BINDINGS is an alist of attribute name to location.  Signal
-`nl-glsl-error' if they do not link."
-  (nl-glsl--guarded (nl-glsl--link vertex fragment bindings)))
+BINDINGS is an alist of attribute name to location.  CAPTURE is a list of
+names of vertex outputs to pass on even when the fragment shader does not
+read them.  Signal `nl-glsl-error' if they do not link."
+  (nl-glsl--guarded (nl-glsl--link vertex fragment bindings capture)))
 
 (defun nl-glsl-function (program stage &rest options)
   "Return the Lisp function that runs STAGE of PROGRAM.

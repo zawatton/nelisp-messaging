@@ -34,6 +34,12 @@
 ;;;; Attribute fetch.
 
 (defvar nl-webgl--instance 0 "The instance being drawn.")
+(defvar nl-webgl--vertex-index 0 "The number of the vertex being shaded.")
+
+(declare-function nl-webgl2--draw "nl-webgl2")
+(declare-function nl-webgl2--draw-restarted "nl-webgl2")
+(declare-function nl-webgl2--restart-p "nl-webgl2")
+(declare-function nl-webgl2--sample-planes "nl-webgl2-fbo" (gl))
 
 (defun nl-webgl--fetch-plan (gl program max-index input)
   "Return how to read the attributes of PROGRAM, filling constants into INPUT.
@@ -74,9 +80,12 @@ recording it when a buffer is missing or too short for MAX-INDEX."
                       (let ((data (nl-webgl--view buffer type))
                             (scale (and (nl-webgl--attrib-normalized a)
                                         (/= type nl-webgl-FLOAT)
+                                        (/= type #x140B) ; HALF_FLOAT
                                         (cond ((= type nl-webgl-UNSIGNED_BYTE) 255.0)
                                               ((= type nl-webgl-UNSIGNED_SHORT) 65535.0)
                                               ((= type nl-webgl-BYTE) 127.0)
+                                              ((= type nl-webgl-INT) 2147483647.0)
+                                              ((= type nl-webgl-UNSIGNED_INT) 4294967295.0)
                                               (t 32767.0)))))
                         (if (= divisor 0)
                             (push (vector data base stride size scale slot) plan)
@@ -106,6 +115,7 @@ recording it when a buffer is missing or too short for MAX-INDEX."
                   (if scale (max -1.0 (/ v scale)) (float v))))
           (setq c (1+ c))))
       (setq rest (cdr rest))))
+  (setq nl-webgl--vertex-index index)
   (let ((out (make-vector size 0.0)))
     (aset out 3 1.0)
     (aset out 4 1.0)
@@ -406,6 +416,9 @@ the same point."
   "Non-nil when MODE is a primitive type."
   (and (integerp mode) (<= 0 mode nl-webgl-TRIANGLE_FAN)))
 
+(defvar nl-webgl--assembler #'nl-webgl--assemble
+  "The function that makes primitives.")
+
 (defun nl-webgl--run (gl mode indices first count max-index)
   "Draw COUNT vertices as MODE: INDICES[first...] or first... when nil."
   (let ((program (nl-webgl--context-program gl)))
@@ -419,21 +432,28 @@ the same point."
         (cond
          ((not target) nil)
          ((nl-webgl--feedback-p gl program) (nl-webgl--error gl nl-webgl-INVALID_OPERATION))
-         (t
-          ;; The attributes of the last instance are the furthest read.
-          (let* ((input (make-vector (* 4 nl-webgl-max-attribs) 0.0))
-                 (nl-webgl--instance (1- (or instances 1)))
-                 (plan (nl-webgl--fetch-plan gl program max-index input)))
-            (unless (or (eq plan 'error)
-                        (and (nl-webgl--context-backend gl)
-                             (nl-webgl--backend-draws gl program mode indices first count
-                                                      max-index instances)))
-              (dotimes (instance (or instances 1))
-                (setq nl-webgl--instance instance)
-                (when instances
-                  (setq plan (nl-webgl--fetch-plan gl program max-index input)))
-                (nl-webgl--rasterize gl program target plan input mode indices first count
-                                     max-index))))))))))
+         ((nl-webgl--context-es3 gl)
+          (nl-webgl2--draw gl program mode indices first count max-index instances))
+         (t (nl-webgl--run-cpu gl program target mode indices first count max-index
+                               instances)))))))
+
+(defun nl-webgl--run-cpu (gl program target mode indices first count max-index instances)
+  "Draw INSTANCES (nil: not instanced) of PROGRAM into TARGET."
+  ;; The attributes of the last instance are the furthest read.
+  (let* ((input (make-vector (* 4 nl-webgl-max-attribs) 0.0))
+         (nl-webgl--instance (1- (or instances 1)))
+         (plan (nl-webgl--fetch-plan gl program max-index input)))
+    (unless (or (eq plan 'error)
+                (and (nl-webgl--context-backend gl)
+                     (not (nl-webgl--context-es3 gl))
+                     (nl-webgl--backend-draws gl program mode indices first count
+                                              max-index instances)))
+      (dotimes (instance (or instances 1))
+        (setq nl-webgl--instance instance)
+        (when instances
+          (setq plan (nl-webgl--fetch-plan gl program max-index input)))
+        (nl-webgl--rasterize gl program target plan input mode indices first count
+                             max-index)))))
 
 (defun nl-webgl--rasterize (gl program target plan input mode indices first count max-index)
   "Draw on the CPU what `nl-webgl--run' has checked."
@@ -453,15 +473,18 @@ the same point."
                               (nl-webgl--vertex vertex uniforms plan input (+ first i)
                                                 size env)))))
                 (let ((nl-webgl--planes (and (nl-webgl--multisample-p gl)
-                                             (nl-webgl--context-samples gl))))
+                                             (if (nl-webgl--context-es3 gl)
+                                                 (nl-webgl2--sample-planes gl)
+                                               (nl-webgl--context-samples gl)))))
                   (when nl-webgl--planes
-                    (setf (nl-webgl--context-unresolved gl) t)
+                    (unless (nl-webgl--context-framebuffer gl)
+                      (setf (nl-webgl--context-unresolved gl) t))
                     (aset (aref p 0) 32 (* 4 (aref (aref p 0) 32))))
                   (if (not (nl-webgl--program-prepare program))
-                      (nl-webgl--assemble p mode count get)
+                      (funcall nl-webgl--assembler p mode count get)
                     ;; A compiled shader signals when it runs too long.
                     (condition-case err
-                        (nl-webgl--assemble p mode count get)
+                        (funcall nl-webgl--assembler p mode count get)
                       (nl-glsl-error
                        (nl-webgl--fail (format "shader: %s" (cadr err)))))))))
 
@@ -554,7 +577,10 @@ the same point."
           ;; The vertex cache has one place per index.
           (unless (< max-index nl-webgl--max-vertices)
             (nl-webgl--fail "index too large"))
-          (nl-webgl--run gl mode indices first count max-index)))))
+          (if (and (nl-webgl--context-es3 gl)
+                   (nl-webgl2--restart-p indices first count type))
+              (nl-webgl2--draw-restarted gl mode indices first count type)
+            (nl-webgl--run gl mode indices first count max-index))))))
   nil)
 
 (provide 'nl-webgl-draw)

@@ -4,10 +4,10 @@
 
 (nelix-package
  :name "nl-webgl"
- :version "0.4.3"
+ :version "0.5.0"
  :class 'emacs-package
  :systems
- '((x86_64-linux :source (:type url :url "file://dist/nl-webgl-0.4.3.tar.gz" :sha256 "sha256-784a47e74f2c601396acd3bae56c732f4c1317b39bb6a19f2ff43d70245d8c46") :dependencies ("nl-glsl" "nl-js" "nl-canvas" "nl-image") :install (:type build :build-system emacs-package :pname "nl-webgl" :load-paths ("src") :extra-data-paths ("README.org") :features (nl-webgl)))
-   (x86_64-windows :source (:type url :url "file://dist/nl-webgl-0.4.3.tar.gz" :sha256 "sha256-784a47e74f2c601396acd3bae56c732f4c1317b39bb6a19f2ff43d70245d8c46") :dependencies ("nl-glsl" "nl-js" "nl-canvas" "nl-image") :install (:type build :build-system emacs-package :pname "nl-webgl" :load-paths ("src") :extra-data-paths ("README.org") :features (nl-webgl)))))
+ '((x86_64-linux :source (:type url :url "file://dist/nl-webgl-0.5.0.tar.gz" :sha256 "sha256-4edb6e995944afaa85a22b0d306f1b8b6614bbddeee117c446334c1ff5d0c024") :dependencies ("nl-glsl" "nl-js" "nl-canvas" "nl-image") :install (:type build :build-system emacs-package :pname "nl-webgl" :load-paths ("src") :extra-data-paths ("README.org") :features (nl-webgl)))
+   (x86_64-windows :source (:type url :url "file://dist/nl-webgl-0.5.0.tar.gz" :sha256 "sha256-4edb6e995944afaa85a22b0d306f1b8b6614bbddeee117c446334c1ff5d0c024") :dependencies ("nl-glsl" "nl-js" "nl-canvas" "nl-image") :install (:type build :build-system emacs-package :pname "nl-webgl" :load-paths ("src") :extra-data-paths ("README.org") :features (nl-webgl)))))
 
 ;;; nl-webgl.el ends here

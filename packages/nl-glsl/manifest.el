@@ -1,1 +1,1 @@
-(:name "nl-glsl" :version "0.3.0" :requires ())
+(:name "nl-glsl" :version "0.3.1" :requires ())

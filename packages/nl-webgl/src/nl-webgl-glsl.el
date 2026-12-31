@@ -37,11 +37,13 @@
 (require 'nl-webgl-texture)
 (require 'nl-webgl-raster)
 
+(defvar nl-webgl--glsl-es3 nil "Non-nil while compiling for a WebGL 2 context.")
+
 (defun nl-webgl--glsl-compile (source stage)
   "Compile SOURCE for STAGE.  Return (SHADER . \"\") or (nil . LOG)."
   (condition-case err
       (let ((shader (nl-glsl-compile source stage)))
-        (if (>= (nl-glsl-shader-version shader) 300)
+        (if (and (>= (nl-glsl-shader-version shader) 300) (not nl-webgl--glsl-es3))
             (cons nil "ERROR: 0:1: '#version' : version not supported by WebGL 1\n")
           (cons shader "")))
     (nl-glsl-error (cons nil (format "%s" (cadr err))))))

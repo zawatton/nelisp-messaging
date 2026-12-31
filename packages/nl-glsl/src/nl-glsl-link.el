@@ -126,8 +126,9 @@
          (setq offset (+ offset (nl-glsl--size (cdr f)))))))
     (_ (list (vector name type 1 offset)))))
 
-(defun nl-glsl--link-varyings (vs fs vused fused)
+(defun nl-glsl--link-varyings (vs fs vused fused capture)
   "Match the varyings of the shaders VS and FS with used tables VUSED and FUSED.
+Outputs named in CAPTURE are passed on too.
 Return the list of those passed on, with their offsets, and the total size."
   (ignore vused)
   (let ((outputs (nl-glsl--globals-of vs 'varying))
@@ -151,7 +152,7 @@ Return the list of those passed on, with their offsets, and the total size."
       (let ((in (nl-glsl--find-var (nl-glsl-var-name out) inputs))
             (name (nl-glsl-var-name out))
             (type (nl-glsl-var-type out)))
-        (when (and in (gethash in fused))
+        (when (or (and in (gethash in fused)) (member name capture))
           (push (vector name
                         (if (nl-glsl--array-p type) (nth 1 type) type)
                         (if (nl-glsl--array-p type) (nth 2 type) 1)
@@ -382,8 +383,8 @@ BINDINGS is an alist of name to location.  Return (ENTRIES SIZE)."
         (push (cons (nl-glsl-var-name var) loc) out)))
     out))
 
-(defun nl-glsl--link (vs fs bindings)
-  "Link the shaders VS and FS with the attribute BINDINGS."
+(defun nl-glsl--link (vs fs bindings &optional capture)
+  "Link the shaders VS and FS with the attribute BINDINGS and CAPTURE names."
   (unless (and (nl-glsl-shader-p vs) (eq (nl-glsl-shader-stage vs) 'vertex)
                (nl-glsl-shader-p fs) (eq (nl-glsl-shader-stage fs) 'fragment))
     (nl-glsl--link-fail "a vertex shader and a fragment shader are needed"))
@@ -394,7 +395,7 @@ BINDINGS is an alist of name to location.  Return (ENTRIES SIZE)."
   (let* ((vused (nl-glsl--used-globals vs))
          (fused (nl-glsl--used-globals fs))
          (attributes (nl-glsl--link-attributes vs vused bindings))
-         (varyings (nl-glsl--link-varyings vs fs vused fused))
+         (varyings (nl-glsl--link-varyings vs fs vused fused capture))
          (uniforms (nl-glsl--link-uniforms vs fs vused fused))
          (blocks (nl-glsl--link-blocks vs fs (nth 1 uniforms)))
          (ids (cl-loop for v being the hash-keys of vused

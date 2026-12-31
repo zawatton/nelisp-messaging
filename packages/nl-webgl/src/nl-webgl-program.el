@@ -48,7 +48,15 @@ vector of [name type size components offset array-p]."
   owner deleted vertex fragment attributes uniforms nvaryings varyings
   values (generation 0) (linked t) bindings validated shape shaders log prepare
   ;; The linked `nl-glsl-program', or nil for a program of Lisp functions.
-  ir)
+  ir
+  ;; What WebGL 2 adds: the data of a link and the transform feedback names.
+  es3 feedback-names)
+
+(defvar nl-webgl--more-shapes nil "Alist of the further uniform types to shapes.")
+(defvar nl-webgl--more-float-types nil "The further uniform types holding floats.")
+(defvar nl-webgl--more-samplers nil "The further sampler types.")
+(defvar nl-webgl--unsigned-types nil "The uniform types holding unsigned integers.")
+(declare-function nl-webgl2--transpose "nl-webgl2" (values shape))
 
 (cl-defstruct (nl-webgl--location (:constructor nl-webgl--location-make) (:copier nil))
   "A uniform location."
@@ -64,12 +72,15 @@ vector of [name type size components offset array-p]."
         ((memql type (list nl-webgl-FLOAT_VEC4 nl-webgl-INT_VEC4 nl-webgl-BOOL_VEC4)) '(1 . 4))
         ((eql type nl-webgl-FLOAT_MAT2) '(2 . 2))
         ((eql type nl-webgl-FLOAT_MAT3) '(3 . 3))
-        ((eql type nl-webgl-FLOAT_MAT4) '(4 . 4))))
+        ((eql type nl-webgl-FLOAT_MAT4) '(4 . 4))
+        (t (cdr (assq type nl-webgl--more-shapes)))))
 
 (defun nl-webgl--float-type-p (type)
   "Non-nil when the uniform TYPE holds floats."
-  (memql type (list nl-webgl-FLOAT nl-webgl-FLOAT_VEC2 nl-webgl-FLOAT_VEC3 nl-webgl-FLOAT_VEC4
-                    nl-webgl-FLOAT_MAT2 nl-webgl-FLOAT_MAT3 nl-webgl-FLOAT_MAT4)))
+  (or (memql type (list nl-webgl-FLOAT nl-webgl-FLOAT_VEC2 nl-webgl-FLOAT_VEC3
+                        nl-webgl-FLOAT_VEC4 nl-webgl-FLOAT_MAT2 nl-webgl-FLOAT_MAT3
+                        nl-webgl-FLOAT_MAT4))
+      (memql type nl-webgl--more-float-types)))
 
 (defun nl-webgl--bool-type-p (type)
   "Non-nil when the uniform TYPE holds booleans."
@@ -338,7 +349,8 @@ functions are called."
   (when (nl-webgl--owned gl program #'nl-webgl--program-p)
     (unless (stringp name) (nl-webgl--fail "uniform name must be a string"))
     (let ((found (nl-webgl--find-uniform program name)))
-      (and found
+      ;; The members of uniform blocks have no location.
+      (and found (not (> (length (car found)) 6))
            (nl-webgl--location-make :program program :uniform (car found) :element (cdr found)
                                     :generation (nl-webgl--program-generation program))))))
 
@@ -364,8 +376,8 @@ functions are called."
 
 (defun nl-webgl--set-uniform (gl location values kind components matrix)
   "Store VALUES at LOCATION of the current program of GL.
-KIND is `float' or `int', COMPONENTS the size of one element, MATRIX non-nil
-for the matrix calls."
+KIND is `float', `int' or `uint', COMPONENTS the size of one element, MATRIX
+non-nil for the matrix calls: the shape (COLUMNS . ROWS)."
   (nl-webgl--check gl)
   (when location
     (unless (nl-webgl--location-p location) (nl-webgl--fail "not a uniform location"))
@@ -379,10 +391,11 @@ for the matrix calls."
                      (nl-webgl--program-generation program))))
         (nl-webgl--error gl nl-webgl-INVALID_OPERATION))
        ((or (/= (aref u 3) components)
-            (not (eq (and matrix t) (and (memql type (list nl-webgl-FLOAT_MAT2
-                                                           nl-webgl-FLOAT_MAT3
-                                                           nl-webgl-FLOAT_MAT4))
-                                         t)))
+            (not (eq (and matrix t) (and (> (car (nl-webgl--type-shape type)) 1) t)))
+            (and matrix (not (equal matrix (nl-webgl--type-shape type))))
+            (and nl-webgl--unsigned-types (not (nl-webgl--bool-type-p type))
+                 (not (eq (eq kind 'uint)
+                          (and (memql type nl-webgl--unsigned-types) t))))
             (not (cond ((nl-webgl--bool-type-p type) t)
                        ((eq kind 'float) (nl-webgl--float-type-p type))
                        (t (not (nl-webgl--float-type-p type))))))
@@ -395,7 +408,8 @@ for the matrix calls."
         (let ((store (nl-webgl--program-values program))
               (at (+ (aref u 4) (* components (nl-webgl--location-element location))))
               (n (min count (* components (- (aref u 2) (nl-webgl--location-element location))))))
-          (if (and (memql type (list nl-webgl-SAMPLER_2D nl-webgl-SAMPLER_CUBE))
+          (if (and (or (memql type (list nl-webgl-SAMPLER_2D nl-webgl-SAMPLER_CUBE))
+                       (memql type nl-webgl--more-samplers))
                    (let ((bad nil))
                      (dotimes (i n)
                        (unless (< -1 (nl-webgl--int (aref values i)) nl-webgl-max-units)
@@ -460,12 +474,18 @@ for the matrix calls."
   "Set an ivec4 uniform or array from VALUES."
   (nl-webgl--set-uniform gl location (nl-webgl--vector values 0) 'int 4 nil))
 
-(defun nl-webgl--matrix (gl location transpose values components)
-  "Set matrix uniforms of COMPONENTS slots; TRANSPOSE must be nil."
+(defun nl-webgl--matrix (gl location transpose values components &optional shape)
+  "Set matrix uniforms of COMPONENTS slots and of SHAPE, square when nil.
+TRANSPOSE must be nil but in WebGL 2."
   (nl-webgl--check gl)
-  (if (and transpose location)
+  (unless shape
+    (setq shape (cond ((= components 4) '(2 . 2)) ((= components 9) '(3 . 3)) (t '(4 . 4)))))
+  (if (and transpose location (not (nl-webgl--context-es3 gl)))
       (nl-webgl--error gl nl-webgl-INVALID_VALUE)
-    (nl-webgl--set-uniform gl location (nl-webgl--vector values 0) 'float components t)))
+    (setq values (nl-webgl--vector values 0))
+    (when (and transpose (not (eql transpose 0)) (nl-webgl--context-es3 gl))
+      (setq values (nl-webgl2--transpose values shape)))
+    (nl-webgl--set-uniform gl location values 'float components shape)))
 
 (defun nl-webgl-uniform-matrix2fv (gl location transpose values)
   "Set mat2 uniforms from column-major VALUES; TRANSPOSE must be nil."
