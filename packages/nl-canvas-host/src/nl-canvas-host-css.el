@@ -35,7 +35,7 @@ Return a list of (NUMBER . PERCENT-P), or nil when TEXT is not one."
           (let ((n (float (string-to-number (match-string 1 p))))
                 (unit (match-string 2 p)))
             (cond ((equal unit "turn") (setq n (* n 360) unit nil))
-                  ((equal unit "rad") (setq n (/ (* n 180) float-pi) unit nil))
+                  ((equal unit "rad") (setq n (/ (* n 180) nl-canvas-host--pi) unit nil))
                   ((equal unit "deg") (setq unit nil)))
             (push (cons n (and unit t)) out))
         (setq ok nil)))

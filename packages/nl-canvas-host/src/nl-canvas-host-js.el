@@ -22,6 +22,9 @@
   (signal 'nl-canvas-host-error (list (apply #'format format args))))
 
 ;; NeLisp has no `get-char-code-property', `frexp' and so on; none are used.
+;; The plain start of NeLisp has no `float-pi' either.
+(defconst nl-canvas-host--pi 3.14159265358979323846
+  "The number pi.")
 
 (cl-defstruct (nl-canvas-host (:constructor nl-canvas-host--make) (:copier nil))
   realm                          ; the nl-js realm

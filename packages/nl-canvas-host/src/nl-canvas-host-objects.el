@@ -64,7 +64,7 @@
 
 (defun nl-canvas-host-objects--rotation (degrees)
   "Matrix vector of a rotation by DEGREES."
-  (let* ((a (/ (* degrees float-pi) 180.0)) (c (cos a)) (s (sin a)))
+  (let* ((a (/ (* degrees nl-canvas-host--pi) 180.0)) (c (cos a)) (s (sin a)))
     (vector c s (- s) c 0.0 0.0)))
 
 (defun nl-canvas-host-objects--inverse (m)
@@ -94,12 +94,12 @@
                  m (nl-canvas-host-objects--rotation (nl-canvas-host-objects--opt a 0.0)))))
     ("skewX" (lambda (m a &rest _)
                (nl-canvas-host-objects--mul
-                m (vector 1.0 0.0 (let ((r (/ (* (nl-canvas-host-objects--opt a 0.0) float-pi) 180)))
+                m (vector 1.0 0.0 (let ((r (/ (* (nl-canvas-host-objects--opt a 0.0) nl-canvas-host--pi) 180)))
                                     (/ (sin r) (cos r)))
                           1.0 0.0 0.0))))
     ("skewY" (lambda (m a &rest _)
                (nl-canvas-host-objects--mul
-                m (vector 1.0 (let ((r (/ (* (nl-canvas-host-objects--opt a 0.0) float-pi) 180)))
+                m (vector 1.0 (let ((r (/ (* (nl-canvas-host-objects--opt a 0.0) nl-canvas-host--pi) 180)))
                                 (/ (sin r) (cos r)))
                           0.0 1.0 0.0 0.0))))
     ("flipX" (lambda (m &rest _) (nl-canvas-host-objects--mul m (vector -1.0 0.0 0.0 1.0 0.0 0.0))))
@@ -355,7 +355,7 @@
 The HTML standard draws the whole circle when the two angles differ by a
 multiple of a full turn against the direction of drawing; nl-canvas draws
 nothing then, so give it one full turn in the right direction."
-  (let* ((turn (* 2 float-pi))
+  (let* ((turn (* 2 nl-canvas-host--pi))
          (d (if ccw (- a1 a0) (- a0 a1))))
     (if (and (> d 1e-9)
              (let ((m (mod d turn))) (or (< m 1e-9) (> m (- turn 1e-9)))))

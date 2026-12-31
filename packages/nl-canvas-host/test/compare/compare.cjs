@@ -210,7 +210,7 @@ function compare(a, b, edge) {
   const nelisp = impl === 'nelisp';
   const extra = nelisp && process.env.NELISP_COMPAT ? ['-L', process.env.NELISP_COMPAT] : [];
   const env = Object.assign({}, process.env, { NL_SEED: String(SEED), NL_EPOCH: String(EPOCH), NL_FONT: font });
-  if (nelisp) delete env.NELISP_NO_RUNTIME_DUMP;  // the image has the byte compiler nl-js needs
+  if (nelisp) env.NELISP_NO_RUNTIME_DUMP = env.NELISP_NO_RUNTIME_DUMP || "1";  // the plain start
   const log = execFileSync(nelisp ? process.env.NELISP || 'nelisp' : process.env.EMACS || 'emacs',
     ['-Q', '--batch', ...src, ...extra, '-l', path.join(pkg, 'test', 'compare', 'render.el'),
      path.join(tmp, 'plan.eld'), look], { env, encoding: 'utf8', timeout: 3000000, maxBuffer: 1 << 26 });

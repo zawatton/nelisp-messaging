@@ -734,7 +734,8 @@ Throw when VALUE is not an image source or is broken."
      ((member name '("bitmaprenderer" "webgpu"))
       (nl-canvas-host--warn-once host name)
       :null)
-     (t (nl-canvas-host--type-error "'%s' is not a valid context type" name)))))
+     ;; As HTMLCanvasElement does for a type it does not know.
+     (t :null))))
 
 (provide 'nl-canvas-host-2d)
 ;;; nl-canvas-host-2d.el ends here
