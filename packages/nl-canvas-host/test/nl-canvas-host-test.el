@@ -244,9 +244,10 @@ var bad=new Image(); bad.onerror=function(){console.log('error')}; bad.src='data
     (should-not (equal a c))))
 
 (ert-deftest nl-canvas-host-stand-ins-and-webgl ()
-  (should (equal (nl-canvas-host-test--run
-                  "console.log(canvas.getContext('webgl'), canvas.getContext('nothing'));
-new Audio('a.mp3').play(); new Audio('b.mp3').play(); console.log('ok')")
+  (should (equal (let ((nl-canvas-host-webgl-function nil))
+                   (nl-canvas-host-test--run
+                    "console.log(canvas.getContext('webgl'), canvas.getContext('nothing'));
+new Audio('a.mp3').play(); new Audio('b.mp3').play(); console.log('ok')"))
                  ;; One warning for WebGL and one for each missing object.
                  '("WebGL is not available; it does nothing" "null null"
                    "Audio is not available; it does nothing" "ok")))
@@ -254,6 +255,39 @@ new Audio('a.mp3').play(); new Audio('b.mp3').play(); console.log('ok')")
                         (lambda (&rest _) (nl-js-to-utf16 "gl"))))
                    (nl-canvas-host-test--run "console.log(canvas.getContext('webgl'))"))
                  '("gl"))))
+
+(ert-deftest nl-canvas-host-webgl ()
+  "The context of nl-webgl: the element, its size and its drawing buffer."
+  (let ((host (nl-canvas-host-test--open
+               "<canvas id=\"c\" width=\"4\" height=\"4\"></canvas><script>
+var gl = c.getContext('webgl');
+console.log(gl.canvas === c, c.getContext('webgl') === gl, c.getContext('2d'),
+  c.getContext('webgl2'), gl instanceof WebGLRenderingContext, String(gl));
+function red() { gl.clearColor(1, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT); }
+var o = document.createElement('canvas'), g = o.getContext('2d');
+function at() { g.clearRect(0, 0, 1, 1); g.drawImage(c, 0, 0); return g.getImageData(0, 0, 1, 1).data.join(); }
+red(); console.log(at(), c.toDataURL().slice(0, 22));
+requestAnimationFrame(function () { requestAnimationFrame(function () {
+  console.log(at());
+  c.width = 6; c.height = 2;
+  console.log(gl.drawingBufferWidth, gl.drawingBufferHeight, at());
+  red(); console.log(at());
+}); });
+var big = document.createElement('canvas'); big.width = 4096; big.height = 4096;
+console.log(big.getContext('webgl'));
+</script>")))
+    (nl-canvas-host-frame host 40)
+    (should-not nl-canvas-host-test--errors)
+    (should (equal (nl-canvas-host-test--lines)
+                   '("webgl2 is not available; it does nothing"
+                     "true true null null true [object WebGLRenderingContext]"
+                     "255,0,0,255 data:image/png;base64," "null"
+                     ;; Shown, so cleared; a new size clears too.
+                     "0,0,0,0" "6 2 0,0,0,0" "255,0,0,255")))
+    (let ((picture (nl-canvas-host-canvas host)))
+      (should (= (plist-get picture :width) 6))
+      (should (= (nl-canvas-host-test--pixel host 5 1) #xff0000ff)))))
+
 
 (ert-deftest nl-canvas-host-hostile-input ()
   (dolist (call (list (lambda () (nl-canvas-host-open 5))
@@ -301,6 +335,138 @@ new Audio('a.mp3').play(); new Audio('b.mp3').play(); console.log('ok')")
           (let ((nl-canvas-host-res--max-bytes 1))
             (should-not (nl-canvas-host-res-read page "sub/a.txt"))))
       (delete-directory top t))))
+
+(ert-deftest nl-canvas-host-named-access ()
+  "Elements with an id are globals below declared ones (HTML, named access)."
+  (nl-canvas-host-test--open
+   "<canvas id=\"c\"></canvas><canvas id=\"d\"></canvas><div id=\"e\"></div><p id=\"f\"></p>
+<script>var d; let e = 1;
+console.log(typeof c, c.tagName, window.c === c, 'c' in window, c === document.getElementById('c'));
+console.log(d, e, typeof nothing);
+function g() { var c = 2; return c; }
+console.log(g(), c.tagName);
+f = 7; console.log(f);
+var x = document.createElement('div'); x.id = 'late';
+console.log(typeof late); document.body.appendChild(x); console.log(late === x);
+x.remove(); console.log(typeof late);</script>")
+  (should-not nl-canvas-host-test--errors)
+  (should (equal (nl-canvas-host-test--lines)
+                 '("object CANVAS true true true" "undefined 1 undefined" "2 CANVAS"
+                   "7" "undefined" "true" "undefined"))))
+
+(ert-deftest nl-canvas-host-wheel-and-double-click ()
+  "The order and `detail' of the events are those of Chromium (UI Events)."
+  (let ((host (nl-canvas-host-test--open
+               "<canvas id=\"c\" width=\"20\" height=\"20\"></canvas><script>
+for (const t of ['mousedown','mouseup','click','dblclick','wheel'])
+  c.addEventListener(t, e => { console.log(t, e.detail, e.deltaY, e.deltaX); if (e.deltaY < 0) e.preventDefault(); });
+</script>")))
+    (nl-canvas-host-mouse host 'down 5 5)
+    (nl-canvas-host-mouse host 'up 5 5)
+    (nl-canvas-host-mouse host 'down 5 5 0 nil 2)
+    (nl-canvas-host-mouse host 'up 5 5 0 nil 2)
+    (should (nl-canvas-host-wheel host 5 5 100 30))
+    (should-not (nl-canvas-host-wheel host 5 5 -100))
+    (should-error (nl-canvas-host-wheel host 5 5 0.0e+NaN) :type 'nl-canvas-host-error)
+    (should-error (nl-canvas-host-mouse host 'up 5 5 0 nil 0) :type 'nl-canvas-host-error)
+    (should (equal (nl-canvas-host-test--lines)
+                   '("mousedown 1 undefined undefined" "mouseup 1 undefined undefined"
+                     "click 1 undefined undefined" "mousedown 2 undefined undefined"
+                     "mouseup 2 undefined undefined" "click 2 undefined undefined"
+                     "dblclick 2 undefined undefined" "wheel 0 100 30" "wheel 0 -100 0")))))
+
+(ert-deftest nl-canvas-host-library-needs ()
+  "What public canvas libraries asked of nl-js and the host."
+  (nl-canvas-host-test--open
+   "<canvas id=\"c\" data-x=\"1\"></canvas><script>
+var p = new Proxy({}, { ownKeys: () => ['x', 'y'],
+  getOwnPropertyDescriptor: () => ({ value: 1, enumerable: true, configurable: true }) });
+console.log(Object.keys(p).join(), JSON.stringify(Object.keys(p)), p.propertyIsEnumerable('x'));
+console.log(new Intl.NumberFormat('en-US').format(1234567.891));
+console.log(document.readyState, c.hasAttribute('data-x'), c.ownerDocument === document);
+c.removeAttribute('data-x'); console.log(c.hasAttribute('data-x'), document.hasFocus());
+console.log(document.createElementNS('http://www.w3.org/1999/xhtml', 'canvas').tagName, screen.width);
+document.addEventListener('DOMContentLoaded', () => console.log(document.readyState));
+window.onload = () => console.log(document.readyState);
+console.log(/\\p{Emoji_Presentation}/u.test('\\u{1F600}'), /\\p{Extended_Pictographic}/u.test('a'));
+</script>")
+  (should-not nl-canvas-host-test--errors)
+  (should (equal (nl-canvas-host-test--lines)
+                 '("x,y [\"x\",\"y\"] true" "1,234,567.891" "loading true true"
+                   "false true" "CANVAS 40" "true false" "interactive" "complete"))))
+
+(defun nl-canvas-host-test--tree (files function)
+  "Call FUNCTION with a page directory holding FILES, a list of (NAME . TEXT).
+A secret module lies beside the directory."
+  (let* ((top (file-name-as-directory (make-temp-file "nl-host" t)))
+         (page (concat top "page/")))
+    (unwind-protect
+        (progn
+          (make-directory (concat page "js/lib") t)
+          (write-region "export default 'SECRET';" nil (concat top "secret.js") nil 'silent)
+          (dolist (f files)
+            (write-region (cdr f) nil (concat page (car f)) nil 'silent))
+          (funcall function page top))
+      (delete-directory top t))))
+
+(ert-deftest nl-canvas-host-scripts ()
+  "Order and `readyState' of scripts, and relative imports, as in Chromium."
+  (nl-canvas-host-test--tree
+   '(("index.html" . "<html><head><script src=\"js/defer.js\" defer></script>
+<script type=\"module\" src=\"js/main.js\"></script><script src=\"js/first.js\"></script>
+</head><body><script type=\"module\">import { n } from './js/lib/count.js';
+console.log('inline', n, document.readyState);</script><script>console.log('classic', document.readyState);
+document.addEventListener('DOMContentLoaded', () => console.log('loaded'));</script></body></html>")
+     ("js/first.js" . "console.log('first', typeof after);")
+     ("js/defer.js" . "console.log('defer', document.readyState);")
+     ("js/main.js" . "import { n, bump } from './lib/count.js';
+import twice from './lib/twice.js';
+bump();
+console.log('main', n, twice(4), document.readyState);")
+     ("js/lib/count.js" . "import twice from '../lib/twice.js';
+export let n = twice(1);
+export function bump() { n++; }
+console.log('count loaded');")
+     ("js/lib/twice.js" . "export default function twice(x) { return 2 * x; }
+console.log('twice loaded');"))
+   (lambda (page _top)
+     (nl-canvas-host-test--open (concat page "index.html"))
+     (should-not nl-canvas-host-test--errors)
+     (should (equal (nl-canvas-host-test--lines)
+                    '("first undefined" "classic loading" "defer interactive"
+                      "twice loaded" "count loaded" "main 3 8 interactive"
+                      "inline 3 interactive" "loaded"))))))
+
+(ert-deftest nl-canvas-host-modules-stay-below-the-page ()
+  "No import, static or of a script element, reaches outside the directory."
+  (when (memq system-type '(windows-nt ms-dos)) (ert-skip "No links"))
+  (nl-canvas-host-test--tree
+   '(("js/a.js" . "export default 1;"))
+   (lambda (page top)
+     (call-process "ln" nil nil nil "-s" "../secret.js" (concat page "link.js"))
+     (call-process "ln" nil nil nil "-s" ".." (concat page "up"))
+     (dolist (spec (list "../secret.js" "./../secret.js" "./js/../../secret.js"
+                         "./%2e%2e/secret.js" "./link.js" "./up/secret.js"
+                         (concat top "secret.js") (concat "file://" top "secret.js")
+                         "secret.js" "/js/a.js" "http://127.0.0.1/a.js" "./js" "./none.js"))
+       (write-region (format "<script type=\"module\">import x from '%s';
+console.log(x);</script>" spec)
+                     nil (concat page "i.html") nil 'silent)
+       (nl-canvas-host-test--open (concat page "i.html"))
+       (should-not nl-canvas-host-test--log)
+       (should (= (length nl-canvas-host-test--errors) 1))
+       (let ((case-fold-search nil))
+         (should-not (string-match-p "SECRET" (car nl-canvas-host-test--errors)))))
+     ;; From below, `..' may climb to the page's directory and no further.
+     (write-region "export default 2;" nil (concat page "top.js") nil 'silent)
+     (write-region "import x from '../top.js'; console.log(x);" nil (concat page "js/b.js") nil 'silent)
+     (write-region "import y from '../../secret.js'; console.log(y);" nil (concat page "js/c.js") nil 'silent)
+     (write-region "<script type=\"module\" src=\"js/b.js\"></script><script type=\"module\" src=\"js/c.js\"></script>
+<script src=\"../secret.js\"></script><script type=\"module\" src=\"up/secret.js\"></script>"
+                   nil (concat page "i.html") nil 'silent)
+     (nl-canvas-host-test--open (concat page "i.html"))
+     (should (equal (nl-canvas-host-test--lines) '("2")))
+     (should (= (length nl-canvas-host-test--errors) 3)))))
 
 (provide 'nl-canvas-host-test)
 ;;; nl-canvas-host-test.el ends here

@@ -23,10 +23,12 @@
 (require 'nl-canvas-host-js)
 (require 'nl-canvas-host-css)
 (require 'nl-canvas-host-objects)
+(require 'nl-canvas-host-webgl)
 
-(defvar nl-canvas-host-webgl-function nil
+(defvar nl-canvas-host-webgl-function #'nl-canvas-host-webgl-context
   "Function (HOST NODE ATTRIBUTES) returning a WebGL context object, or nil.
-While it is nil, `getContext' of WebGL returns null.")
+The default one uses nl-webgl when it can be loaded.  While it is nil,
+`getContext' of WebGL returns null.")
 
 ;;;; The record of a context
 
@@ -382,7 +384,7 @@ Throw when VALUE is not an image source or is broken."
                              x))
                          args))
       (when (and source ok)
-        (let* ((pic (nl-canvas-host-node-pic source))
+        (let* ((pic (nl-canvas-host-webgl-source source))
                (dx (nth (if (= n 8) 4 0) args))
                (dy (nth (if (= n 8) 5 1) args))
                (dw (if (= n 2) (nl-canvas-width pic) (nth (if (= n 8) 6 2) args)))
@@ -431,7 +433,7 @@ Throw when VALUE is not an image source or is broken."
       (nl-canvas-host--dom-error "SyntaxError" "The repetition '%s' is not valid" r))
     (if source
         (nl-canvas-host-objects-pattern
-         (nl-canvas-host--guard (nl-canvas-create-pattern (nl-canvas-host-node-pic source) r)))
+         (nl-canvas-host--guard (nl-canvas-create-pattern (nl-canvas-host-webgl-source source) r)))
       :null)))
 
 (defun nl-canvas-host-2d--gradient-numbers (name values)
@@ -721,7 +723,7 @@ Throw when VALUE is not an image source or is broken."
             (have :null)
             (t (nl-canvas-host-2d--context node)
                (nl-canvas-host-node-context node))))
-     ((member name '("webgl" "webgl2" "experimental-webgl"))
+     ((member name '("webgl" "experimental-webgl"))
       (cond ((equal have "webgl") (nl-canvas-host-node-context node))
             (have :null)
             (nl-canvas-host-webgl-function
@@ -731,7 +733,7 @@ Throw when VALUE is not an image source or is broken."
                  (setf (nl-canvas-host-node-context-type node) "webgl"
                        (nl-canvas-host-node-context node) object))))
             (t (nl-canvas-host--warn-once host "WebGL") :null)))
-     ((member name '("bitmaprenderer" "webgpu"))
+     ((member name '("webgl2" "bitmaprenderer" "webgpu"))
       (nl-canvas-host--warn-once host name)
       :null)
      ;; As HTMLCanvasElement does for a type it does not know.

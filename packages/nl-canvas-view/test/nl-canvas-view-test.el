@@ -101,7 +101,8 @@ requestAnimationFrame(f);
     (nl-canvas-view--mouse state 'move 3 4)
     (nl-canvas-view--mouse state 'down 3 4 0)
     (nl-canvas-view--mouse state 'up 3 4 0)
-    (nl-canvas-view--mouse state 'dblclick 3 4)
+    (nl-canvas-view--mouse state 'down 3 4 0)
+    (nl-canvas-view--mouse state 'up 3 4 0 nil 2)
     (nl-canvas-view--mouse state 'wheel 3 4 100)
     (let ((log (nl-canvas-view-test--log state)))
       (dolist (re '("mousemove 3 4" "mousedown 3 4" "mouseup 3 4" "click 3 4"
@@ -110,11 +111,10 @@ requestAnimationFrame(f);
 
 (ert-deftest nl-canvas-view-double-click ()
   (nl-canvas-view-test--with state nl-canvas-view-test--page
-    (nl-canvas-view--click state 3 4 1.0)
-    (nl-canvas-view--click state 3 4 2.0)
-    (should-not (string-match-p "dblclick" (nl-canvas-view-test--log state)))
-    (nl-canvas-view--click state 3 4 2.1)
-    (should (string-match-p "dblclick 3 4" (nl-canvas-view-test--log state)))))
+    (should (= (nl-canvas-view--click state 3 4 1.0) 1))
+    (should (= (nl-canvas-view--click state 3 4 2.0) 1))
+    (should (= (nl-canvas-view--click state 3 4 2.1) 2))
+    (should (= (nl-canvas-view--click state 3 4 2.2) 1))))
 
 (ert-deftest nl-canvas-view-off-image ()
   (let ((posn (list t 1 '(5 . 6) 0 nil 1 '(0 . 0) nil '(10 . 12) '(40 . 30))))

@@ -1,1 +1,1 @@
-(:name "nl-canvas-host" :version "0.1.1" :requires ("nl-js" "nl-canvas" "nl-image"))
+(:name "nl-canvas-host" :version "0.2.0" :requires ("nl-js" "nl-canvas" "nl-image"))

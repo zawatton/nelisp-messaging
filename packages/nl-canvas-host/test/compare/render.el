@@ -51,6 +51,9 @@
   (dolist (job jobs)
     (condition-case err
         (render--one job out)
-      (error (princ (format "ERR %s: %S\n" (car job) err))))))
+      (error (princ (format "ERR %s: %S\n" (car job) err)))))
+  ;; Some NeLisp runtimes go on to read the plan and directory arguments as
+  ;; their own and then exit 2.
+  (kill-emacs 0))
 
 ;;; render.el ends here

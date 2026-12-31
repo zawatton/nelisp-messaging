@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<!-- A WebGL canvas drawn into a 2D one: a texture from a 2D canvas, and a resize. -->
+<!-- plan {"times": [50, 150]} -->
+<html><body style="margin:0">
+<canvas id="c" width="320" height="240"></canvas>
+<script>
+var g = screen2d();
+function screen2d() { return document.getElementById('c').getContext('2d'); }
+var glc = document.createElement('canvas');
+glc.width = 64; glc.height = 64;
+var gl = glc.getContext('webgl', { antialias: false });
+var tex2d = document.createElement('canvas');
+tex2d.width = 2; tex2d.height = 2;
+var t = tex2d.getContext('2d');
+t.fillStyle = '#f00'; t.fillRect(0, 0, 2, 2);
+t.fillStyle = '#0f0'; t.fillRect(1, 0, 1, 1); t.fillRect(0, 1, 1, 1);
+function shader(type, source) {
+  var s = gl.createShader(type);
+  gl.shaderSource(s, source);
+  gl.compileShader(s);
+  return s;
+}
+var p = gl.createProgram();
+gl.attachShader(p, shader(gl.VERTEX_SHADER,
+  'attribute vec2 a; varying vec2 v; void main() { v = a * 0.5 + 0.5; gl_Position = vec4(a, 0.0, 1.0); }'));
+gl.attachShader(p, shader(gl.FRAGMENT_SHADER,
+  'precision mediump float; uniform sampler2D s; varying vec2 v; void main() { gl_FragColor = texture2D(s, v); }'));
+gl.linkProgram(p);
+gl.useProgram(p);
+gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, 0, 1]), gl.STATIC_DRAW);
+var a = gl.getAttribLocation(p, 'a');
+gl.enableVertexAttribArray(a);
+gl.vertexAttribPointer(a, 2, gl.FLOAT, false, 0, 0);
+gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, tex2d);
+function draw() {
+  gl.viewport(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight);
+  gl.clearColor(0, 0, 0.5, 1);
+  gl.clear(gl.COLOR_BUFFER_BIT);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+}
+var n = 0;
+function frame() {
+  n++;
+  if (n === 1) {
+    draw();
+    g.drawImage(glc, 0, 0, 128, 128);
+  } else if (n === 2) {
+    // Shown and cleared: nothing is drawn since.
+    g.drawImage(glc, 140, 0, 64, 64);
+    g.fillStyle = gl.canvas === glc ? '#0a0' : '#a00';
+    g.fillRect(220, 0, 20, 20);
+  } else if (n === 5) {
+    glc.width = 100; glc.height = 50;
+    draw();
+    g.drawImage(glc, 0, 140, 200, 100);
+    g.fillStyle = gl.drawingBufferWidth === 100 && gl.drawingBufferHeight === 50 ? '#0a0' : '#a00';
+    g.fillRect(250, 0, 20, 20);
+    var url = glc.toDataURL(), img = new Image();
+    img.onload = function () { g.drawImage(img, 210, 140, 100, 50); };
+    img.src = url;
+  }
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script>
+</body></html>

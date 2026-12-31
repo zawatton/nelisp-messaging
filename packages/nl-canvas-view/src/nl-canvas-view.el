@@ -317,42 +317,25 @@ the object under the pointer but not the image, so SIZE identifies it there."
                (round (* nl-canvas-view-scale
                          (plist-get (cdr image) :data-height)))))))
 
-(defun nl-canvas-view--extra (host x y type class properties)
-  "Send the event TYPE of CLASS with PROPERTIES at X, Y to the page of HOST."
-  (let ((nl-canvas-host--current host))
-    (nl-canvas-host--running host
-      (nl-canvas-host--with
-       host
-       (lambda ()
-         (nl-canvas-host-dom-dispatch
-          host (nl-canvas-host--target host x y) type class
-          (append (list "clientX" x "clientY" y "pageX" x "pageY" y
-                        "offsetX" x "offsetY" y "x" x "y" y)
-                  properties)
-          t))))
-    (nl-canvas-host--tasks host)))
-
-(defun nl-canvas-view--mouse (state type x y &optional button modifiers)
-  "Send the mouse TYPE (move down up dblclick wheel) at X, Y to STATE.
-BUTTON is the button, or for `wheel' the vertical delta."
+(defun nl-canvas-view--mouse (state type x y &optional button modifiers count)
+  "Send the mouse TYPE (move down up wheel) at X, Y to STATE.
+BUTTON is the button, or for `wheel' the vertical delta.  COUNT is the click
+count of a release."
   (let ((host (nl-canvas-view--state-host state)))
-    (pcase type
-      ('dblclick (nl-canvas-view--extra host x y "dblclick" 'MouseEvent
-                                        (list "button" 0 "detail" 2)))
-      ('wheel (nl-canvas-view--extra host x y "wheel" 'WheelEvent
-                                     (list "deltaX" 0 "deltaY" button
-                                           "deltaZ" 0 "deltaMode" 0)))
-      (_ (nl-canvas-host-mouse host type x y button modifiers)))))
+    (if (eq type 'wheel)
+        (nl-canvas-host-wheel host x y button nil modifiers)
+      (nl-canvas-host-mouse host type x y button modifiers count))))
 
 (defun nl-canvas-view--click (state x y now)
-  "Note a left click at X, Y of STATE at NOW and send dblclick for a second one.
+  "Note a left click at X, Y of STATE at NOW and return its click count.
 nemacs makes no double click events, so they are timed here."
   (let ((old (nl-canvas-view--state-click state)))
     (if (and old (< (- now (nth 0 old)) 0.4)
              (< (abs (- x (nth 1 old))) 5) (< (abs (- y (nth 2 old))) 5))
         (progn (setf (nl-canvas-view--state-click state) nil)
-               (nl-canvas-view--mouse state 'dblclick x y))
-      (setf (nl-canvas-view--state-click state) (list now x y)))))
+               2)
+      (setf (nl-canvas-view--state-click state) (list now x y))
+      1)))
 
 (defun nl-canvas-view-mouse (event)
   "Send the mouse EVENT to the page under it."
@@ -384,9 +367,10 @@ nemacs makes no double click events, so they are timed here."
                   ((memq 'down mods)
                    (nl-canvas-view--mouse state 'down x y button keys))
                   (t (nl-canvas-view--mouse state 'move x y nil keys)
-                     (nl-canvas-view--mouse state 'up x y button keys)
-                     (when (= button 0)
-                       (nl-canvas-view--click state x y (float-time)))))))))))
+                     (nl-canvas-view--mouse
+                      state 'up x y button keys
+                      (and (= button 0)
+                           (nl-canvas-view--click state x y (float-time))))))))))))
 
 ;;;; The mode
 

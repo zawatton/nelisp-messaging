@@ -192,6 +192,9 @@ Return nil if ECMAScript has no such property.  Signal
      ((setq entry (nl-jsregexp--find-names name nl-jsregexp--fixed-properties))
       (cons 'ranges (cdr entry)))
      ((equal name "Assigned") '(not (gc Cn)))
+     ((progn (require 'nl-jsregexp-tables)
+             (setq entry (nl-jsregexp--find-names name nl-jsregexp-tables-emoji)))
+      (cons 'ranges (cdr entry)))
      ((member name nl-jsregexp--binary-properties)
       (signal 'nl-jsregexp-unsupported
               (list (format "no Unicode table for \\p{%s}" name)))))))

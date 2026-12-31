@@ -241,6 +241,32 @@ then shaded 4 times."
      :depth-range (vector 0.0 1.0)
      :attribs attribs :units2d units2d :unitscube unitscube)))
 
+(defun nl-webgl-resize-drawing-buffer (gl width height)
+  "Give GL a new cleared drawing buffer of WIDTH by HEIGHT, as a canvas does.
+The state of GL, the viewport and the scissor box included, stays."
+  (nl-webgl--check gl)
+  (unless (and (integerp width) (integerp height)
+               (<= 1 width nl-webgl-max-size) (<= 1 height nl-webgl-max-size))
+    (nl-webgl--fail "bad drawing buffer size"))
+  (let* ((attributes (nl-webgl--context-attributes gl))
+         (empty (if (plist-get attributes :alpha) 0 255))
+         (n (* width height))
+         (depth (plist-get attributes :depth))
+         (stencil (plist-get attributes :stencil)))
+    (setf (nl-webgl--context-width gl) width
+          (nl-webgl--context-height gl) height
+          (nl-webgl--context-color gl) (make-vector n empty)
+          (nl-webgl--context-depth gl) (and depth (make-vector n #xffffff))
+          (nl-webgl--context-stencil gl) (and stencil (make-vector n 0))
+          (nl-webgl--context-unresolved gl) nil)
+    (when (nl-webgl--context-samples gl)
+      (let ((planes (make-vector 4 nil)))
+        (dotimes (k 4)
+          (aset planes k (vector (make-vector n empty)
+                                 (and depth (make-vector n #xffffff))
+                                 (and stencil (make-vector n 0)))))
+        (setf (nl-webgl--context-samples gl) planes)))))
+
 (defun nl-webgl-get-context-attributes (gl)
   "Return a copy of the attribute plist of GL."
   (nl-webgl--check gl)
