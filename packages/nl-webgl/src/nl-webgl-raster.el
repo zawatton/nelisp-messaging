@@ -10,7 +10,7 @@
 ;;; Commentary:
 
 ;; Triangles are scanned with integer edge functions on a 1/256 pixel grid and
-;; the top-left rule, so two triangles sharing an edge cover every pixel of it
+;; the top-left rule (left and bottom edges in GL coordinates, as browsers do), so two triangles sharing an edge cover every pixel of it
 ;; exactly once.  Each row becomes one span, computed by division, not by
 ;; testing pixels.  Depth and stencil are tested in integers before the
 ;; fragment function runs, and written only if it keeps the fragment.
@@ -25,6 +25,10 @@
 
 (defvar nl-webgl-max-draw-fragments (ash 1 26)
   "Largest number of pixels one draw call may cover before it signals.")
+
+(defvar nl-webgl-subpixel-bits 8
+  "Bits of the fraction of a pixel that triangle vertices are snapped to, 0..8.
+Chromium with SwiftShader uses 4.")
 
 (defconst nl-webgl--state-size 36
   "Length of the draw state.
@@ -172,6 +176,12 @@ pixels, plus BIAS."
 (defsubst nl-webgl--to-byte (f)
   "Return the colour component F clamped to 0..255."
   (cond ((>= f 1.0) 255) ((> f 0.0) (round (* f 255.0))) (t 0)))
+
+(defun nl-webgl--quantized (f max)
+  "Return the colour F, rounded to multiples of 1/MAX, as a byte."
+  (if (= max 0) 255
+    (/ (+ (* (cond ((>= f 1.0) max) ((> f 0.0) (round (* f max))) (t 0)) 255) (/ max 2))
+       max)))
 
 (defun nl-webgl--factor (f s d c sa da ca)
   "Return the blend factor F (0..255) for a channel.
@@ -324,10 +334,17 @@ one, SA, DA and CA the three alphas.  F -1 is SRC_ALPHA_SATURATE of a colour."
                       (setq p (nl-webgl--blend blend r g b a (aref color ci)))
                     (setq p (logior (ash r 24) (ash g 16) (ash b 8) a)))
                   (when quant
-                    (setq p (logior (ash (aref (aref quant 0) (ash p -24)) 24)
-                                    (ash (aref (aref quant 1) (logand (ash p -16) 255)) 16)
-                                    (ash (aref (aref quant 2) (logand (ash p -8) 255)) 8)
-                                    (aref (aref quant 3) (logand p 255)))))
+                    ;; Without blending, round once, from the float colour.
+                    (setq p (if blend
+                                (logior (ash (aref (aref quant 0) (ash p -24)) 24)
+                                        (ash (aref (aref quant 1) (logand (ash p -16) 255)) 16)
+                                        (ash (aref (aref quant 2) (logand (ash p -8) 255)) 8)
+                                        (aref (aref quant 3) (logand p 255)))
+                              (logior
+                               (ash (nl-webgl--quantized (aref out 0) (aref quant 4)) 24)
+                               (ash (nl-webgl--quantized (aref out 1) (aref quant 5)) 16)
+                               (ash (nl-webgl--quantized (aref out 2) (aref quant 6)) 8)
+                               (nl-webgl--quantized (aref out 3) (aref quant 7))))))
                   (unless alpha
                     (setq p (logior p 255)))
                   (if (= bits #xffffffff)
@@ -348,9 +365,12 @@ A, B and C have window coordinates X Y, depth Z in depth buffer units, W = 1/w
 and the varyings in the vertex output vector V (from index 5).  BOUNDS is
 \(X0 Y0 X1 Y1).  CULL is nil or the facing to drop, CCW non-nil when counter
 clockwise is the front, OFFSET nil or (FACTOR . UNITS)."
-  (let* ((fx0 (round (* 256.0 ax))) (fy0 (round (* 256.0 ay)))
-         (fx1 (round (* 256.0 bx))) (fy1 (round (* 256.0 by)))
-         (fx2 (round (* 256.0 cx))) (fy2 (round (* 256.0 cy)))
+  (let* ((bits (max 0 (min 8 nl-webgl-subpixel-bits)))
+         (step (ash 1 (- 8 bits)))
+         (grid (float (ash 1 bits)))
+         (fx0 (* step (round (* grid ax)))) (fy0 (* step (round (* grid ay))))
+         (fx1 (* step (round (* grid bx)))) (fy1 (* step (round (* grid by))))
+         (fx2 (* step (round (* grid cx)))) (fy2 (* step (round (* grid cy))))
          (area (- (* (- fx1 fx0) (- fy2 fy0)) (* (- fx2 fx0) (- fy1 fy0)))))
     (unless (= area 0)
       (let ((front (eq (> area 0) ccw)))
@@ -427,11 +447,11 @@ clockwise is the front, OFFSET nil or (FACTOR . UNITS)."
              (py (+ (* ymin 256) 128))
              ;; Value at the centre of pixel x = 0 of the current row.
              (c0 (+ (* a0 (- 128 fx0)) (* b0 (- py fy0))
-                    (if (or (> a0 0) (and (= a0 0) (< b0 0))) 0 -1)))
+                    (if (or (> a0 0) (and (= a0 0) (> b0 0))) 0 -1)))
              (c1 (+ (* a1 (- 128 fx1)) (* b1 (- py fy1))
-                    (if (or (> a1 0) (and (= a1 0) (< b1 0))) 0 -1)))
+                    (if (or (> a1 0) (and (= a1 0) (> b1 0))) 0 -1)))
              (c2 (+ (* a2 (- 128 fx2)) (* b2 (- py fy2))
-                    (if (or (> a2 0) (and (= a2 0) (< b2 0))) 0 -1)))
+                    (if (or (> a2 0) (and (= a2 0) (> b2 0))) 0 -1)))
              (s0 (* a0 256)) (s1 (* a1 256)) (s2 (* a2 256))
              (t0 (* b0 256)) (t1 (* b1 256)) (t2 (* b2 256))
              (y ymin))
@@ -517,8 +537,8 @@ open segment, so the last pixel of a strip segment is the first of the next."
   (let* ((half (/ size 2.0))
          (x0 (max (nth 0 bounds) (ceiling (- x half 0.5))))
          (x1 (min (nth 2 bounds) (ceiling (- (+ x half) 0.5))))
-         (y0 (max (nth 1 bounds) (1+ (floor (- y half 0.5)))))
-         (y1 (min (nth 3 bounds) (1+ (floor (- (+ y half) 0.5)))))
+         (y0 (max (nth 1 bounds) (ceiling (- y half 0.5))))
+         (y1 (min (nth 3 bounds) (ceiling (- (+ y half) 0.5))))
          (nv (aref st 16))
          (values (make-vector nv 0.0))
          (env (aref st 15)))

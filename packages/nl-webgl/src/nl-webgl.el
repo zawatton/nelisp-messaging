@@ -96,7 +96,7 @@ Vectors are fresh copies; objects are returned as they are, or nil."
      ((eql pname nl-webgl-MAX_COMBINED_TEXTURE_IMAGE_UNITS) nl-webgl-max-units)
      ((eql pname nl-webgl-ALIASED_POINT_SIZE_RANGE) (vector 1 1024))
      ((eql pname nl-webgl-ALIASED_LINE_WIDTH_RANGE) (vector 1 1))
-     ((eql pname nl-webgl-SUBPIXEL_BITS) 8)
+     ((eql pname nl-webgl-SUBPIXEL_BITS) nl-webgl-subpixel-bits)
      ((eql pname nl-webgl-SAMPLES) 0)
      ((eql pname nl-webgl-SAMPLE_BUFFERS) 0)
      ((eql pname nl-webgl-COMPRESSED_TEXTURE_FORMATS) (vector))
@@ -168,7 +168,7 @@ Vectors are fresh copies; objects are returned as they are, or nil."
   '(nl-webgl--span nl-webgl--fill nl-webgl--triangle nl-webgl--emit nl-webgl--draw-triangle
     nl-webgl--assemble nl-webgl--vertex nl-webgl--clip-polygon nl-webgl--between
     nl-webgl--cut nl-webgl--distance nl-webgl--finite-vertex-p nl-webgl--blend
-    nl-webgl--factor nl-webgl--stencil-apply nl-webgl--sample nl-webgl--sample-level
+    nl-webgl--factor nl-webgl--quantized nl-webgl--stencil-apply nl-webgl--sample nl-webgl--sample-level
     nl-webgl--sampler nl-webgl--describe nl-webgl--rho-lod nl-webgl--needs-lod
     nl-webgl--derivative nl-webgl-texture2d nl-webgl-texture2d-varying nl-webgl--line
     nl-webgl--point nl-webgl--flat nl-webgl--draw-line nl-webgl--draw-point

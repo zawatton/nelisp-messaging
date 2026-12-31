@@ -31,16 +31,26 @@
     v))
 
 (defun nl-webgl--quant (format)
-  "Return the tables [R G B A] of the colour FORMAT, or nil for 8 bits."
-  (cond ((or (eql format nl-webgl-RGBA4) (eql format nl-webgl-UNSIGNED_SHORT_4_4_4_4))
-         (let ((v (nl-webgl--quant-table 15))) (vector v v v v)))
-        ((or (eql format nl-webgl-RGB565) (eql format nl-webgl-UNSIGNED_SHORT_5_6_5))
-         (let ((r (nl-webgl--quant-table 31)) (g (nl-webgl--quant-table 63)))
-           (vector r g r (make-vector 256 255))))
-        ((or (eql format nl-webgl-RGB5_A1) (eql format nl-webgl-UNSIGNED_SHORT_5_5_5_1))
-         (let ((r (nl-webgl--quant-table 31))
-               (a (nl-webgl--quant-table 1)))
-           (vector r r r a)))))
+  "Return [R G B A RMAX GMAX BMAX AMAX] for the colour FORMAT, nil for 8 bits.
+R G B A are tables rounding a byte to the precision of the channel, the MAX
+the largest level of each (0 for a missing channel)."
+  (let ((max (cond ((or (eql format nl-webgl-RGBA4)
+                        (eql format nl-webgl-UNSIGNED_SHORT_4_4_4_4))
+                    [15 15 15 15])
+                   ((or (eql format nl-webgl-RGB565)
+                        (eql format nl-webgl-UNSIGNED_SHORT_5_6_5))
+                    [31 63 31 0])
+                   ((or (eql format nl-webgl-RGB5_A1)
+                        (eql format nl-webgl-UNSIGNED_SHORT_5_5_5_1))
+                    [31 31 31 1]))))
+    (when max
+      (let ((v (make-vector 8 nil)))
+        (dotimes (i 4)
+          (let ((m (aref max i)))
+            (aset v i (if (= m 0) (make-vector 256 255) (nl-webgl--quant-table m)))
+            (aset v (+ i 4) m)))
+        v))))
+
 
 ;;;; Objects.
 
