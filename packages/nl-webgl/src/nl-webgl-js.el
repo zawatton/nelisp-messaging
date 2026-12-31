@@ -392,6 +392,11 @@ LISP is the function to call when it is not the one NAME gives."
                             (or (nl-webgl-js--canvas-source-function canvas)
                                 nl-webgl-js-source-function))
                            (converted (mapcar #'nl-webgl-js--value arguments)))
+                      ;; A script's true, false and null are numbers to GL.
+                      (when (and converted
+                                 (string-match-p "\\`\\(?:uniform[1-4][fi]\\|vertexAttrib[1-4]f\\)\\'" name))
+                        (setcdr converted (mapcar (lambda (v) (pcase v ('t 1) ('nil 0) (_ v)))
+                                                  (cdr converted))))
                       (nl-webgl-js--result canvas name (apply function gl converted) converted)))
                 (nl-webgl-error (setq problem (format "%s" (car (cdr err)))) nil)
                 (wrong-number-of-arguments (setq problem "wrong number of arguments") nil)

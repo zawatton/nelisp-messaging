@@ -176,7 +176,8 @@
          (t (setq more nil)))
         (when more
           (nl-glsl--next)
-          (when (plist-get quals key)
+          (when (and (plist-get quals key)
+                     (not (and (eq val 'in) (eq (plist-get quals :storage) 'const))))
             (nl-glsl--fail line "'%s' : repeated qualifier" text))
           ;; 1.00 fixes the order: invariant, storage, precision.
           (when (and (not nl-glsl--es3) (> (or (plist-get quals :rank) 0) rank)

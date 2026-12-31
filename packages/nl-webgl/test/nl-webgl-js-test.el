@@ -42,7 +42,21 @@ var out = [px[0], px[1], px[2], px[3], gl.getError(), info.name, info.type === g
   (should (equal (nwj-run nwj-source "out")
                  "255 128 64 255 0 c true 8 true true  true true false 2")))
 
+;; WebIDL turns a boolean argument of a number into 1 or 0.
+(ert-deftest nl-webgl-js-test-booleans-as-numbers ()
+  (should (equal (nwj-run "var gl = canvas.getContext('webgl');
+var p = gl.createProgram();
+function sh(t, s) { var x = gl.createShader(t); gl.shaderSource(x, s); gl.compileShader(x); gl.attachShader(p, x); }
+sh(gl.VERTEX_SHADER, 'void main(){ gl_Position = vec4(0.); }');
+sh(gl.FRAGMENT_SHADER, 'precision mediump float; uniform bool a, b; uniform float f; void main(){ gl_FragColor = vec4(a, b, f, 1.); }');
+gl.linkProgram(p); gl.useProgram(p);
+var at = n => gl.getUniformLocation(p, n);
+gl.uniform1i(at('a'), true); gl.uniform1i(at('b'), false); gl.uniform1f(at('f'), true);
+var out = [gl.getUniform(p, at('a')), gl.getUniform(p, at('b')) === true, gl.getUniform(p, at('f')), gl.getError()].join(' ');" "out")
+                 "true false 1 0")))
+
 (ert-deftest nl-webgl-js-test-errors ()
+
   (should-error (nwj-run "var gl = canvas.getContext('webgl');
 gl.bindBuffer(gl.ARRAY_BUFFER, gl.createTexture()); var out = '';" "out")
                 :type 'nl-js-uncaught)
