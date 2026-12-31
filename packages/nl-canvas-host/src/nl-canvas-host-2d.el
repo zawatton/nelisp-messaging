@@ -391,7 +391,15 @@ Throw when VALUE is not an image source or is broken."
                (dh (if (= n 2) (nl-canvas-height pic) (nth (if (= n 8) 7 3) args))))
           (nl-canvas-host--guard
             (nl-canvas-host-2d--damage-rect d c dx dy dw dh 2)
-            (apply #'nl-canvas-draw-image c pic args)))))))
+            (apply #'nl-canvas-draw-image c pic args)
+            (nl-canvas-host-2d--read d pic)
+            (nl-canvas-host-2d--read d c)))))))
+
+(defun nl-canvas-host-2d--read (d picture &optional explicit)
+  "Note a read of PICTURE for the context D, see nl-canvas-host-gpu2d."
+  (when (and (nl-canvas-host-gpu2d-read picture explicit)
+             (eq picture (nl-canvas-host-2d--canvas d)))
+    (setf (nl-canvas-host-node-gpu (nl-canvas-host-ctx-node d)) 'reads-often)))
 
 (defun nl-canvas-host-2d--put-image-data (d image x y dx dy dw dh)
   "The putImageData method."
@@ -406,6 +414,7 @@ Throw when VALUE is not an image source or is broken."
          (py (nl-canvas-host-objects--long y))
          (dirty (and dh (mapcar #'nl-canvas-host-objects--long (list dx dy dw dh)))))
     (nl-canvas-host--damage (nl-canvas-host-ctx-node d) px py (+ px w) (+ py h))
+    (nl-canvas-host-2d--read d c t)
     (nl-canvas-host--guard
       (apply #'nl-canvas-put-image-data c
              (nl-canvas--image-data-make :width w :height h :data bytes)
@@ -417,6 +426,7 @@ Throw when VALUE is not an image source or is broken."
   (setq x (nl-canvas-host-objects--long x) y (nl-canvas-host-objects--long y)
         w (nl-canvas-host-objects--long w) h (nl-canvas-host-objects--long h))
   (nl-canvas-host-objects--check-size (abs w) (abs h))
+  (nl-canvas-host-2d--read d (nl-canvas-host-2d--canvas d) t)
   (let ((image (nl-canvas-host--guard
                  (nl-canvas-get-image-data (nl-canvas-host-2d--canvas d) x y w h))))
     (nl-canvas-host-objects-image-data
@@ -697,14 +707,18 @@ Throw when VALUE is not an image source or is broken."
 
 ;;;; getContext
 
-(defun nl-canvas-host-2d--context (node)
-  "Make the 2d context of the canvas NODE."
+(defun nl-canvas-host-2d--context (node &optional frequent)
+  "Make the 2d context of the canvas NODE.
+FREQUENT is non-nil when the script will read it often."
   (let ((d (nl-canvas-host-ctx--make :node node)))
     (nl-canvas-host-2d--reset-state d)
     (setf (nl-canvas-host-node-context-data node) d
           (nl-canvas-host-node-context-type node) "2d"
           (nl-canvas-host-node-context node)
-          (nl-canvas-host--wrap (nl-canvas-host--proto 'CanvasRenderingContext2D) d))))
+          (nl-canvas-host--wrap (nl-canvas-host--proto 'CanvasRenderingContext2D) d))
+    (if frequent
+        (setf (nl-canvas-host-node-gpu node) 'reads-often)
+      (nl-canvas-host-gpu2d-node node))))
 
 (defun nl-canvas-host-2d-resized (node)
   "Reset the context of NODE after its canvas was given a new size."
@@ -721,7 +735,10 @@ Throw when VALUE is not an image source or is broken."
      ((equal name "2d")
       (cond ((equal have "2d") (nl-canvas-host-node-context node))
             (have :null)
-            (t (nl-canvas-host-2d--context node)
+            (t (nl-canvas-host-2d--context
+                node (and (nl-js--objectp attributes)
+                          (eq (nl-js--get attributes (nl-js-to-utf16 "willReadFrequently"))
+                              t)))
                (nl-canvas-host-node-context node))))
      ((or (member name '("webgl" "experimental-webgl"))
           (and (equal name "webgl2") (nl-canvas-host-webgl2-p)))

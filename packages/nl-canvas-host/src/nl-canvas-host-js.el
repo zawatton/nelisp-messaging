@@ -11,6 +11,7 @@
 
 ;;; Code:
 
+(require 'nl-canvas-host-gpu2d)
 (require 'cl-lib)
 (require 'nl-js)
 (require 'nl-canvas)
@@ -263,13 +264,22 @@ Do nothing when FUNCTION is not a function."
   context-type                   ; "2d", "webgl", "webgl2", "bitmaprenderer" or nil
   context-data                   ; record of the 2d context
   broken                         ; an image that failed to load
-  data)                          ; data of the image element
+  data ; data of the image element
+  gpu)                           ; of a 2d canvas: `gpu' or why not
 
 (defconst nl-canvas-host--max-canvas-pixels (* 4096 4096)
   "Most pixels of one canvas.")
 
 (defconst nl-canvas-host--max-total-pixels (* 32 1024 1024)
   "Most pixels of all canvases of a host together.")
+
+(defun nl-canvas-host-gpu2d-node (node)
+  "Choose where the 2d canvas NODE, with a new picture, is drawn."
+  (when (and (equal (nl-canvas-host-node-context-type node) "2d")
+             (nl-canvas-host-node-pic node)
+             (not (eq (nl-canvas-host-node-gpu node) 'reads-often)))
+    (setf (nl-canvas-host-node-gpu node)
+          (nl-canvas-host-gpu2d-attach (nl-canvas-host-node-pic node)))))
 
 (defun nl-canvas-host--resize-node (host node width height)
   "Give the canvas NODE of HOST a new transparent picture of WIDTH by HEIGHT."
@@ -286,10 +296,12 @@ Do nothing when FUNCTION is not a function."
              (= height (nl-canvas-host-node-height node)))
         ;; Same size: clear in place, so that nothing is allocated per frame.
         (nl-canvas-reset (nl-canvas-host-node-pic node))
+      (nl-canvas-host-gpu2d-discard (nl-canvas-host-node-pic node))
       (setf (nl-canvas-host-pixels host) (+ (- (nl-canvas-host-pixels host) old) n)
             (nl-canvas-host-node-pic node)
             ;; An empty canvas keeps one hidden pixel to hold the drawing state.
-            (nl-canvas-create (max 1 width) (max 1 height))))
+            (nl-canvas-create (max 1 width) (max 1 height)))
+      (nl-canvas-host-gpu2d-node node))
     (setf (nl-canvas-host-node-width node) width
           (nl-canvas-host-node-height node) height
           (nl-canvas-host-node-dirty node) t)))

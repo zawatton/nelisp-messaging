@@ -22,6 +22,10 @@
 (require 'nl-canvas-host-2d)
 (require 'nl-canvas-host-dom)
 (require 'nl-canvas-host-html)
+(require 'nl-canvas-host-compile)
+
+(defvar nl-canvas-host--drawn-for (make-hash-table :test 'eq :weakness 'key)
+  "Seconds the frames of a host took, while its loops may still be compiled.")
 
 (defconst nl-canvas-host--frame-ms (/ 1000.0 60)
   "Milliseconds between animation frames.")
@@ -314,7 +318,9 @@ newline or starts with <).  OPTIONS is a plist:
   :epoch MS      the time of `Date' at the start (the real time)
   :step-limit N  loop iterations and calls per entry (100000000)
   :time-limit S  seconds per entry (60)
-  :compile       non-nil: byte compile the drawing loops first
+  :compile       nil: do not byte compile the drawing loops (else they come
+                 from the cache of nl-js, or are compiled after the frames
+                 have taken `nl-canvas-host-compile-after' seconds)
 Signal `nl-canvas-host-error' when it cannot be read."
   (nl-canvas-host--public
     (unless (and (stringp file-or-source) (< (length file-or-source) nl-canvas-host-html--max-size))
@@ -356,8 +362,11 @@ Signal `nl-canvas-host-error' when it cannot be read."
                                  (plist-get options :fonts)))))
       (unless (and (integerp width) (integerp height) (< 0 width 8193) (< 0 height 8193))
         (nl-canvas-host--error "Bad window size"))
-      (when (plist-get options :compile)
-        (nl-canvas-compile))
+      (when (or (not (plist-member options :compile)) (plist-get options :compile))
+        (when nl-canvas-host-gpu (nl-canvas-host-gpu2d-load))
+        (nl-canvas-host-compile-start)
+        (puthash host 0.0 nl-canvas-host--drawn-for))
+      (nl-canvas-host--report-start host)
       (nl-canvas-host--compiling
       (setf (nl-canvas-host-realm host)
             (nl-js-make-realm
@@ -441,6 +450,17 @@ Signal `nl-canvas-host-error' when it cannot be read."
       (nl-canvas-host--running host
         (nl-js--enter realm (lambda () (funcall (cdr f) :undefined now)))))))
 
+(defun nl-canvas-host--timed (host start)
+  "Add the time since START to HOST; compile when it has drawn long enough."
+  (let ((sum (gethash host nl-canvas-host--drawn-for)))
+    (when sum
+      (setq sum (+ sum (- (float-time) start)))
+      (if (< sum nl-canvas-host-compile-after)
+          (puthash host sum nl-canvas-host--drawn-for)
+        (remhash host nl-canvas-host--drawn-for)
+        (unless (nl-canvas-host-compile-load)
+          (nl-canvas-host-compile-now))))))
+
 (defun nl-canvas-host-frame (host time)
   "Run the timers and animation frames of HOST up to TIME milliseconds.
 Animation frames come 60 times a second.  Return HOST."
@@ -448,6 +468,7 @@ Animation frames come 60 times a second.  Return HOST."
     (unless (and (numberp time) (nl-canvas-host--finite time) (< time 1e10))
       (nl-canvas-host--error "Bad time"))
     (let ((realm (nl-canvas-host-realm host))
+          (start (float-time))
           (frames 0))
       (nl-canvas-host--tasks host)
       (let ((next (* (1+ (nl-canvas-host-vsync host)) nl-canvas-host--frame-ms)))
@@ -470,8 +491,63 @@ Animation frames come 60 times a second.  Return HOST."
         (nl-canvas-host--timers host time)
         (setf (nl-canvas-host-time host) (float time)))
       (nl-canvas-host--tasks host)
-      (nl-canvas-host-webgl-composite host))
+      (nl-canvas-host-webgl-composite host)
+      ;; A canvas which the CPU had to read again and again goes back to it.
+      (dolist (node (nl-canvas-host-nodes host))
+        (when (and (eq (nl-canvas-host-node-gpu node) 'gpu)
+                   (nl-canvas-host-gpu2d-read (nl-canvas-host-node-pic node)))
+          (setf (nl-canvas-host-node-gpu node) 'reads-often)))
+      (nl-canvas-host--timed host start))
     host))
+
+;;;; Closing
+
+(defun nl-canvas-host-close (host)
+  "Free the GPU memory of the canvases of HOST.
+Their pictures stay, on the CPU without being read back: they are blank or
+old, so draw nothing more with HOST."
+  (dolist (node (nl-canvas-host-nodes host))
+    (nl-canvas-host-gpu2d-discard (nl-canvas-host-node-pic node)))
+  (when (fboundp 'nl-canvas-gpu-flush)
+    (nl-canvas-gpu-flush))
+  (remhash host nl-canvas-host--drawn-for)
+  nil)
+
+;;;; Report
+
+(declare-function nl-canvas-gpu-compile "nl-canvas-gpu")
+(declare-function nl-canvas-gpu-stats "nl-canvas-gpu")
+
+(defvar nl-canvas-host--report-base (make-hash-table :test 'eq :weakness 'key)
+  "The GPU counters when each host was opened.")
+
+(defun nl-canvas-host--report-stats ()
+  (and (featurep 'nl-canvas-gpu) (nl-canvas-gpu-stats)))
+
+(defun nl-canvas-host--report-start (host)
+  (puthash host (nl-canvas-host--report-stats) nl-canvas-host--report-base))
+
+(defun nl-canvas-host-report (host)
+  "Where the 2d canvases of HOST were drawn, since it was opened.
+Return a plist: :canvases, a list of (WIDTH HEIGHT WHERE), WHERE being `gpu' or
+why the canvas is on the CPU; :draws, the dispatches sent to the GPU;
+:fallbacks, an alist (KIND . COUNT) of what the CPU did for a GPU canvas.
+The counts are those of the process, so they include other hosts drawing
+meanwhile."
+  (let ((now (nl-canvas-host--report-stats))
+        (base (gethash host nl-canvas-host--report-base))
+        canvases fallbacks)
+    (dolist (node (nl-canvas-host-nodes host))
+      (when (equal (nl-canvas-host-node-context-type node) "2d")
+        (push (list (nl-canvas-host-node-width node) (nl-canvas-host-node-height node)
+                    (nl-canvas-host-node-gpu node))
+              canvases)))
+    (dolist (f (plist-get now :fallbacks))
+      (let ((n (- (cdr f) (or (cdr (assq (car f) (plist-get base :fallbacks))) 0))))
+        (when (> n 0) (push (cons (car f) n) fallbacks))))
+    (list :canvases canvases
+          :draws (- (or (plist-get now :draws) 0) (or (plist-get base :draws) 0))
+          :fallbacks fallbacks)))
 
 ;;;; Pictures
 

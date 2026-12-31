@@ -585,6 +585,46 @@ console.log(gl instanceof WebGLRenderingContext, gl.getContextAttributes().stenc
   typeof gl.getExtension('WEBGL_lose_context'), typeof WebGL2RenderingContext)")
                  '("function function" "true true object undefined"))))
 
+(defvar nl-canvas-host-gpu)
+(defvar nl-canvas-host-gpu-min-pixels)
+(defvar nelisp-gpu-server-bin)
+
+(defconst nl-canvas-host-test--gpu-page
+  "<canvas id=\"a\" width=\"200\" height=\"100\"></canvas>
+<canvas id=\"b\" width=\"20\" height=\"20\"></canvas><script>
+var a = document.getElementById('a').getContext('2d');
+var b = document.getElementById('b').getContext('2d');
+a.fillStyle = 'red'; a.beginPath(); a.arc(50, 50, 40, 0, 7); a.fill();
+b.fillRect(0, 0, 4, 4);
+for (var i = 0; i < 6; i++) console.log(a.getImageData(50, 50, 1, 1).data[0]);
+</script>")
+
+(ert-deftest nl-canvas-host-gpu-2d-choice ()
+  "Small and often read canvases are on the CPU, and the report says so."
+  (dolist (dir (list (getenv "NL_GPU_LISP")))
+    (when dir (add-to-list 'load-path dir)))
+  (unless (require 'nl-canvas-gpu nil t) (ert-skip "no nelisp-gpu"))
+  (when (getenv "NL_GPU_SERVER")
+    (setq nelisp-gpu-server-bin (getenv "NL_GPU_SERVER")))
+  (unless (nl-canvas-gpu-available-p) (ert-skip "no usable GPU"))
+  (let* ((nl-canvas-host-gpu t)
+         (nl-canvas-host-gpu-min-pixels (* 128 128))
+         (logged nil)
+         (host (nl-canvas-host-open
+                nl-canvas-host-test--gpu-page
+                :console (lambda (_ text) (push text logged))))
+         (report (nl-canvas-host-report host)))
+    (should (equal logged '("255" "255" "255" "255" "255" "255")))
+    (should (equal (sort (mapcar (lambda (c) (nth 2 c)) (plist-get report :canvases))
+                         (lambda (x y) (string< (symbol-name x) (symbol-name y))))
+                   '(reads-often small)))
+    (should (> (plist-get report :draws) 0))
+    (nl-canvas-host-close host)
+    (should-not (cl-some (lambda (n)
+                           (let ((p (nl-canvas-host-node-pic n)))
+                             (and p (nl-canvas-gpu-p p))))
+                         (nl-canvas-host-nodes host)))))
+
 (provide 'nl-canvas-host-test)
 
 ;;; nl-canvas-host-test.el ends here

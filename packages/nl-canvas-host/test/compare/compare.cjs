@@ -247,7 +247,7 @@ function compare(a, b, edge) {
   const extra = nelisp && process.env.NELISP_COMPAT ? ['-L', process.env.NELISP_COMPAT] : [];
   if (process.env.NL_GPU === '1') {
     if (!process.env.NL_GPU_LISP) throw new Error('NL_GPU=1 needs NL_GPU_LISP');
-    src.push('-L', path.join(root, 'packages', 'nl-webgl-gpu', 'src'), '-L', process.env.NL_GPU_LISP);
+    src.push('-L', path.join(root, 'packages', 'nl-canvas-gpu', 'src'), '-L', path.join(root, 'packages', 'nl-webgl-gpu', 'src'), '-L', process.env.NL_GPU_LISP);
   }
   const env = Object.assign({}, process.env, { NL_SEED: String(SEED), NL_EPOCH: String(EPOCH), NL_FONT: font });
   if (nelisp) env.NELISP_NO_RUNTIME_DUMP = env.NELISP_NO_RUNTIME_DUMP || "1";  // the plain start
@@ -276,6 +276,7 @@ function compare(a, b, edge) {
     if (!ok) failed++;
     console.log(`${name.padEnd(12)} ${ok ? 'ok  ' : 'FAIL'}${line}`);
   }
+  if (process.env.NL_GPU === '1') for (const l of log.split('\n').filter(l => l.startsWith('2d '))) console.log(l.slice(0, 160));
   for (const l of log.split('\n').filter(l => /^(ERR|warn)/.test(l)).slice(0, 8)) console.log(l.slice(0, 200));
   console.log(`canvas-host-compare.sh: ${impl} ${jobs.length} programs, ${shots} frames, ${failed} failed`);
   if (!process.env.NL_LOOK) fs.rmSync(tmp, { recursive: true, force: true });

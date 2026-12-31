@@ -381,7 +381,9 @@ Colours are ARGB words; a factor is 0 zero, 1 one, 2 other, 3 inverse."
 
 (cl-defstruct (nl-canvas-gpu--state (:constructor nl-canvas-gpu--state-make)
                                     (:copier nil))
-  canvas handle where (tick 0))
+  canvas handle where (tick 0)
+  ;; How often the picture was wanted on the CPU.
+  (reads 0))
 
 (defconst nl-canvas-gpu--none 4294967295
   "Offset meaning that there is no coverage.")
@@ -401,16 +403,19 @@ Colours are ARGB words; a factor is 0 zero, 1 one, 2 other, 3 inverse."
 (defvar nl-canvas-gpu--luts nil "Alist (LUT . BYTES) of gradient tables.")
 (defvar nl-canvas-gpu--fallbacks nil "Alist (REASON . COUNT).")
 (defvar nl-canvas-gpu--submissions 0)
+(defvar nl-canvas-gpu--draws 0 "Dispatches queued for the GPU.")
 
 (defun nl-canvas-gpu-stats ()
   "Return the counts of batches and of operations done on the CPU."
   (list :submissions nl-canvas-gpu--submissions
+        :draws nl-canvas-gpu--draws
         :fallbacks (copy-tree nl-canvas-gpu--fallbacks)))
 
 (defun nl-canvas-gpu-reset-stats ()
   "Forget the counts of `nl-canvas-gpu-stats'."
   (setq nl-canvas-gpu--fallbacks nil
-        nl-canvas-gpu--submissions 0))
+        nl-canvas-gpu--submissions 0
+        nl-canvas-gpu--draws 0))
 
 (defun nl-canvas-gpu--fallback (reason)
   "Count REASON and return nil."
@@ -493,7 +498,8 @@ Colours are ARGB words; a factor is 0 zero, 1 one, 2 other, 3 inverse."
   (setq local (or local 64))
   (push (list kernel handles push (/ (+ items local -1) local))
         nl-canvas-gpu--pending)
-  (setq nl-canvas-gpu--count (1+ nl-canvas-gpu--count)))
+  (setq nl-canvas-gpu--count (1+ nl-canvas-gpu--count)
+        nl-canvas-gpu--draws (1+ nl-canvas-gpu--draws)))
 
 (defun nl-canvas-gpu--limit ()
   "Submit when enough has been collected.  Called between operations."
@@ -641,6 +647,7 @@ The canvases KEEP must stay on the GPU."
        (nl-canvas-gpu--read state 0 (nl-canvas-gpu--size canvas))
        (nl-canvas--canvas-pixels canvas))
       (nl-canvas-gpu--fallback 'read-back)
+      (nl-canvas-gpu-note-read canvas)
       (setf (nl-canvas-gpu--state-where state) 'both))
     (when write
       (setf (nl-canvas-gpu--state-where state) 'cpu))))
@@ -721,23 +728,49 @@ The canvases KEEP must stay on the GPU."
         (when (and (> w 0) (> h 0))
           (if rect
               (list x y w h nl-canvas-gpu--none)
-            (let ((cover (make-string (* w h) 0)))
-              (nl-canvas--raster
-               polygons evenodd bounds width
-               (lambda (row from to cov)
-                 (let ((j (- row y)))
-                   (when (and (>= j 0) (< j h))
-                     (let ((at (+ (* j w) (- (max from x) x)))
-                           (base (* row width))
-                           (i (max from x))
-                           (end (min to (+ x w))))
-                       (while (< i end)
-                         (let ((c (aref cov i)))
-                           (when mask
-                             (setq c (/ (+ (* c (aref mask (+ base i))) 127) 255)))
-                           (unless (= c 0) (aset cover at c)))
-                         (setq i (1+ i) at (1+ at))))))))
-              (list x y w h (nl-canvas-gpu--append cover)))))))))
+            (list x y w h
+                  (nl-canvas-gpu--append
+                   (nl-canvas-gpu--coverage-of
+                    polygons evenodd bounds width mask x y w h)))))))))
+
+(defun nl-canvas-gpu--coverage-of (polygons evenodd bounds width mask x y w h)
+  "The coverage bytes of POLYGONS in the rectangle X Y W H, times MASK."
+  (let* ((cover (make-string (* w h) 0))
+         (shape (and mask (gethash mask nl-canvas--mask-shapes)))
+         (solid (and shape (cdr shape)))
+         (lines (make-vector 256 nil))
+         (put (lambda (row from to cov value)
+                ;; The pixels FROM below TO, of COV or else all VALUE.
+                (let ((at (+ (* (- row y) w) (- from x)))
+                      (base (* row width)))
+                  (while (< from to)
+                    (let ((c (if cov (aref cov from) value)))
+                      (when mask
+                        (setq c (/ (+ (* c (aref mask (+ base from))) 127) 255)))
+                      (unless (= c 0) (aset cover at c)))
+                    (setq from (1+ from) at (1+ at)))))))
+    (nl-canvas--raster
+     polygons evenodd bounds width
+     (lambda (row from to cov)
+       (when (and (>= row y) (< row (+ y h)))
+         (funcall put row (max from x) (min to (+ x w)) cov nil)))
+     (lambda (row from to value)
+       (when (and (>= row y) (< row (+ y h)))
+         (setq from (max from x) to (min to (+ x w)))
+         ;; The part which the mask leaves alone is copied as a whole.
+         (let ((a from) (b from))
+           (cond ((not mask) (setq b to))
+                 ((and solid (>= row (aref solid 1)) (< row (aref solid 3)))
+                  (setq a (max from (min to (aref solid 0)))
+                        b (max a (min to (aref solid 2))))))
+           (funcall put row from a nil value)
+           (when (< a b)
+             (let ((line (or (aref lines value)
+                             (aset lines value (fillarray (make-string w 0) value)))))
+               (store-substring cover (+ (* (- row y) w) (- a x))
+                                (substring line 0 (- b a)))))
+           (funcall put row (max a b) to nil value)))))
+    cover))
 
 (defun nl-canvas-gpu--lut (lut)
   (or (cdr (assq lut nl-canvas-gpu--luts))
@@ -997,6 +1030,7 @@ The canvases KEEP must stay on the GPU."
 
 (defconst nl-canvas-gpu--hot-functions
   '(nl-canvas-gpu--bytes nl-canvas-gpu--unbytes nl-canvas-gpu--cover
+    nl-canvas-gpu--coverage-of
     nl-canvas-gpu--queue nl-canvas-gpu--append nl-canvas-gpu--paint
     nl-canvas-gpu--fill nl-canvas-gpu--handle nl-canvas-gpu--image-data
     nl-canvas-gpu-flush nl-canvas-gpu--picture nl-canvas-gpu--composite))
@@ -1058,6 +1092,34 @@ ordinary one."
       ;; A uniform canvas needs no upload.
       (nl-canvas-gpu--upload-uniform canvas))
     canvas))
+
+(defun nl-canvas-gpu-attach (canvas)
+  "Let the GPU draw CANVAS, an ordinary one, keeping its picture.
+Return non-nil when it now does."
+  (or (nl-canvas-gpu-p canvas)
+      (when (and (<= (nl-canvas-gpu--size canvas) (* 2048 2048))
+                 (nl-canvas-gpu-available-p))
+        (nl-canvas-gpu--attach
+         canvas (nl-canvas-gpu--state-make :canvas canvas :where 'cpu))
+        t)))
+
+(defun nl-canvas-gpu-discard (canvas)
+  "Forget the GPU copy of CANVAS, whose picture is not wanted any more."
+  (let ((state (nl-canvas-gpu--state canvas)))
+    (when state
+      (nl-canvas-gpu--drop state)
+      (setf (nl-canvas--canvas-backend canvas) nil))))
+
+(defun nl-canvas-gpu-note-read (canvas)
+  "Count a read of CANVAS by the CPU and return the number of them.
+The count is 0 for a canvas which is not on the GPU."
+  (let ((state (nl-canvas-gpu--state canvas)))
+    (if state (cl-incf (nl-canvas-gpu--state-reads state)) 0)))
+
+(defun nl-canvas-gpu-reads (canvas)
+  "The number of reads of CANVAS by the CPU, see `nl-canvas-gpu-note-read'."
+  (let ((state (nl-canvas-gpu--state canvas)))
+    (if state (nl-canvas-gpu--state-reads state) 0)))
 
 (defun nl-canvas-gpu--upload-uniform (canvas)
   (let ((state (nl-canvas-gpu--state canvas))
