@@ -50,10 +50,21 @@
 (require 'nl-webgl)
 (defvar nl-webgl2--constant-names)
 
-(defvar nl-webgl-enable-webgl2 nil
-  "Non-nil lets `getContext' of \"webgl2\" make a WebGL 2 context.
-It is off because WebGL 2 is not complete: libraries that find it choose it
-over WebGL 1.  Set it before the canvas or the document is made.")
+(defvar nl-webgl-enable-webgl2 'gpu
+  "Whether `getContext' of \"webgl2\" makes a WebGL 2 context.
+`gpu' (the default): only where a GPU back end draws new contexts, as the CPU
+rasterizer needs seconds per frame and libraries that find WebGL 2 choose it
+over WebGL 1.  nil: never.  Any other value: always.  Set it before the canvas
+or the document is made.")
+
+(defvar nl-webgl-webgl2-gpu-functions nil
+  "Functions returning non-nil when a GPU back end will draw new contexts.")
+
+(defun nl-webgl-webgl2-enabled-p ()
+  "Return non-nil when pages get WebGL 2, by `nl-webgl-enable-webgl2'."
+  (if (eq nl-webgl-enable-webgl2 'gpu)
+      (run-hook-with-args-until-success 'nl-webgl-webgl2-gpu-functions)
+    nl-webgl-enable-webgl2))
 
 (cl-defstruct (nl-webgl-js--canvas (:constructor nl-webgl-js--canvas-make) (:copier nil))
   realm object width height gl context wrappers prototypes (extensions nil) on-draw source-function
@@ -578,7 +589,7 @@ LISP is the function to call when it is not the one NAME gives."
 (defun nl-webgl-js--kind (kind)
   "Return the context kind that getContext of KIND makes, or nil."
   (cond ((member kind '("webgl" "experimental-webgl")) "webgl")
-        ((and nl-webgl-enable-webgl2 (equal kind "webgl2")) "webgl2")))
+        ((and (equal kind "webgl2") (nl-webgl-webgl2-enabled-p)) "webgl2")))
 
 (defun nl-webgl-js--get-context (canvas kind attributes)
   "Return the context of CANVAS for getContext of KIND with ATTRIBUTES, or :null."
@@ -649,7 +660,7 @@ LISP is the function to call when it is not the one NAME gives."
 (defun nl-webgl-js--class-names ()
   "Return the names of the classes a realm gets, the context class first."
   (let ((one (cons "WebGLRenderingContext" nl-webgl-js--classes)))
-    (if nl-webgl-enable-webgl2
+    (if (nl-webgl-webgl2-enabled-p)
         (progn (require 'nl-webgl2)
                (append one (cons "WebGL2RenderingContext" nl-webgl-js--classes2)))
       one)))

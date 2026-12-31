@@ -41,7 +41,8 @@
 (defun render--one (job out)
   "Draw the frames of JOB into the directory OUT."
   (pcase-let* ((`(,name ,file ,times ,events) job)
-               (nl-webgl-enable-webgl2 (render--webgl2-p file))
+               ;; Else as a host leaves it: WebGL 2 where the GPU draws.
+               (nl-webgl-enable-webgl2 (if (render--webgl2-p file) t 'gpu))
                (font (getenv "NL_FONT"))
                (host (nl-canvas-host-open
                       file

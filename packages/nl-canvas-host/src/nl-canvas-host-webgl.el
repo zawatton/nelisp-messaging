@@ -21,6 +21,9 @@
 (declare-function nl-webgl-js-picture "nl-webgl-js")
 (declare-function nl-webgl-js--canvas-gl "nl-webgl-js")
 (declare-function nl-webgl-gpu-attach "nl-webgl-gpu")
+(declare-function nl-webgl-gpu-end-frame "nl-webgl-gpu")
+(declare-function nl-webgl-gpu-available-p "nl-webgl-gpu")
+(declare-function nl-webgl-webgl2-enabled-p "nl-webgl-js")
 
 (defvar nl-canvas-host-webgl-kind "webgl"
   "The kind of the context being made: \"webgl\" or \"webgl2\".
@@ -28,7 +31,17 @@
 
 (defun nl-canvas-host-webgl2-p ()
   "Non-nil when pages may have WebGL 2: see `nl-webgl-enable-webgl2'."
-  (bound-and-true-p nl-webgl-enable-webgl2))
+  (and (require 'nl-webgl-js nil t)
+       (nl-webgl-webgl2-enabled-p)))
+
+(defun nl-canvas-host-webgl--gpu-p ()
+  "Non-nil when the host draws WebGL on a GPU."
+  (and (bound-and-true-p nl-canvas-host-gpu)
+       (require 'nl-webgl-gpu nil t)
+       (nl-webgl-gpu-available-p)))
+
+(defvar nl-webgl-webgl2-gpu-functions)
+(add-hook 'nl-webgl-webgl2-gpu-functions #'nl-canvas-host-webgl--gpu-p)
 
 (defcustom nl-canvas-host-gpu t
   "Non-nil to draw WebGL pages on the GPU when nl-webgl-gpu finds one.
@@ -135,6 +148,9 @@ Only a canvas of the document is shown, and so loses its drawing buffer."
                  (nl-canvas-host-webgl--state-drawn state)
                  (> (nl-canvas-host-node-width node) 0)
                  (> (nl-canvas-host-node-height node) 0))
+        (when (fboundp 'nl-webgl-gpu-end-frame)
+          (nl-webgl-gpu-end-frame
+           (nl-webgl-js--canvas-gl (nl-canvas-host-webgl--state-handle state))))
         (setf (nl-canvas-host-node-pic node)
               (nl-webgl-js-picture (nl-canvas-host-webgl--state-handle state)
                                    (nl-canvas-host-webgl--shown-p host node)
