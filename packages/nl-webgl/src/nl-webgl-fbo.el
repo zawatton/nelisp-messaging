@@ -281,6 +281,19 @@ the largest level of each (0 for a missing channel)."
              (vector (aref level 0) (aref level 1)
                      (cons (aref level 2) (aref level 3)) (aref level 4)))))))
 
+(defun nl-webgl--depth-plane (a)
+  "Return the vector of depths of the attachment A."
+  (if (nl-webgl--renderbuffer-p (aref a 0))
+      (nl-webgl--renderbuffer-depth (aref a 0))
+    (aref (nl-webgl--image-of a) 3)))
+
+(defun nl-webgl--stencil-plane (a)
+  "Return the vector of stencil values of the depth and stencil attachment A."
+  (let ((object (aref a 0)))
+    (if (nl-webgl--renderbuffer-p object)
+        (nl-webgl--renderbuffer-stencil object)
+      (aref (aref (aref (nl-webgl--texture-faces object) 0) (aref a 2)) 5))))
+
 (defun nl-webgl--framebuffer-status (fb)
   "Return the completeness status of the framebuffer FB."
   (let ((color (nl-webgl--framebuffer-color fb))
@@ -299,10 +312,16 @@ the largest level of each (0 for a missing channel)."
                             (cond
                              ((eq (car slot) 'color)
                               (if (consp format)
-                                  (memql (car format) (list nl-webgl-RGBA nl-webgl-RGB))
+                                  (and (memql (car format) (list nl-webgl-RGBA nl-webgl-RGB))
+                                       (not (eql (cdr format) nl-webgl-FLOAT)))
                                 (memql format (list nl-webgl-RGBA4 nl-webgl-RGB565
                                                     nl-webgl-RGB5_A1))))
-                             ((consp format) nil)
+                             ;; Textures of WEBGL_depth_texture.
+                             ((consp format)
+                              (cond ((eq (car slot) 'depth)
+                                     (eql (car format) nl-webgl-DEPTH_COMPONENT))
+                                    ((eq (car slot) 'both)
+                                     (eql (car format) nl-webgl-DEPTH_STENCIL))))
                              ((eq (car slot) 'depth) (= format nl-webgl-DEPTH_COMPONENT16))
                              ((eq (car slot) 'stencil) (= format nl-webgl-STENCIL_INDEX8))
                              (t (= format nl-webgl-DEPTH_STENCIL))))))
@@ -351,11 +370,15 @@ the largest level of each (0 for a missing channel)."
                (format (and color (aref image 2)))
                (kind (if (consp format) (cdr format) format)))
           (vector (and color (aref image 3)) 0 w w (aref image 1)
-                  (cond (depth (nl-webgl--renderbuffer-depth (aref depth 0)))
-                        (both (nl-webgl--renderbuffer-depth (aref both 0))))
-                  (if both 24 16)
+                  (cond ((or depth both) (nl-webgl--depth-plane (or depth both))))
+                  (cond ((and depth (not (nl-webgl--renderbuffer-p (aref depth 0))))
+                         (if (eql (cdr (aref (nl-webgl--image-of depth) 2))
+                                  nl-webgl-UNSIGNED_SHORT)
+                             16 24))
+                        (both 24)
+                        (t 16))
                   (cond (stencil (nl-webgl--renderbuffer-stencil (aref stencil 0)))
-                        (both (nl-webgl--renderbuffer-stencil (aref both 0))))
+                        (both (nl-webgl--stencil-plane both)))
                   (and color (nl-webgl--quant kind))
                   (cond ((consp format) (= (car format) nl-webgl-RGBA))
                         (color (not (= format nl-webgl-RGB565))))))))))

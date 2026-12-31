@@ -1,6 +1,6 @@
 // Helpers the programs share, in the manner of tutorial code.
 var canvas = document.getElementById('c');
-var gl = canvas.getContext('webgl', { antialias: false, stencil: true });
+var gl = canvas.getContext('webgl', { antialias: false, stencil: true, preserveDrawingBuffer: true });
 function shader(type, source) {
   var s = gl.createShader(type);
   gl.shaderSource(s, source);
@@ -91,3 +91,21 @@ function clear(r, g, b) {
 }
 var quad = [-1, -1, 1, -1, -1, 1, -1, 1, 1, -1, 1, 1];
 var precision = 'precision mediump float;\n';
+
+// Show a texture on the canvas, four texels wide at each edge.
+function show() {
+  var p = program('attribute vec2 a; varying vec2 v; void main(){ v = a * 0.5 + 0.5; gl_Position = vec4(a, 0.0, 1.0); }',
+    precision + 'uniform sampler2D s; varying vec2 v; void main(){ vec4 c = texture2D(s, v); gl_FragColor = vec4(mix(vec3(0.0, 0.3, 0.6), c.rgb, c.a), 1.0); }');
+  attribute(p, 'a', quad, 2);
+  gl.drawArrays(gl.TRIANGLES, 0, 6);
+}
+function emptyTexture() {
+  var t = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, t);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  return t;
+}
+function upload(source) { gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, source); }
