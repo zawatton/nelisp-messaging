@@ -25,7 +25,7 @@
 (defun nl-webgl--float-bits (x)
   "Return the IEEE single precision bits of the float X."
   (cond ((/= x x) #x7fc00000)
-        ((= x 0.0) (if (< (copysign 1.0 x) 0) #x80000000 0))
+        ((= x 0.0) (if (< (/ 1.0 x) 0) #x80000000 0))
         (t (let ((sign (if (< x 0) #x80000000 0))
                  (a (abs x)))
              (if (>= a 3.4028235677973366e38)
