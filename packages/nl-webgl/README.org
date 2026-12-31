@@ -132,9 +132,8 @@ What nl-glsl does not give, and what is done instead:
 #+end_src
 
 Extensions, each off until =getExtension= asks for it: =ANGLE_instanced_arrays=,
-=OES_element_index_uint=, =OES_standard_derivatives=, =OES_texture_float=, =OES_vertex_array_object= and
-=WEBGL_depth_texture=.  Float textures are sampled with nearest filtering only (there is no
-=OES_texture_float_linear=) and cannot be rendered to: a framebuffer with one is incomplete.
+=OES_element_index_uint=, =OES_standard_derivatives=, =OES_texture_float=, =OES_texture_float_linear=,
+=OES_vertex_array_object= and =WEBGL_depth_texture= (see /Float textures/ below).
 The drawing buffer keeps the size the canvas has at the first =getContext=.
 
 * Images and 2D canvases
@@ -163,6 +162,29 @@ The programs of =test/lib-apps= use gl-matrix 3.4.3 and TWGL 5.5.4 (both MIT), w
 Chromium's pictures, but for one antialiased pixel in two of them.  Run with
 =NL_LIBS=DIRECTORY tools/webgl-compare.sh=.  regl does not run: it builds its draw functions with the
 =Function= constructor, which nl-js does not have.
+
+* Where a frame goes on a plain NeLisp
+
+At 400x300, milliseconds, measured by leaving out one stage after another (timings vary by about 10%
+between runs):
+
+|                                  | shading | setup and rows | clip and project | vertex and rest |
+|----------------------------------+---------+----------------+------------------+-----------------|
+| textured cube (generated loop)   |     320 |              5 |                0 |              19 |
+| textured cube (general loop)     |     860 |              6 |                0 |              18 |
+| 5,000 triangles (generated loop) |     660 |            175 |              100 |             210 |
+
+The "general loop" row has =nl-webgl-specialize= nil and includes the fragment program, which the generated
+loops replace.  A textured, filtered, depth-tested pixel costs about 4 µs, a span 4 µs more.  NeLisp has no
+byte or native compiler for these loops, so only doing less helps.
+
+* Float textures
+
+With =OES_texture_float= a texture holds floats.  =OES_texture_float_linear= filters them, mipmap levels the
+program uploaded included.  An RGBA float texture can be the colour buffer of a framebuffer: nothing is
+clamped, blending and the colour mask work, and =readPixels= gives floats into a =Float32Array=.  RGB float
+textures and float renderbuffers cannot be drawn to, =generateMipmap= does not take float textures, the blend
+colour is still clamped, and =WEBGL_color_buffer_float= and half floats are not offered.
 
 * Antialiasing
 
