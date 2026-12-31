@@ -5,8 +5,9 @@
 ;;; Commentary:
 
 ;; The names \p{...} accepts and the case equivalence tables of ignoreCase.
-;; General_Category comes from the runtime's `get-char-code-property'.  The
-;; runtimes have no Script property, so Script names are only validated.
+;; General_Category, Script and Script_Extensions come from the tables of
+;; nl-jsregexp-tables.el, loaded when first needed; nothing is asked of the
+;; runtime's Unicode data.
 
 ;;; Code:
 
@@ -67,44 +68,89 @@ space XID_Continue XIDC XID_Start XIDS")
     "RGI_Emoji_ZWJ_Sequence")
   "Names of the properties of strings, allowed with the v flag only.")
 
-(defconst nl-jsregexp--scripts
-  (split-string "
-Adlam Ahom Anatolian_Hieroglyphs Arabic Armenian Avestan Balinese Bamum
-Bassa_Vah Batak Bengali Beria_Erfe Bhaiksuki Bopomofo Brahmi Braille
-Buginese Buhid Canadian_Aboriginal Carian Caucasian_Albanian Chakma Cham
-Cherokee Chorasmian Common Coptic Cuneiform Cypriot Cypro_Minoan Cyrillic
-Deseret Devanagari Dives_Akuru Dogra Duployan Egyptian_Hieroglyphs Elbasan
-Elymaic Ethiopic Garay Georgian Glagolitic Gothic Grantha Greek Gujarati
-Gunjala_Gondi Gurmukhi Gurung_Khema Han Hangul Hanifi_Rohingya Hanunoo
-Hatran Hebrew Hiragana Imperial_Aramaic Inherited Inscriptional_Pahlavi
-Inscriptional_Parthian Javanese Kaithi Kannada Katakana Kawi Kayah_Li
-Kharoshthi Khitan_Small_Script Khmer Khojki Khudawadi Kirat_Rai Lao Latin
-Lepcha Limbu Linear_A Linear_B Lisu Lycian Lydian Mahajani Makasar
-Malayalam Mandaic Manichaean Marchen Masaram_Gondi Medefaidrin Meetei_Mayek
-Mende_Kikakui Meroitic_Cursive Meroitic_Hieroglyphs Miao Modi Mongolian Mro
-Multani Myanmar Nabataean Nag_Mundari Nandinagari New_Tai_Lue Newa Nko
-Nushu Nyiakeng_Puachue_Hmong Ogham Ol_Chiki Ol_Onal Old_Hungarian
-Old_Italic Old_North_Arabian Old_Permic Old_Persian Old_Sogdian
-Old_South_Arabian Old_Turkic Old_Uyghur Oriya Osage Osmanya Pahawh_Hmong
-Palmyrene Pau_Cin_Hau Phags_Pa Phoenician Psalter_Pahlavi Rejang Runic
-Samaritan Saurashtra Sharada Shavian Siddham Sidetic SignWriting Sinhala
-Sogdian Sora_Sompeng Soyombo Sundanese Sunuwar Syloti_Nagri Syriac Tagalog
-Tagbanwa Tai_Le Tai_Tham Tai_Viet Tai_Yo Takri Tamil Tangsa Tangut Telugu
-Thaana Thai Tibetan Tifinagh Tirhuta Todhri Tolong_Siki Toto Tulu_Tigalari
-Ugaritic Unknown Vai Vithkuqi Wancho Warang_Citi Yezidi Yi Zanabazar_Square
-Adlm Aghb Arab Armi Armn Avst Bali Bamu Bass Batk Beng Berf Bhks Bopo Brah
-Brai Bugi Buhd Cakm Cans Cari Cher Chrs Copt Qaac Cpmn Cprt Cyrl Deva Diak
-Dogr Dsrt Dupl Egyp Elba Elym Ethi Gara Geor Glag Gong Gonm Goth Gran Grek
-Gujr Gukh Guru Hang Hani Hano Hatr Hebr Hira Hluw Hmng Hmnp Hung Ital Java
-Kali Kana Khar Khmr Khoj Kits Knda Krai Kthi Lana Laoo Latn Lepc Limb Lina
-Linb Lyci Lydi Mahj Maka Mand Mani Marc Medf Mend Merc Mero Mlym Mong Mroo
-Mtei Mult Mymr Nagm Nand Narb Nbat Nkoo Nshu Ogam Olck Onao Orkh Orya Osge
-Osma Ougr Palm Pauc Perm Phag Phli Phlp Phnx Plrd Prti Rjng Rohg Runr Samr
-Sarb Saur Sgnw Shaw Shrd Sidd Sidt Sind Sinh Sogd Sogo Sora Soyo Sund Sunu
-Sylo Syrc Tagb Takr Tale Talu Taml Tang Tavt Tayo Telu Tfng Tglg Thaa Tibt
-Tirh Tnsa Todr Tols Tutg Ugar Vaii Vith Wara Wcho Xpeo Xsux Yezi Yiii Zanb
-Zinh Qaai Zyyy Zzzz")
-  "Names of the Script values.")
+
+(defvar nl-jsregexp-tables-categories)
+(defvar nl-jsregexp-tables-category-runs)
+(defvar nl-jsregexp-tables-scripts)
+(defvar nl-jsregexp-tables-script-runs)
+(defvar nl-jsregexp-tables-extension-sets)
+(defvar nl-jsregexp-tables-extension-runs)
+
+(defun nl-jsregexp--run-value (runs shift c)
+  "Return the value RUNS gives the character C, below #x110000.
+Each element of RUNS is a first character shifted left by SHIFT, with a
+value in the low bits, in increasing order."
+  (let* ((mask (1- (ash 1 shift)))
+         (key (logior (ash c shift) mask))
+         (low 0)
+         (high (1- (length runs))))
+    (while (< low high)
+      (let ((mid (ash (+ low high 1) -1)))
+        (if (<= (aref runs mid) key)
+            (setq low mid)
+          (setq high (1- mid)))))
+    (logand (aref runs low) mask)))
+
+(defun nl-jsregexp--category (c)
+  "Return the General_Category of the character C as a symbol."
+  (require 'nl-jsregexp-tables)
+  (if (< c #x110000)
+      (aref nl-jsregexp-tables-categories
+            (nl-jsregexp--run-value nl-jsregexp-tables-category-runs 5 c))
+    'Cn))
+
+(defun nl-jsregexp--category-test (names)
+  "Return a test for the General_Category values NAMES, a list of symbols."
+  (require 'nl-jsregexp-tables)
+  (let ((bits 0)
+        (runs nl-jsregexp-tables-category-runs)
+        (i 0))
+    (while (< i (length nl-jsregexp-tables-categories))
+      (when (memq (aref nl-jsregexp-tables-categories i) names)
+        (setq bits (logior bits (ash 1 i))))
+      (setq i (1+ i)))
+    (lambda (c)
+      (and (< c #x110000)
+           (/= 0 (logand bits (ash 1 (nl-jsregexp--run-value runs 5 c))))))))
+
+(defun nl-jsregexp--script-number (name)
+  "Return the number of the Script value called NAME, or nil."
+  (require 'nl-jsregexp-tables)
+  (let ((i 0)
+        (n (length nl-jsregexp-tables-scripts))
+        found)
+    (while (and (not found) (< i n))
+      (when (member name (aref nl-jsregexp-tables-scripts i))
+        (setq found i))
+      (setq i (1+ i)))
+    found))
+
+(defun nl-jsregexp--script-test (number)
+  "Return a test for the characters whose Script is NUMBER."
+  (require 'nl-jsregexp-tables)
+  (let ((runs nl-jsregexp-tables-script-runs))
+    (lambda (c)
+      (and (< c #x110000)
+           (eq (nl-jsregexp--run-value runs 8 c) number)))))
+
+(defun nl-jsregexp--extension-test (number)
+  "Return a test for the characters whose Script_Extensions hold NUMBER."
+  (require 'nl-jsregexp-tables)
+  (let* ((runs nl-jsregexp-tables-extension-runs)
+         (sets nl-jsregexp-tables-extension-sets)
+         (holds (make-vector (length sets) nil))
+         (i 0))
+    (while (< i (length sets))
+      (let ((set (aref sets i))
+            (k 0))
+        (while (< k (length set))
+          (when (eq (aref set k) number)
+            (aset holds i t))
+          (setq k (1+ k))))
+      (setq i (1+ i)))
+    (lambda (c)
+      (and (< c #x110000)
+           (aref holds (nl-jsregexp--run-value runs 10 c))))))
 
 (defconst nl-jsregexp--fixed-properties
   '((("ASCII") (0 . #x7f))
@@ -135,11 +181,12 @@ Return nil if ECMAScript has no such property.  Signal
       (cond ((member name '("General_Category" "gc"))
              (and (setq entry (nl-jsregexp--find-names value nl-jsregexp--categories))
                   (cons 'gc (cdr entry))))
-            ((and (member name '("Script" "sc" "Script_Extensions" "scx"))
-                  (member value nl-jsregexp--scripts))
-             (signal 'nl-jsregexp-unsupported
-                     (list (format "no Unicode Script table for \\p{%s=%s}"
-                                   name value))))))
+            ((member name '("Script" "sc"))
+             (and (setq entry (nl-jsregexp--script-number value))
+                  (list 'script entry)))
+            ((member name '("Script_Extensions" "scx"))
+             (and (setq entry (nl-jsregexp--script-number value))
+                  (list 'scx entry)))))
      ((setq entry (nl-jsregexp--find-names name nl-jsregexp--categories))
       (cons 'gc (cdr entry)))
      ((setq entry (nl-jsregexp--find-names name nl-jsregexp--fixed-properties))

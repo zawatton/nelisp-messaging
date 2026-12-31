@@ -132,12 +132,10 @@
     (should (nl-jsregexp-p (nl-jsregexp-compile p "")))))
 
 (ert-deftest nl-jsregexp-missing-tables ()
-  (should-error (nl-jsregexp-compile "\\p{Script=Greek}" "u")
-                :type 'nl-jsregexp-unsupported)
   (should-error (nl-jsregexp-compile "\\p{Alphabetic}" "u")
                 :type 'nl-jsregexp-unsupported)
-  (should (eq (car (get 'nl-jsregexp-unsupported 'error-conditions))
-              'nl-jsregexp-unsupported))
+  (should-error (nl-jsregexp-compile "\\p{RGI_Emoji}" "v")
+                :type 'nl-jsregexp-unsupported)
   (should (memq 'nl-jsregexp-error
                 (get 'nl-jsregexp-unsupported 'error-conditions))))
 
@@ -173,6 +171,26 @@
   (should (equal (nl-jsregexp-test--exec
                   "^(.)*?x" "" (concat (make-string 20000 ?a) "x"))
                  [0 20001 19999 20000])))
+
+(ert-deftest nl-jsregexp-without-runtime-unicode-data ()
+  ;; A plain NeLisp has no `get-char-code-property'.
+  (let ((saved (and (fboundp 'get-char-code-property)
+                    (symbol-function 'get-char-code-property))))
+    (unwind-protect
+        (progn
+          (fmakunbound 'get-char-code-property)
+          (nl-jsregexp-test--all
+           '(("\\p{L}+" "u" "1aé!" [1 3])
+             ("^\\p{Lu}+" "u" "ÄÖx" [0 2])
+             ("\\p{Script=Greek}+" "u" "abαβγ\u0342x" [2 5])
+             ("\\p{scx=Grek}+" "u" "a\u0342\u1cd0α" [1 2])
+             ("\\p{sc=Grek}" "iu" "µ" [0 1])
+             ("\\p{Script_Extensions=Devanagari}+" "u" "x\u0964\u0915y" [1 3])
+             ("\\P{sc=Common}+" "u" " 1ab " [2 4])
+             ("(?<π_ʰ>.)\\k<π_ʰ>" "" "zz" [0 2 0 1])
+             ("\\w+" "iu" "\u017f\u212a!" [0 2]))))
+      (when saved
+        (fset 'get-char-code-property saved)))))
 
 (provide 'nl-jsregexp-test)
 ;;; nl-jsregexp-test.el ends here

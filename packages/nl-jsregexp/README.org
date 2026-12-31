@@ -45,10 +45,14 @@ All are =nl-jsregexp-error=.
 
 * Unicode properties
 
-=\p{...}= knows General_Category (all names), =Any=, =ASCII=, =Assigned=,
-=ASCII_Hex_Digit=, =Hex_Digit=, =Join_Control= and =Regional_Indicator=.
-=Script=, =Script_Extensions=, the other binary properties and the properties
-of strings signal =nl-jsregexp-unsupported=: neither runtime has those tables.
+=\p{...}= knows General_Category, =Script= and =Script_Extensions= (all names
+and aliases), =Any=, =ASCII=, =Assigned=, =ASCII_Hex_Digit=, =Hex_Digit=,
+=Join_Control= and =Regional_Indicator=.  The other binary properties and the
+properties of strings signal =nl-jsregexp-unsupported=.
+
+Nothing is asked of the runtime's Unicode data (a plain NeLisp has none):
+the tables of =src/nl-jsregexp-tables.el=, made by =test/gen-tables.js= from
+node's answers, are loaded when a pattern first needs them.
 Case equivalence under =i= comes from =src/nl-jsregexp-data.el=, made by
 =test/gen-data.js= from node's tables.
 
@@ -73,7 +77,7 @@ class bitmaps over ASCII.
 
 #+begin_src sh
 NL_TEST_PACKAGES=nl-jsregexp tools/test.sh
-tools/jsregexp-compare.sh          # NL_SEED, NL_CASES, NL_TAMPER=1 must fail
+tools/jsregexp-compare.sh          # NL_SEED, NL_CASES, NL_PROPS; NL_TAMPER=1 must fail
 node packages/nl-jsregexp/test/bench.mjs
 emacs -Q --batch -L packages/nl-jsregexp/src -l packages/nl-jsregexp/test/bench.el
 #+end_src

@@ -102,6 +102,15 @@ add('[\\p{L}&&[^\\p{Lu}]]+', 'v', 'ABcdE');
 add('[\\q{AB}]', 'iv', 'ab');
 add('[\\q{ab|cd}--\\q{cd}]', 'v', 'cdab');
 add('(?<=[\\q{ab}])c', 'v', 'abc');
+add('\\p{Script=Greek}+', 'u', 'abαβγ\u0342x', 'ΑΒ');
+add('\\p{sc=Latn}+', 'u', '12abé!');
+add('\\p{scx=Grek}+', 'u', 'a\u0342\u1cd0α');
+add('\\p{Script_Extensions=Devanagari}+', 'u', 'x\u0964\u0915y');
+add('\\P{sc=Common}+', 'u', ' 1ab ');
+add('[\\p{sc=Han}\\p{sc=Hira}]+', 'u', 'x漢ひ𠀋y');
+add('[\\p{scx=Kana}--\\p{sc=Common}]', 'v', '\u30fcア');
+add('\\p{sc=Grek}', 'iu', 'µ');
+add('(?<π_ʰ>.)', '', 'z');
 // Early errors.
 for (const p of ['(', ')', '[', 'a**', '*', '?', '+', '{1}', 'a{2,1}', '(?', '(?<', '(?<>a)',
   '(?<a>.)(?<b>.)\\k<c>', '[b-a]', '\\', '(?<=a)+', '(?<!a){2}', '^*', '\\b+', '(?=a)*',
@@ -128,7 +137,7 @@ function literal(flags) {
 const escapes = ['\\d', '\\D', '\\w', '\\W', '\\s', '\\S', '.', '\\n', '\\t', '\\x61', '\\u0062', '\\.'];
 function classAtom(flags) {
   if (chance(0.15)) return pick(['\\d', '\\w', '\\s', '\\D', '\\W', '\\b', '\\-']);
-  if (chance(0.1) && /[uv]/.test(flags)) return pick(['\\p{L}', '\\p{Lu}', '\\P{Ll}', '\\p{N}', '\\u{1F600}']);
+  if (chance(0.1) && /[uv]/.test(flags)) return pick(['\\p{L}', '\\p{Lu}', '\\P{Ll}', '\\p{N}', '\\u{1F600}', '\\p{sc=Latin}', '\\p{scx=Greek}', '\\P{sc=Common}']);
   if (chance(0.3)) return pick(['a-c', 'A-Z', '0-9', 'b-x', 'à-þ', 'α-ω']);
   const c = literal(flags);
   return c === '-' ? '\\-' : c;

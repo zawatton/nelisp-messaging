@@ -261,15 +261,13 @@ a surrogate pair is one character, X is the context."
 With ORBITS non-nil each leaf matches its characters' whole case classes,
 which is what the v flag asks for; pass nil otherwise."
   (pcase (car class)
-    ((or 'ranges 'gc 'str)
+    ((or 'ranges 'gc 'script 'scx 'str)
      (let ((test
             (pcase (car class)
               ('ranges (nl-jsregexp--ranges-test (cdr class)))
-              ('gc (let ((cats (cdr class)))
-                     (lambda (c)
-                       (and (< c #x110000)
-                            (memq (get-char-code-property c 'general-category) cats)
-                            t))))
+              ('gc (nl-jsregexp--category-test (cdr class)))
+              ('script (nl-jsregexp--script-test (nth 1 class)))
+              ('scx (nl-jsregexp--extension-test (nth 1 class)))
               ('str (let (ranges)
                       (dolist (s (cdr class))
                         (when (and s (null (cdr s)))
@@ -400,7 +398,7 @@ Under the i flag they are in canonical case."
 (defun nl-jsregexp--chars-only (class)
   "Return the v class CLASS as far as single characters go."
   (pcase (car class)
-    ((or 'ranges 'gc) class)
+    ((or 'ranges 'gc 'script 'scx) class)
     ('str (let (ranges)
             (dolist (s (cdr class))
               (when (and s (null (cdr s)))

@@ -12,7 +12,8 @@
 ;; FIRST END) where FIRST and END bound the groups inside NODE, (look BEHIND
 ;; NEGATE NODE), (ref NIL NAME) or (ref INDICES), (set NEGATE CLASS),
 ;; (vset NEGATE CLASS), (any), (bol), (eol), (wb NEGATE).  CLASS is
-;; (ranges (LO . HI)...), (gc CATEGORY...), (str STRING...), (or CLASS...),
+;; (ranges (LO . HI)...), (gc CATEGORY...), (script NUMBER), (scx NUMBER),
+;; (str STRING...), (or CLASS...),
 ;; (and CLASS...), (diff CLASS...) or (not CLASS); a STRING is a list of
 ;; characters.
 
@@ -451,7 +452,7 @@ IN-CLASS is non-nil inside a class."
    ((< c 128) (or (nl-jsregexp--ascii-letter-p c) (eq c ?$) (eq c ?_)))
    ((memq c '(#x1885 #x1886 #x2118 #x212e #x309b #x309c)) t)
    ((eq c #x2e2f) nil)
-   (t (and (memq (get-char-code-property c 'general-category)
+   (t (and (memq (nl-jsregexp--category c)
                  '(Lu Ll Lt Lm Lo Nl))
            t))))
 
@@ -462,7 +463,7 @@ IN-CLASS is non-nil inside a class."
       (and (>= c 128)
            (or (memq c '(#xb7 #x387 #x19da #x200c #x200d #x30fb #xff65))
                (and (>= c #x1369) (<= c #x1371))
-               (and (memq (get-char-code-property c 'general-category)
+               (and (memq (nl-jsregexp--category c)
                           '(Mn Mc Nd Pc))
                     t)))))
 

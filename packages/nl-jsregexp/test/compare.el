@@ -12,6 +12,13 @@
 
 ;;; Code:
 
+;; The package must not ask the runtime for Unicode data: take it away.
+(fmakunbound 'get-char-code-property)
+;; GNU Emacs keeps this variable bound: empty it there.
+(condition-case nil
+    (makunbound 'char-script-table)
+  (error (set 'char-script-table nil)))
+
 (require 'nl-jsregexp)
 
 (defun nlc--join (units)
