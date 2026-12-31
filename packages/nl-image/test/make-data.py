@@ -63,6 +63,16 @@ def cases():
         yield name, save(pal(12, 10), "GIF", save_all=True, append_images=[pal(12, 10), pal(12, 10)],
                          duration=[40, 70, 100], loop=2, disposal=disposal, transparency=0)
 
+    def alpha(w, h):
+        return compare.alpha_picture(rng, w, h)
+
+    yield "webp-lossless", save(alpha(21, 14), "WEBP", lossless=True, exact=True)
+    yield "webp-indexed", save(pic(15, 9).quantize(5).convert("RGB"), "WEBP", lossless=True)
+    yield "webp-lossy", save(pic(35, 27), "WEBP", quality=60)
+    yield "webp-lossy-alpha", save(alpha(18, 20), "WEBP", quality=80)
+    yield "webp-animation", save(alpha(16, 12), "WEBP", save_all=True, append_images=[alpha(16, 12), alpha(16, 12)],
+                                 duration=[30, 60, 90], loop=4, lossless=True)
+
 
 def main():
     lines = [";;; nl-image-data.el --- Test pictures, written by make-data.py  -*- lexical-binding: t; -*-",

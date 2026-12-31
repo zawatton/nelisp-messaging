@@ -187,9 +187,109 @@ def gen_gif(rng, out):
             os.remove(os.path.join(out, x))
 
 
-GENERATORS = {"jpeg": gen_jpeg, "gif": gen_gif}
+def pillow_frames(data):
+    """The frames of a WebP file as libwebp (through Pillow) decodes them."""
+    im = Image.open(io.BytesIO(data))
+    frames = []
+    for i in range(getattr(im, "n_frames", 1)):
+        im.seek(i)
+        im.load()
+        frames.append((im.convert("RGBA"), int(im.info.get("duration", 0))))
+    return frames
+
+
+def alpha_picture(rng, w, h):
+    a = np.array(picture(rng, w, h, "RGBA"))
+    kind = rng.randrange(3)
+    if kind == 0:
+        a[:, :, 3] = np.where(a[:, :, 3] < 128, 0, 255)
+    elif kind == 1:
+        a[:, :, 3] = np.where(a[:, :, 3] < 60, 0, a[:, :, 3])
+    return Image.fromarray(a, "RGBA")
+
+
+def gen_webp(rng, out):
+    n = 0
+
+    def save(data, dwebp=False):
+        nonlocal n
+        path = os.path.join(out, "%03d.webp" % n)
+        n += 1
+        open(path, "wb").write(data)
+        if dwebp:
+            png = path[:-5] + ".ref.png"
+            run("dwebp", path, "-o", png)
+            write_frames(path[:-5] + ".exp", [(Image.open(png), 0)])
+            os.remove(png)
+        else:
+            write_frames(path[:-5] + ".exp", pillow_frames(data))
+
+    def cwebp(im, *args):
+        src = os.path.join(out, "source.png")
+        im.save(src)
+        save(run("cwebp", "-quiet", *args, src, "-o", "-"), dwebp=True)
+        os.remove(src)
+
+    # Lossless: every effort level uses other transforms and codes.
+    for i, (w, h) in enumerate(SIZES + [(200, 150), (130, 97)]):
+        for effort in (0, rng.randrange(1, 10), 9):
+            im = picture(rng, w, h) if (i + effort) % 2 else alpha_picture(rng, w, h)
+            cwebp(im, "-lossless", "-z", str(effort), "-exact")
+        few = picture(rng, w, h).quantize(rng.choice([2, 3, 4, 13, 16, 100, 256])).convert("RGB")
+        cwebp(few, "-lossless", "-m", str(rng.randrange(7)), "-q", str(rng.randrange(101)))
+        cwebp(alpha_picture(rng, w, h), "-near_lossless", "60", "-q", "100")
+    # Lossy, with and without alpha.
+    for w, h in SIZES + [(200, 150), (130, 97)]:
+        for _ in range(2):
+            args = ["-q", str(rng.randrange(101)), "-m", str(rng.randrange(7)),
+                    "-segments", str(rng.randrange(1, 5)), "-sharpness", str(rng.randrange(8)),
+                    "-f", str(rng.randrange(101)), "-partition_limit", str(rng.randrange(101))]
+            args.append(rng.choice(["-strong", "-nostrong"]))
+            if rng.random() < 0.3:
+                args.append("-af")
+            cwebp(picture(rng, w, h), *args)
+        cwebp(alpha_picture(rng, w, h), "-q", str(rng.randrange(101)), "-alpha_q",
+              str(rng.choice([0, 40, 100])), "-alpha_filter", rng.choice(["none", "fast", "best"]),
+              "-alpha_method", str(rng.randrange(2)))
+    # Animations.
+    for _ in range(14):
+        w, h = rng.choice(SIZES[4:])
+        count = rng.randrange(2, 6)
+        base = alpha_picture(rng, w, h)
+        frames = [base]
+        for _ in range(count - 1):
+            next_frame = frames[-1].copy()
+            tile = alpha_picture(rng, rng.randrange(1, w + 1), rng.randrange(1, h + 1))
+            next_frame.paste(tile, (rng.randrange(w), rng.randrange(h)))
+            frames.append(next_frame if rng.random() < 0.8 else alpha_picture(rng, w, h))
+        b = io.BytesIO()
+        frames[0].save(b, "WEBP", save_all=True, append_images=frames[1:],
+                       duration=[rng.randrange(1, 500) for _ in frames], loop=rng.randrange(3),
+                       lossless=rng.random() < 0.5, quality=rng.randrange(20, 101),
+                       allow_mixed=rng.random() < 0.3, minimize_size=rng.random() < 0.3)
+        save(b.getvalue())
+    # Frames at offsets with every blend and dispose mode, made by webpmux.
+    for _ in range(14):
+        args = ["webpmux"]
+        for i in range(rng.randrange(2, 6)):
+            w, h = (40, 30) if i == 0 else (rng.randrange(1, 30), rng.randrange(1, 25))
+            tile = os.path.join(out, "tile%d.webp" % i)
+            alpha_picture(rng, w, h).save(tile, "WEBP", lossless=rng.random() < 0.6, quality=80)
+            x = 0 if i == 0 else 2 * rng.randrange((40 - w) // 2 + 1)
+            y = 0 if i == 0 else 2 * rng.randrange((30 - h) // 2 + 1)
+            args += ["-frame", tile, "+%d+%d+%d+%d%s" % (rng.randrange(1, 300), x, y, rng.randrange(2),
+                                                         rng.choice(["+b", "-b"]))]
+        run(*args, "-loop", "0", "-o", os.path.join(out, "anim.tmp"))
+        data = open(os.path.join(out, "anim.tmp"), "rb").read()
+        save(data)
+    for x in os.listdir(out):
+        if x.startswith("tile") or x == "anim.tmp":
+            os.remove(os.path.join(out, x))
+
+
+GENERATORS = {"jpeg": gen_jpeg, "gif": gen_gif, "webp": gen_webp}
 # Largest allowed difference per channel.
-TOLERANCE = {"jpeg": 1, "gif": 0}
+TOLERANCE = {"jpeg": 1, "gif": 0, "webp": 0}
 
 
 def check(directory, fmt):

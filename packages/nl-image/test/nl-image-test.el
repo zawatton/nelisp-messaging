@@ -70,6 +70,12 @@
                 'limit))
     (should (eq (nl-image-test--code bytes :max-pixels 10) 'limit))))
 
+(ert-deftest nl-image-webp-pixels ()
+  (dolist (name '(webp-lossless webp-indexed webp-lossy webp-lossy-alpha webp-animation))
+    (nl-image-test--check name))
+  (should (= (nl-image-loop-count (nl-image-test--bytes 'webp-animation)) 4))
+  (should (eq (nl-image-test--code (nl-image-test--bytes 'webp-lossy) :max-pixels 100) 'limit)))
+
 (ert-deftest nl-image-type-of-bytes ()
   (should (eq (nl-image-type (nl-image-test--bytes 'jpeg-420)) 'jpeg))
   (should (eq (nl-image-type "GIF89a......") 'gif))
