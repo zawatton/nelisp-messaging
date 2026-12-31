@@ -979,8 +979,31 @@ progression, so modular uint32 arithmetic on the device is exact."
                   (or (nl-canvas-gpu--gpu-cover
                        polygons evenodd bounds width mask x y w h)
                       (nl-canvas-gpu--append
-                       (nl-canvas-gpu--coverage-of
+                       (nl-canvas-gpu--coverage-bytes
                         polygons evenodd bounds width mask x y w h))))))))))
+
+(defvar nl-canvas-gpu--coverage-cache (make-hash-table :test 'equal)
+  "Bounded cache of small, unclipped coverage images.")
+
+(defun nl-canvas-gpu--coverage-bytes (polygons evenodd bounds width mask x y w h)
+  "Reuse coverage for a repeated small shape inside the solid clip."
+  (let* ((shape (and mask (gethash mask nl-canvas--mask-shapes)))
+         (solid (and shape (cdr shape))))
+    (when (and solid (<= (aref solid 0) x) (<= (aref solid 1) y)
+               (>= (aref solid 2) (+ x w)) (>= (aref solid 3) (+ y h)))
+      (setq mask nil))
+    (if (and (not mask) (<= (* w h) 4096)
+             (<= (cl-loop for poly in polygons sum (length poly)) 2048))
+        (let* ((key (list polygons evenodd bounds x y w h nl-canvas--samples))
+               (hit (gethash key nl-canvas-gpu--coverage-cache)))
+          (or hit
+              (let ((bytes (nl-canvas-gpu--coverage-of
+                            polygons evenodd bounds width nil x y w h)))
+                (when (>= (hash-table-count nl-canvas-gpu--coverage-cache) 256)
+                  (clrhash nl-canvas-gpu--coverage-cache))
+                (puthash key bytes nl-canvas-gpu--coverage-cache)
+                bytes)))
+      (nl-canvas-gpu--coverage-of polygons evenodd bounds width mask x y w h))))
 
 (defun nl-canvas-gpu--coverage-of (polygons evenodd bounds width mask x y w h)
   "The coverage bytes of POLYGONS in the rectangle X Y W H, times MASK."
@@ -1282,7 +1305,7 @@ progression, so modular uint32 arithmetic on the device is exact."
 
 (defconst nl-canvas-gpu--hot-functions
   '(nl-canvas-gpu--bytes nl-canvas-gpu--unbytes nl-canvas-gpu--cover
-    nl-canvas-gpu--coverage-of nl-canvas-gpu--gpu-cover
+    nl-canvas-gpu--coverage-of nl-canvas-gpu--coverage-bytes nl-canvas-gpu--gpu-cover
     nl-canvas-gpu--edge-data nl-canvas-gpu--mask-bytes
     nl-canvas-gpu--queue nl-canvas-gpu--append nl-canvas-gpu--paint
     nl-canvas-gpu--fill nl-canvas-gpu--handle nl-canvas-gpu--image-data

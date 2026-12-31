@@ -1486,13 +1486,47 @@ FONTS the fonts stay as they were."
                                 result)))))
       result)))
 
+(defun nl-canvas--text-polygons (canvas text x y max-width)
+  "Return the device polygons of a filled text run."
+  (mapcar (lambda (s) (nl-canvas--polygon (nl-canvas--sub-points s)))
+          (nl-canvas--text-subpaths canvas text x y max-width)))
+
+(defun nl-canvas--cached-text-polygons (canvas text x y max-width)
+  "Reuse small text runs at their exact device position."
+  (if (not (and (stringp text) (<= (length text) 128)
+                (nl-canvas--finite-p x y)))
+      (nl-canvas--text-polygons canvas text x y max-width)
+    (let* ((st (nl-canvas--st canvas))
+           (fonts (nl-canvas--fonts-of canvas))
+           (cache (nl-canvas--canvas-text-cache canvas))
+           (key (list text x y max-width (nl-canvas--state-font-size st)
+                      (copy-sequence (nl-canvas--state-matrix st))
+                      (nl-canvas--state-letter-spacing st)
+                      (nl-canvas--state-word-spacing st)
+                      (nl-canvas--state-kerning st)
+                      (nl-canvas--state-text-align st)
+                      (nl-canvas--state-text-baseline st))))
+      (unless (and cache (= (length fonts) (length (car cache)))
+                   (cl-every #'eq fonts (car cache)))
+        (setq cache (cons fonts (make-hash-table :test 'equal)))
+        (setf (nl-canvas--canvas-text-cache canvas) cache))
+      (let ((hit (gethash key (cdr cache))))
+        (if hit
+            (cdr hit)
+          (let ((polygons (nl-canvas--text-polygons canvas text x y max-width)))
+            (when (<= (cl-loop for poly in polygons sum (length poly)) 8192)
+              (when (>= (hash-table-count (cdr cache)) 128)
+                (clrhash (cdr cache)))
+              ;; The caller may reuse and mutate its string.
+              (setcar key (copy-sequence text))
+              (puthash key (cons t polygons) (cdr cache)))
+            polygons))))))
+
 (defun nl-canvas-fill-text (canvas text x y &optional max-width)
   "Draw TEXT at X, Y with the fill style."
-  (let ((subpaths (nl-canvas--text-subpaths canvas text x y max-width)))
-    (nl-canvas--paint canvas
-                      (mapcar (lambda (s) (nl-canvas--polygon (nl-canvas--sub-points s)))
-                              subpaths)
-                      nil (nl-canvas--state-fill-style (nl-canvas--st canvas)))))
+  (nl-canvas--paint canvas
+                    (nl-canvas--cached-text-polygons canvas text x y max-width)
+                    nil (nl-canvas--state-fill-style (nl-canvas--st canvas))))
 
 (defun nl-canvas-stroke-text (canvas text x y &optional max-width)
   "Draw the outline of TEXT at X, Y with the stroke style."
@@ -1707,7 +1741,8 @@ CanvasRenderingContext2D."
     nl-canvas--piece nl-canvas--arc-points nl-canvas--join nl-canvas--stroke-line
     nl-canvas--dedupe nl-canvas--dashes nl-canvas--stroke-polygons nl-canvas--point
     nl-canvas--device nl-canvas--cubic nl-canvas--fill-pixels nl-canvas--glyph-subpaths
-    nl-canvas--layout nl-canvas-font-glyph nl-canvas-font-advance nl-canvas--cmap4
+    nl-canvas--layout nl-canvas--text-polygons nl-canvas--cached-text-polygons
+    nl-canvas-font-glyph nl-canvas-font-advance nl-canvas--cmap4
     nl-canvas--cmap12 nl-canvas--t2-run nl-canvas--t2-path nl-canvas--t2-curve
     nl-canvas--t2-line nl-canvas--t2-move nl-canvas--t2-close nl-canvas--glyf-simple
     nl-canvas--quad-contour nl-canvas--crc32 nl-canvas--adler32 nl-canvas--row-same-p

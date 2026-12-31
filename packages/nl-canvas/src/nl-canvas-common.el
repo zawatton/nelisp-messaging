@@ -47,6 +47,8 @@
   ;; the symbol `no' when not, and nil when nobody has looked.
   frame
   state stack path
+  ;; Cached device-space text polygons, scoped to the current fonts.
+  text-cache
   ;; Nil, or a `nl-canvas--backend' which draws somewhere else.
   backend)
 
