@@ -61,7 +61,8 @@
   storage
   ;; in, out or inout for a parameter.
   mode
-  precision value line readonly used written invariant interp location)
+  precision value line readonly used written invariant interp location
+  block)
 
 (cl-defstruct (nl-glsl-function (:constructor nl-glsl--make-function) (:copier nil))
   name return params body line calls globals returns)

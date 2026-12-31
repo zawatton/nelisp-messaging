@@ -196,3 +196,20 @@ with antialiasing): textured cube 0.35 / 1.3 s, 5,000 small triangles 1.1 / 3.0 
 and 0.16 / 0.44 s.  =sampleCoverage= and alpha to
 coverage have no effect.  =nl-webgl-mirror-sample-depth= imitates SwiftShader, which takes depth at the
 sample positions mirrored in x.
+
+* WebGL 2
+
+=(require 'nl-webgl2)= adds =nl-webgl2-create-context= and, named after the methods of
+WebGL2RenderingContext, =nl-webgl2-*= functions: GLSL ES 3.00 programs, vertex array objects, instancing,
+integer attributes, uniform buffers, sized internal formats and immutable storage, 3D and array textures,
+sampler objects, several draw buffers, multisampled renderbuffers with =blit-framebuffer=, =clear-buffer*=,
+depth textures with comparison, transform feedback, queries and sync objects.  Calls that WebGL 1 has are the
+=nl-webgl-*= functions, given a WebGL 2 context.  A WebGL 1 context behaves as before.
+
+In JavaScript, =getContext('webgl2')= makes such a context only when =nl-webgl-enable-webgl2= is non-nil
+(set it before the canvas or the page is made); by default it answers null, so libraries keep to WebGL 1.
+=nl-canvas-host= follows the same variable and draws WebGL 2 on the CPU.
+
+It is not complete.  =docs/webgl2.md= says what is left out and what the comparison with Chrome
+(=tools/webgl-compare.sh=, programs of =test/apps2=) covers; the rest is not claimed.  It draws
+on the CPU only (a back end set with =nl-webgl-set-backend= is not asked to draw).

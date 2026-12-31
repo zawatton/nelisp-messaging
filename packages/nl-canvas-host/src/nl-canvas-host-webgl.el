@@ -22,6 +22,14 @@
 (declare-function nl-webgl-js--canvas-gl "nl-webgl-js")
 (declare-function nl-webgl-gpu-attach "nl-webgl-gpu")
 
+(defvar nl-canvas-host-webgl-kind "webgl"
+  "The kind of the context being made: \"webgl\" or \"webgl2\".
+`nl-canvas-host-webgl-function' is called with it bound.")
+
+(defun nl-canvas-host-webgl2-p ()
+  "Non-nil when pages may have WebGL 2: see `nl-webgl-enable-webgl2'."
+  (bound-and-true-p nl-webgl-enable-webgl2))
+
 (defcustom nl-canvas-host-gpu t
   "Non-nil to draw WebGL pages on the GPU when nl-webgl-gpu finds one.
 The CPU draws when nl-webgl-gpu cannot be loaded or there is no device."
@@ -59,9 +67,10 @@ The CPU draws when nl-webgl-gpu cannot be loaded or there is no device."
     (cons width height)))
 
 (defun nl-canvas-host-webgl-global (host name)
-  "The global NAME of HOST when it is WebGLRenderingContext, made now; else nil.
+  "The global NAME of HOST when it is a WebGL context class, made now; else nil.
 Libraries look for it before they ask any canvas for a context."
-  (when (and (equal name "WebGLRenderingContext")
+  (when (and (or (equal name "WebGLRenderingContext")
+                 (and (equal name "WebGL2RenderingContext") (nl-canvas-host-webgl2-p)))
              (nl-canvas-host-webgl host)
              (require 'nl-webgl-js nil t))
     (unless (nl-canvas-host-webgl-classes host)
@@ -90,8 +99,11 @@ Return nil when nl-webgl cannot be loaded or the canvas is too large."
                (lambda (object)
                  (let ((source (nl-canvas-host--data object)))
                    (and (nl-canvas-host-node-p source)
-                        (nl-canvas-host-webgl-source source)))))))
-        (nl-canvas-host-webgl--attach handle)
+                        (nl-canvas-host-webgl-source source))))
+               nl-canvas-host-webgl-kind)))
+        ;; The GPU draws nothing of WebGL 2.
+        (unless (equal nl-canvas-host-webgl-kind "webgl2")
+          (nl-canvas-host-webgl--attach handle))
         (setf (nl-canvas-host-webgl-classes host) (nl-webgl-js-prototypes handle)
               (nl-canvas-host-webgl--state-handle state) handle
               (nl-canvas-host-node-context-data node) state)

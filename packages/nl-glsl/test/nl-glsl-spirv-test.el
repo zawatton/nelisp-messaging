@@ -119,21 +119,101 @@ void main(){
                    void main(){ gl_FragColor = texture2D(s[i], vec2(0.0)); }"))
                 :type 'nl-glsl-error))
 
+;; Each entry: (NAME VERTEX FRAGMENT), without the version and precision lines.
+(defconst nl-glsl-spirv-test--es3
+  '(("integers"
+     "layout(location=1) in ivec2 i; in uvec3 u; flat out ivec2 fi; flat out uint fu;
+void main(){ fi = i + ivec2(gl_VertexID, gl_InstanceID); fu = u.x * u.y % 7u / 2u + (u.z >> 1) + (u.z << 2);
+  fu ^= ~u.x & uint(i.x); fu |= uint(1.5); gl_Position = vec4(float(fu), float(int(fu)), float(i.x >> 1), 1); }"
+     "flat in ivec2 fi; flat in uint fu; uniform uint k; uniform uvec3 m; out vec4 c;
+void main(){ uint x = clamp(fu, 1u, k) + min(m.x, m.y) + max(m.z, 3u); int y = -fi.x % 3 + abs(fi.y);
+  c = vec4(float(x), float(y), float(x > 4u), 1.0); }")
+    ("matrices"
+     "uniform mat2x3 a; uniform mat3x2 b; in mat4x2 m; out mat2x3 v;
+void main(){ mat3 p = a * b; mat2 q = b * a; v = a * 2.0; gl_Position = vec4(p * vec3(1), 1) + vec4(q * m[0], m[3]); }"
+     "in mat2x3 v; uniform mat4 m; out vec4 c;
+void main(){ mat3x2 t = transpose(v); mat2x3 o = outerProduct(vec3(1,2,3), vec2(4,5));
+  c = inverse(m) * vec4(t * vec3(1), determinant(mat2(t)), o[1].z) + matrixCompMult(o, v)[0].xyzz; }")
+    ("blocks"
+     "layout(std140) uniform Camera { mat4 view; vec3 eye; float near; };
+layout(std140) uniform Model { mat4 world; } model;
+in vec3 p; void main(){ gl_Position = view * model.world * vec4(p - eye * near, 1); }"
+     "struct Light { vec3 color; float power; };
+layout(std140) uniform Lights { Light lights[2]; float weights[3]; int count; uint mask; };
+uniform int i; out vec4 c;
+void main(){ Light l = lights[1]; c = vec4(l.color * l.power + weights[i] + lights[0].color, float(count) + float(mask)); }")
+    ("textures"
+     "uniform sampler2D s; out vec2 v; void main(){ v = textureLod(s, vec2(0.5), 1.0).xy + texture(s, vec2(0)).zw; gl_Position = vec4(0); }"
+     "in vec2 v; uniform sampler2D s; uniform sampler3D d; uniform sampler2DArray a; uniform samplerCube k;
+uniform isampler2D n; uniform usampler3D u; out vec4 c;
+void main(){ ivec2 size = textureSize(s, 0); ivec3 deep = textureSize(a, 1) + textureSize(d, 0);
+  c = texture(s, v, 0.5) + texture(d, vec3(v, 0.5)) + texture(a, vec3(v, 1.0)) + texture(k, vec3(v, 1))
+    + texelFetch(s, size - 1, 0) + texelFetch(a, ivec3(0, 0, deep.z - 1), 0)
+    + textureGrad(s, v, dFdx(v), dFdy(v)) + textureProj(s, vec3(v, 2.0)) + textureProj(d, vec4(v, 1, 2))
+    + textureProjLod(s, vec4(v, 0, 2), 1.0) + vec4(texture(n, v)) + vec4(texelFetch(u, ivec3(1), 0)); }")
+    ("shadows"
+     "out vec3 v; void main(){ v = vec3(0.5); gl_Position = vec4(0); }"
+     "uniform sampler2DShadow s; uniform samplerCubeShadow k; uniform sampler2DArrayShadow a; out vec4 c;
+in vec3 v; void main(){ c = vec4(texture(s, v), textureLod(s, v, 0.0) + textureProj(s, vec4(v, 2.0)),
+  texture(k, vec4(v, 0.5)), texture(a, vec4(v, 0.5)) + textureGrad(s, v, v.xy, v.xy)); }")
+    ("outputs"
+     "void main(){ gl_Position = vec4(0); gl_PointSize = 2.0; }"
+     "layout(location=0) out vec4 a; layout(location=1) out uvec4 b; layout(location=2) out ivec2 d[2];
+void main(){ a = vec4(1); b = uvec4(2u); d[1] = ivec2(3); gl_FragDepth = 0.5; }")
+    ("statements"
+     "in vec4 p; void main(){ gl_Position = p; }"
+     "uniform int i; uniform float f; out vec4 c;
+float sum(float[3] v) { float t = 0.0; for (int k = 0; k < v.length(); k++) t += v[k]; return t; }
+float[3] make(float x) { return float[3](x, x + 1.0, x + 2.0); }
+void main(){ float a[3] = make(f); float b[3]; b = a; float x = 0.0;
+  for (int k = 0; k < 4; k++) { switch (i + k) { case 0: x += 1.0; case 1: x += 2.0; break; case 2: continue; default: x += sum(b); } }
+  vec2 whole; x += modf(vec2(x * 1.5, -x), whole).x + whole.y;
+  bvec3 n = isnan(vec3(x)); bvec3 m = isinf(vec3(x));
+  int bits = floatBitsToInt(x) + int(floatBitsToUint(f));
+  vec3 y = mix(vec3(0), vec3(1), bvec3(true, false, x > 1.0)) + intBitsToFloat(bits) + uintBitsToFloat(1u);
+  c = vec4(y + vec3(round(x), trunc(x), roundEven(x)), a == b && any(n) && !all(m) ? 1.0 : mix(0.0, 1.0, i > 0)); }")))
+
+(defun nl-glsl-spirv-test--es3-program (case)
+  "Link the shaders of CASE of `nl-glsl-spirv-test--es3'."
+  (let ((head "#version 300 es\nprecision highp float; precision highp int;
+precision highp sampler3D; precision highp sampler2DArray; precision highp samplerCubeShadow;
+precision highp sampler2DShadow; precision highp sampler2DArrayShadow;
+precision highp isampler2D; precision highp usampler3D;\n"))
+    (nl-glsl-spirv-test--link (concat head (nth 1 case)) (concat head (nth 2 case)))))
+
+(ert-deftest nl-glsl-spirv-es3 ()
+  "Every GLSL ES 3.00 program of the tests gives two modules."
+  (dolist (case nl-glsl-spirv-test--es3)
+    (let ((r (nl-glsl-spirv (nl-glsl-spirv-test--es3-program case))))
+      (should (equal (list (car case) (and r t)) (list (car case) t))))))
+
+(ert-deftest nl-glsl-spirv-es3-refuses ()
+  "A 3.00 program that cannot be translated gives nil."
+  (should-not
+   (nl-glsl-spirv (nl-glsl-spirv-test--es3-program
+                   '("array" "layout(std140) uniform B { vec4 v; } b[2]; void main(){ gl_Position = b[1].v; }"
+                     "out vec4 c; void main(){ c = vec4(1); }")))))
+
 (defun nl-glsl-spirv-test--programs ()
   "Return (NAME . PROGRAM) for the shaders of the tests."
   (let ((out (list (cons "interface" (nl-glsl-spirv-test--program)))))
     (dolist (case (nl-glsl-spirv-test--cases))
       (pcase-let ((`(,name ,_ ,decls ,body . ,_) case))
-        (unless (string-prefix-p "es3-" name)
+        (let ((es3 (string-prefix-p "es3-" name)))
           (push (cons name
                       (nl-glsl-spirv-test--link
-                       "void main(){}"
-                       (concat (if (string-match-p "dFd\\|fwidth" body)
+                       (if es3 "#version 300 es\nvoid main(){}" "void main(){}")
+                       (concat (if es3 "#version 300 es\nprecision mediump float;\nout vec4 color;\n" "")
+                               (if (string-match-p "dFd\\|fwidth" body)
                                    "#extension GL_OES_standard_derivatives : enable\n" "")
                                "precision mediump float;\n"
                                "uniform vec4 a; uniform vec4 b; uniform vec4 c;\n"
-                               decls "\nvoid main(){ " body " }\n")))
+                               decls "\nvoid main(){ "
+                               (if es3 (replace-regexp-in-string "gl_FragColor" "color" body) body)
+                               " }\n")))
                 out))))
+    (dolist (case nl-glsl-spirv-test--es3)
+      (push (cons (car case) (nl-glsl-spirv-test--es3-program case)) out))
     (nreverse out)))
 
 (ert-deftest nl-glsl-spirv-builds ()
@@ -153,7 +233,8 @@ void main(){
       (unwind-protect
           (pcase-dolist (`(,name . ,program) (nl-glsl-spirv-test--programs))
             (let ((r (nl-glsl-spirv program)))
-              (dolist (key '(:vertex :fragment))
+              (unless r (push (list name 'nil-answer) bad))
+              (dolist (key (and r '(:vertex :fragment)))
                 (let ((coding-system-for-write 'binary))
                   (write-region (plist-get r key) nil file nil 'silent))
                 (unless (eq 0 (call-process "spirv-val" nil nil nil

@@ -24,6 +24,19 @@
 (require 'nl-webgl-texture)
 (require 'nl-webgl-backend)
 
+(declare-function nl-webgl2--bind-framebuffer "nl-webgl2-fbo")
+(declare-function nl-webgl2--renderbuffer-storage "nl-webgl2-fbo")
+(declare-function nl-webgl2--renderbuffer-parameter "nl-webgl2-fbo")
+(declare-function nl-webgl2--framebuffer-texture-2d "nl-webgl2-fbo")
+(declare-function nl-webgl2--framebuffer-renderbuffer "nl-webgl2-fbo")
+(declare-function nl-webgl2--detach "nl-webgl2-fbo")
+(declare-function nl-webgl2-get-framebuffer-attachment-parameter "nl-webgl2-fbo")
+(declare-function nl-webgl2-check-framebuffer-status "nl-webgl2-fbo")
+(declare-function nl-webgl2--draw-target "nl-webgl2-fbo")
+(declare-function nl-webgl2--read-target "nl-webgl2-fbo")
+(declare-function nl-webgl2--clear "nl-webgl2-fbo")
+(declare-function nl-webgl2--forget-framebuffer "nl-webgl2-fbo")
+
 (defun nl-webgl--quant-table (max)
   "Return the table rounding 0..255 to multiples of 1/MAX."
   (let ((v (make-vector 256 0)))
@@ -94,42 +107,46 @@ the largest level of each (0 for a missing channel)."
 (defun nl-webgl-bind-framebuffer (gl target framebuffer)
   "Draw into FRAMEBUFFER, or into the drawing buffer when nil."
   (nl-webgl--check gl)
-  (cond ((not (eql target nl-webgl-FRAMEBUFFER)) (nl-webgl--error gl nl-webgl-INVALID_ENUM))
-        ((and framebuffer (not (nl-webgl--owned gl framebuffer #'nl-webgl--framebuffer-p)))
-         nil)
-        (t (when framebuffer (setf (nl-webgl--framebuffer-bound framebuffer) t))
-           (setf (nl-webgl--context-framebuffer gl) framebuffer)
-           nil)))
+  (if (nl-webgl--context-es3 gl)
+      (nl-webgl2--bind-framebuffer gl target framebuffer)
+      (cond ((not (eql target nl-webgl-FRAMEBUFFER)) (nl-webgl--error gl nl-webgl-INVALID_ENUM))
+            ((and framebuffer (not (nl-webgl--owned gl framebuffer #'nl-webgl--framebuffer-p)))
+             nil)
+            (t (when framebuffer (setf (nl-webgl--framebuffer-bound framebuffer) t))
+               (setf (nl-webgl--context-framebuffer gl) framebuffer)
+               nil))))
 
 (defun nl-webgl-renderbuffer-storage (gl target format width height)
   "Allocate WIDTH by HEIGHT of FORMAT for the bound renderbuffer."
   (nl-webgl--check gl)
-  (setq width (nl-webgl--int width) height (nl-webgl--int height))
-  (let ((rb (nl-webgl--context-renderbuffer gl)))
-    (cond
-     ((not (eql target nl-webgl-RENDERBUFFER)) (nl-webgl--error gl nl-webgl-INVALID_ENUM))
-     ((not (memql format (list nl-webgl-RGBA4 nl-webgl-RGB565 nl-webgl-RGB5_A1
-                               nl-webgl-DEPTH_COMPONENT16 nl-webgl-STENCIL_INDEX8
-                               nl-webgl-DEPTH_STENCIL)))
-      (nl-webgl--error gl nl-webgl-INVALID_ENUM))
-     ((or (< width 0) (< height 0) (> width nl-webgl-max-size) (> height nl-webgl-max-size))
-      (nl-webgl--error gl nl-webgl-INVALID_VALUE))
-     ((not rb) (nl-webgl--error gl nl-webgl-INVALID_OPERATION))
-     (t (let ((n (* width height)))
-          (setf (nl-webgl--renderbuffer-format rb) format
-                (nl-webgl--renderbuffer-width rb) width
-                (nl-webgl--renderbuffer-height rb) height
-                (nl-webgl--renderbuffer-color rb)
-                (and (memql format (list nl-webgl-RGBA4 nl-webgl-RGB565 nl-webgl-RGB5_A1))
-                     (make-vector n (if (= format nl-webgl-RGB565) 255 0)))
-                (nl-webgl--renderbuffer-depth rb)
-                (and (memql format (list nl-webgl-DEPTH_COMPONENT16 nl-webgl-DEPTH_STENCIL))
-                     (make-vector n (if (= format nl-webgl-DEPTH_STENCIL) #xffffff #xffff)))
-                (nl-webgl--renderbuffer-stencil rb)
-                (and (memql format (list nl-webgl-STENCIL_INDEX8 nl-webgl-DEPTH_STENCIL))
-                     (make-vector n 0))))
-        (nl-webgl--discard gl rb)
-        nil))))
+  (if (nl-webgl--context-es3 gl)
+      (nl-webgl2--renderbuffer-storage gl target 0 format width height)
+      (setq width (nl-webgl--int width) height (nl-webgl--int height))
+      (let ((rb (nl-webgl--context-renderbuffer gl)))
+        (cond
+         ((not (eql target nl-webgl-RENDERBUFFER)) (nl-webgl--error gl nl-webgl-INVALID_ENUM))
+         ((not (memql format (list nl-webgl-RGBA4 nl-webgl-RGB565 nl-webgl-RGB5_A1
+                                   nl-webgl-DEPTH_COMPONENT16 nl-webgl-STENCIL_INDEX8
+                                   nl-webgl-DEPTH_STENCIL)))
+          (nl-webgl--error gl nl-webgl-INVALID_ENUM))
+         ((or (< width 0) (< height 0) (> width nl-webgl-max-size) (> height nl-webgl-max-size))
+          (nl-webgl--error gl nl-webgl-INVALID_VALUE))
+         ((not rb) (nl-webgl--error gl nl-webgl-INVALID_OPERATION))
+         (t (let ((n (* width height)))
+              (setf (nl-webgl--renderbuffer-format rb) format
+                    (nl-webgl--renderbuffer-width rb) width
+                    (nl-webgl--renderbuffer-height rb) height
+                    (nl-webgl--renderbuffer-color rb)
+                    (and (memql format (list nl-webgl-RGBA4 nl-webgl-RGB565 nl-webgl-RGB5_A1))
+                         (make-vector n (if (= format nl-webgl-RGB565) 255 0)))
+                    (nl-webgl--renderbuffer-depth rb)
+                    (and (memql format (list nl-webgl-DEPTH_COMPONENT16 nl-webgl-DEPTH_STENCIL))
+                         (make-vector n (if (= format nl-webgl-DEPTH_STENCIL) #xffffff #xffff)))
+                    (nl-webgl--renderbuffer-stencil rb)
+                    (and (memql format (list nl-webgl-STENCIL_INDEX8 nl-webgl-DEPTH_STENCIL))
+                         (make-vector n 0))))
+            (nl-webgl--discard gl rb)
+            nil)))))
 
 (defun nl-webgl-get-renderbuffer-parameter (gl target pname)
   "Return the parameter PNAME of the bound renderbuffer."
@@ -138,6 +155,7 @@ the largest level of each (0 for a missing channel)."
     (cond
      ((not (eql target nl-webgl-RENDERBUFFER)) (nl-webgl--error gl nl-webgl-INVALID_ENUM))
      ((not rb) (nl-webgl--error gl nl-webgl-INVALID_OPERATION))
+     ((nl-webgl--context-es3 gl) (nl-webgl2--renderbuffer-parameter gl rb pname))
      (t (let* ((f (nl-webgl--renderbuffer-format rb))
                (bits (cond ((= f nl-webgl-RGBA4) [4 4 4 4 0 0])
                            ((= f nl-webgl-RGB565) [5 6 5 0 0 0])
@@ -172,38 +190,43 @@ the largest level of each (0 for a missing channel)."
 (defun nl-webgl-framebuffer-texture-2d (gl target attachment textarget texture level)
   "Attach LEVEL (0) of the TEXTARGET image of TEXTURE to the bound framebuffer."
   (nl-webgl--check gl)
-  (let ((fb (nl-webgl--context-framebuffer gl))
-        (cube (and (integerp textarget)
-                   (<= nl-webgl-TEXTURE_CUBE_MAP_POSITIVE_X textarget
-                       nl-webgl-TEXTURE_CUBE_MAP_NEGATIVE_Z))))
-    (cond
-     ((not (eql target nl-webgl-FRAMEBUFFER)) (nl-webgl--error gl nl-webgl-INVALID_ENUM))
-     ((not fb) (nl-webgl--error gl nl-webgl-INVALID_OPERATION))
-     ((not texture) (nl-webgl--attach gl fb attachment nil))
-     ((not (nl-webgl--owned gl texture #'nl-webgl--texture-p)) nil)
-     ((not (or (eql textarget nl-webgl-TEXTURE_2D) cube))
-      (nl-webgl--error gl nl-webgl-INVALID_ENUM))
-     ((not (eql level 0)) (nl-webgl--error gl nl-webgl-INVALID_VALUE))
-     ((not (eql (nl-webgl--texture-target texture)
-                (if cube nl-webgl-TEXTURE_CUBE_MAP nl-webgl-TEXTURE_2D)))
-      (nl-webgl--error gl nl-webgl-INVALID_OPERATION))
-     (t (nl-webgl--attach gl fb attachment (vector texture textarget level))))))
+  (if (nl-webgl--context-es3 gl)
+      (nl-webgl2--framebuffer-texture-2d gl target attachment textarget texture level)
+      (let ((fb (nl-webgl--context-framebuffer gl))
+            (cube (and (integerp textarget)
+                       (<= nl-webgl-TEXTURE_CUBE_MAP_POSITIVE_X textarget
+                           nl-webgl-TEXTURE_CUBE_MAP_NEGATIVE_Z))))
+        (cond
+         ((not (eql target nl-webgl-FRAMEBUFFER)) (nl-webgl--error gl nl-webgl-INVALID_ENUM))
+         ((not fb) (nl-webgl--error gl nl-webgl-INVALID_OPERATION))
+         ((not texture) (nl-webgl--attach gl fb attachment nil))
+         ((not (nl-webgl--owned gl texture #'nl-webgl--texture-p)) nil)
+         ((not (or (eql textarget nl-webgl-TEXTURE_2D) cube))
+          (nl-webgl--error gl nl-webgl-INVALID_ENUM))
+         ((not (eql level 0)) (nl-webgl--error gl nl-webgl-INVALID_VALUE))
+         ((not (eql (nl-webgl--texture-target texture)
+                    (if cube nl-webgl-TEXTURE_CUBE_MAP nl-webgl-TEXTURE_2D)))
+          (nl-webgl--error gl nl-webgl-INVALID_OPERATION))
+         (t (nl-webgl--attach gl fb attachment (vector texture textarget level)))))))
 
 (defun nl-webgl-framebuffer-renderbuffer (gl target attachment rbtarget renderbuffer)
   "Attach RENDERBUFFER, or nothing, to the bound framebuffer."
   (nl-webgl--check gl)
-  (let ((fb (nl-webgl--context-framebuffer gl)))
-    (cond
-     ((not (and (eql target nl-webgl-FRAMEBUFFER) (eql rbtarget nl-webgl-RENDERBUFFER)))
-      (nl-webgl--error gl nl-webgl-INVALID_ENUM))
-     ((not fb) (nl-webgl--error gl nl-webgl-INVALID_OPERATION))
-     ((not renderbuffer) (nl-webgl--attach gl fb attachment nil))
-     ((not (nl-webgl--owned gl renderbuffer #'nl-webgl--renderbuffer-p)) nil)
-     (t (nl-webgl--attach gl fb attachment (vector renderbuffer nil 0))))))
+  (if (nl-webgl--context-es3 gl)
+      (nl-webgl2--framebuffer-renderbuffer gl target attachment rbtarget renderbuffer)
+      (let ((fb (nl-webgl--context-framebuffer gl)))
+        (cond
+         ((not (and (eql target nl-webgl-FRAMEBUFFER) (eql rbtarget nl-webgl-RENDERBUFFER)))
+          (nl-webgl--error gl nl-webgl-INVALID_ENUM))
+         ((not fb) (nl-webgl--error gl nl-webgl-INVALID_OPERATION))
+         ((not renderbuffer) (nl-webgl--attach gl fb attachment nil))
+         ((not (nl-webgl--owned gl renderbuffer #'nl-webgl--renderbuffer-p)) nil)
+         (t (nl-webgl--attach gl fb attachment (vector renderbuffer nil 0)))))))
 
 (defun nl-webgl--detach (gl object)
   "Remove OBJECT from the bound framebuffer of GL."
-  (let ((fb (nl-webgl--context-framebuffer gl)))
+  (when (nl-webgl--context-es3 gl) (nl-webgl2--detach gl object))
+  (let ((fb (and (not (nl-webgl--context-es3 gl)) (nl-webgl--context-framebuffer gl))))
     (when fb
       (dolist (attachment (list nl-webgl-COLOR_ATTACHMENT0 nl-webgl-DEPTH_ATTACHMENT
                                 nl-webgl-STENCIL_ATTACHMENT nl-webgl-DEPTH_STENCIL_ATTACHMENT))
@@ -238,32 +261,35 @@ the largest level of each (0 for a missing channel)."
     (setf (nl-webgl--framebuffer-deleted framebuffer) t)
     (when (eq (nl-webgl--context-framebuffer gl) framebuffer)
       (setf (nl-webgl--context-framebuffer gl) nil))
+    (when (nl-webgl--context-es3 gl) (nl-webgl2--forget-framebuffer gl framebuffer))
     nil))
 
 (defun nl-webgl-get-framebuffer-attachment-parameter (gl target attachment pname)
   "Return the parameter PNAME of ATTACHMENT of the bound framebuffer."
   (nl-webgl--check gl)
-  (let ((fb (nl-webgl--context-framebuffer gl)))
-    (cond
-     ((or (not (eql target nl-webgl-FRAMEBUFFER))
-          (not (memql attachment (list nl-webgl-COLOR_ATTACHMENT0 nl-webgl-DEPTH_ATTACHMENT
-                                       nl-webgl-STENCIL_ATTACHMENT
-                                       nl-webgl-DEPTH_STENCIL_ATTACHMENT))))
-      (nl-webgl--error gl nl-webgl-INVALID_ENUM))
-     ((not fb) (nl-webgl--error gl nl-webgl-INVALID_OPERATION))
-     (t (let* ((a (nl-webgl--attachment fb attachment))
-               (texture (and a (nl-webgl--texture-p (aref a 0)))))
-          (cond ((eql pname nl-webgl-FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE)
-                 (cond ((not a) nl-webgl-NONE) (texture nl-webgl-TEXTURE)
-                       (t nl-webgl-RENDERBUFFER)))
-                ((not a) (nl-webgl--error gl nl-webgl-INVALID_ENUM))
-                ((eql pname nl-webgl-FRAMEBUFFER_ATTACHMENT_OBJECT_NAME) (aref a 0))
-                ((and texture (eql pname nl-webgl-FRAMEBUFFER_ATTACHMENT_TEXTURE_LEVEL))
-                 (aref a 2))
-                ((and texture
-                      (eql pname nl-webgl-FRAMEBUFFER_ATTACHMENT_TEXTURE_CUBE_MAP_FACE))
-                 (if (eql (aref a 1) nl-webgl-TEXTURE_2D) 0 (aref a 1)))
-                (t (nl-webgl--error gl nl-webgl-INVALID_ENUM))))))))
+  (if (nl-webgl--context-es3 gl)
+      (nl-webgl2-get-framebuffer-attachment-parameter gl target attachment pname)
+      (let ((fb (nl-webgl--context-framebuffer gl)))
+        (cond
+         ((or (not (eql target nl-webgl-FRAMEBUFFER))
+              (not (memql attachment (list nl-webgl-COLOR_ATTACHMENT0 nl-webgl-DEPTH_ATTACHMENT
+                                           nl-webgl-STENCIL_ATTACHMENT
+                                           nl-webgl-DEPTH_STENCIL_ATTACHMENT))))
+          (nl-webgl--error gl nl-webgl-INVALID_ENUM))
+         ((not fb) (nl-webgl--error gl nl-webgl-INVALID_OPERATION))
+         (t (let* ((a (nl-webgl--attachment fb attachment))
+                   (texture (and a (nl-webgl--texture-p (aref a 0)))))
+              (cond ((eql pname nl-webgl-FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE)
+                     (cond ((not a) nl-webgl-NONE) (texture nl-webgl-TEXTURE)
+                           (t nl-webgl-RENDERBUFFER)))
+                    ((not a) (nl-webgl--error gl nl-webgl-INVALID_ENUM))
+                    ((eql pname nl-webgl-FRAMEBUFFER_ATTACHMENT_OBJECT_NAME) (aref a 0))
+                    ((and texture (eql pname nl-webgl-FRAMEBUFFER_ATTACHMENT_TEXTURE_LEVEL))
+                     (aref a 2))
+                    ((and texture
+                          (eql pname nl-webgl-FRAMEBUFFER_ATTACHMENT_TEXTURE_CUBE_MAP_FACE))
+                     (if (eql (aref a 1) nl-webgl-TEXTURE_2D) 0 (aref a 1)))
+                    (t (nl-webgl--error gl nl-webgl-INVALID_ENUM)))))))))
 
 ;;;; Completeness and the render target.
 
@@ -344,13 +370,21 @@ the largest level of each (0 for a missing channel)."
 (defun nl-webgl-check-framebuffer-status (gl target)
   "Return the completeness status of the framebuffer bound to TARGET."
   (nl-webgl--check gl)
-  (cond ((not (eql target nl-webgl-FRAMEBUFFER))
-         (nl-webgl--error gl nl-webgl-INVALID_ENUM) 0)
-        ((not (nl-webgl--context-framebuffer gl)) nl-webgl-FRAMEBUFFER_COMPLETE)
-        (t (nl-webgl--framebuffer-status (nl-webgl--context-framebuffer gl)))))
+  (if (nl-webgl--context-es3 gl)
+      (nl-webgl2-check-framebuffer-status gl target)
+      (cond ((not (eql target nl-webgl-FRAMEBUFFER))
+             (nl-webgl--error gl nl-webgl-INVALID_ENUM) 0)
+            ((not (nl-webgl--context-framebuffer gl)) nl-webgl-FRAMEBUFFER_COMPLETE)
+            (t (nl-webgl--framebuffer-status (nl-webgl--context-framebuffer gl))))))
 
 (defun nl-webgl--target (gl)
   "Return the render target of GL, or record the error and return nil."
+  (if (nl-webgl--context-es3 gl)
+      (nl-webgl2--draw-target gl)
+    (nl-webgl--target-1 gl)))
+
+(defun nl-webgl--target-1 (gl)
+  "`nl-webgl--target' for a WebGL 1 context."
   (let ((fb (nl-webgl--context-framebuffer gl)))
     (if (not fb)
         ;; A multisampled buffer is drawn to one sample at a time and read
@@ -423,11 +457,18 @@ the largest level of each (0 for a missing channel)."
         (progn
           (dotimes (k 4)
             (let ((nl-webgl--sample k)) (nl-webgl--clear gl mask)))
-          (setf (nl-webgl--context-unresolved gl) t)
+          (unless (nl-webgl--context-framebuffer gl)
+            (setf (nl-webgl--context-unresolved gl) t))
           nil)
       (nl-webgl--clear gl mask)))))
 
 (defun nl-webgl--clear (gl mask)
+  "Clear the buffers of GL selected by MASK, for one sample."
+  (if (nl-webgl--context-es3 gl)
+      (nl-webgl2--clear gl mask)
+    (nl-webgl--clear-target gl mask)))
+
+(defun nl-webgl--clear-target (gl mask)
   "Clear the buffers of the current target of GL selected by MASK."
   (setq mask (nl-webgl--int mask))
   (if (/= 0 (logand mask (lognot (logior nl-webgl-COLOR_BUFFER_BIT nl-webgl-DEPTH_BUFFER_BIT
@@ -531,7 +572,8 @@ or FLOAT with a Float32Array for a float colour buffer.  Pixels outside the buff
     (let* ((out (nl-webgl--array-data pixels))
            (align (nl-webgl--context-pack-alignment gl))
            (stride (* align (/ (+ (* 4 width) (1- align)) align)))
-           (target (nl-webgl--target gl)))
+           (target (if (nl-webgl--context-es3 gl) (nl-webgl2--read-target gl)
+                     (nl-webgl--target gl))))
       (cond
        ((not target) nil)
        ((not (aref target 0)) (nl-webgl--error gl nl-webgl-INVALID_OPERATION))
@@ -602,7 +644,8 @@ or FLOAT with a Float32Array for a float colour buffer.  Pixels outside the buff
      ((not (nl-webgl--format-p internalformat)) (nl-webgl--error gl nl-webgl-INVALID_ENUM))
      ((not (nl-webgl--size-ok gl target level width height border)) nil)
      (t (when (nl-webgl--context-backend gl) (nl-webgl--sync-target gl nil))
-        (let ((from (nl-webgl--target gl)))
+        (let ((from (if (nl-webgl--context-es3 gl) (nl-webgl2--read-target gl)
+                      (nl-webgl--target gl))))
           (cond ((not from) nil)
                 ((or (not (aref from 0)) (eq (aref from 8) 'float)
                      (and (nl-webgl--needs-alpha internalformat) (not (aref from 9))))
@@ -627,7 +670,8 @@ or FLOAT with a Float32Array for a float colour buffer.  Pixels outside the buff
           (> (+ xoffset width) (aref old 0)) (> (+ yoffset height) (aref old 1)))
       (nl-webgl--error gl nl-webgl-INVALID_VALUE))
      (t (when (nl-webgl--context-backend gl) (nl-webgl--sync-target gl nil))
-        (let ((from (nl-webgl--target gl)))
+        (let ((from (if (nl-webgl--context-es3 gl) (nl-webgl2--read-target gl)
+                      (nl-webgl--target gl))))
           (cond ((not from) nil)
                 ((or (not (aref from 0)) (eq (aref from 8) 'float)
                      (and (nl-webgl--needs-alpha (aref old 2)) (not (aref from 9))))

@@ -39,6 +39,10 @@
 (defvar nl-glsl--inits nil "Initial values of globals.")
 (defvar nl-glsl--functions nil "Functions, newest first.")
 (defvar nl-glsl--struct-count 0 "Structures declared so far.")
+(defvar nl-glsl--switch nil
+  "Nil, or (CONTINUE-VAR . USED) of the switch whose body is being checked.")
+(defvar nl-glsl--blocks nil "Names of the uniform blocks declared.")
+(defvar nl-glsl--block-defaults nil "Plist of the default layout of uniform blocks.")
 
 (defun nl-glsl--err (line token fmt &rest args)
   "Fail at LINE about TOKEN with a message made from FMT and ARGS."
@@ -82,7 +86,7 @@
     (`(array ,elt ,_) (nl-glsl--precision-key elt))
     (_ (pcase (nl-glsl--base type)
          ('float 'float) ((or 'int 'uint) 'int)
-         ((and s (or 'sampler2D 'samplerCube)) s)))))
+         ((and s (guard (nl-glsl--sampler-p s))) s)))))
 
 (defun nl-glsl--default-precision (key)
   "Return the default precision of KEY in the current scope."
@@ -117,17 +121,33 @@
       n)))
 
 (defun nl-glsl--array-of (type size line)
-  "Return TYPE as an array of SIZE, an expression, or TYPE if SIZE is nil."
+  "Return TYPE as an array of SIZE, an expression, or TYPE if SIZE is nil.
+SIZE `unsized' gives the length nil, for an initializer to settle."
   (if (not size) type
     (when (eq type 'void) (nl-glsl--err line "void" "cannot declare arrays of void"))
-    (let ((n (nl-glsl--array-length size line)))
-      (when (> (* n (max 1 (nl-glsl--size type))) nl-glsl--max-type-size)
-        (nl-glsl--err line "[]" "array is too large"))
-      (list 'array type n))))
+    (when (nl-glsl--array-p type)
+      (nl-glsl--err line "[]" "cannot declare arrays of arrays"))
+    (if (eq size 'unsized)
+        (list 'array type nil)
+      (let ((n (nl-glsl--array-length size line)))
+        (when (> (* n (max 1 (nl-glsl--size type))) nl-glsl--max-type-size)
+          (nl-glsl--err line "[]" "array is too large"))
+        (list 'array type n)))))
+
+(defun nl-glsl--sized (type init line)
+  "Return TYPE, taking the length of an unsized array from INIT at LINE."
+  (if (not (and (nl-glsl--array-p type) (not (nth 2 type))))
+      type
+    (let ((from (and init (nl-glsl--ty init))))
+      (unless (and (nl-glsl--array-p from) (equal (nth 1 from) (nth 1 type)))
+        (nl-glsl--err line "[]" "array size is required"))
+      from)))
 
 (defun nl-glsl--resolve-type (spec line)
   "Return the type named by the parsed SPEC at LINE, declaring structures."
   (pcase spec
+    (`(array-spec ,elt ,size)
+     (nl-glsl--array-of (nl-glsl--resolve-type elt line) size line))
     (`(named ,name)
      (let ((entry (nl-glsl--lookup name)))
        (unless (eq (car entry) 'type)
@@ -140,6 +160,8 @@
            (let ((mtype (nl-glsl--resolve-type mspec mline)))
              (when (eq mtype 'void) (nl-glsl--err mline mname "illegal use of type 'void'"))
              (setq mtype (nl-glsl--array-of mtype msize mline))
+             (when (and (nl-glsl--array-p mtype) (not (nth 2 mtype)))
+               (nl-glsl--err mline mname "array size is required"))
              (nl-glsl--effective-precision mtype precision mline)
              (nl-glsl--check-name mname mline)
              (when (assoc mname fields) (nl-glsl--err mline mname "duplicate member name"))
@@ -274,7 +296,10 @@
       (unless (= (if (nl-glsl--matrix-p ta) (nl-glsl--cols ta) (nl-glsl--rows ta))
                  (nl-glsl--rows tb))
         (nl-glsl--mismatch line op a b))
-      (cons (cond ((nl-glsl--vector-p ta) ta) ((nl-glsl--vector-p tb) tb) (t ta)) t))
+      (cons (cond ((nl-glsl--vector-p ta) (nl-glsl--vector-of 'float (nl-glsl--cols tb)))
+                  ((nl-glsl--vector-p tb) (nl-glsl--vector-of 'float (nl-glsl--rows ta)))
+                  (t (nl-glsl--matrix-of (nl-glsl--cols tb) (nl-glsl--rows ta))))
+            t))
      ((eq ta tb) (list ta))
      ((nl-glsl--scalar-p ta) (list tb))
      ((nl-glsl--scalar-p tb) (list ta))
@@ -494,11 +519,21 @@
                  (nl-glsl--builtin-available (nth 2 s) nl-glsl--stage nl-glsl--ver nl-glsl--exts))
         (setq found s)))
     (unless found (nl-glsl--no-overload line name))
-    (let ((node (list 'builtin (nth 0 found) name args)))
+    (if (equal name "modf")
+        (nl-glsl--modf line (nth 0 found) args)
+     (let ((node (list 'builtin (nth 0 found) name args)))
       (if (or (memq (nth 2 found) '(derivative))
               (and (string-prefix-p "tex" name)))
           node
-        (apply #'nl-glsl--maybe-fold node args)))))
+        (apply #'nl-glsl--maybe-fold node args))))))
+
+(defun nl-glsl--modf (line type args)
+  "Type modf of TYPE at LINE: x - (i = trunc(x)) for ARGS x and i.
+The argument x is evaluated twice."
+  (let ((x (car args))
+        (i (cadr args)))
+    (nl-glsl--check-writable line "modf" i)
+    (list 'arith type "-" x (list 'assign type i (list 'builtin type "trunc" (list x))))))
 
 (defun nl-glsl--construct (line type args)
   "Type the constructor of TYPE with ARGS at LINE."
@@ -511,6 +546,20 @@
           (nl-glsl--err line name "constructor arguments do not match the structure"))
         (when (nl-glsl--contains type #'nl-glsl--sampler-p)
           (nl-glsl--err line name "cannot construct a structure containing samplers"))))
+     ((and (nl-glsl--array-p type) (>= nl-glsl--ver 300))
+      (let ((elt (nth 1 type))
+            (n (or (nth 2 type) (length args))))
+        (when (or (= n 0) (> (* n (max 1 (nl-glsl--size elt))) nl-glsl--max-type-size))
+          (nl-glsl--err line "[]" "bad array size"))
+        (unless (= (length args) n)
+          (nl-glsl--err line "constructor" "array constructor needs one argument per array element"))
+        (dolist (a args)
+          (unless (equal (nl-glsl--ty a) elt)
+            (nl-glsl--err line "constructor" "cannot convert from '%s' to '%s'"
+                          (nl-glsl--type-name (nl-glsl--ty a)) (nl-glsl--type-name elt))))
+        (when (nl-glsl--contains elt #'nl-glsl--sampler-p)
+          (nl-glsl--err line "constructor" "cannot construct an array of samplers"))
+        (setq node (list 'construct (list 'array elt n) args))))
      ((or (eq type 'void) (nl-glsl--sampler-p type) (nl-glsl--array-p type))
       (nl-glsl--err line name "cannot construct this type"))
      (t
@@ -595,6 +644,7 @@ PRE is a declaration statement or nil."
     (`(for ,line ,init ,c ,step ,body)
      (nl-glsl--in-scope
       (let* ((i (and init (nl-glsl--check-statement init)))
+             (nl-glsl--switch nil)
              (nl-glsl--loops (1+ nl-glsl--loops))
              (condition (nl-glsl--loop-condition c line))
              (s (and step (nl-glsl--rvalue step)))
@@ -604,11 +654,13 @@ PRE is a declaration statement or nil."
     (`(while ,line ,c ,body)
      (nl-glsl--in-scope
       (let* ((nl-glsl--loops (1+ nl-glsl--loops))
+             (nl-glsl--switch nil)
              (condition (nl-glsl--loop-condition c line))
              (b (nl-glsl--scoped-statement body)))
         (nl-glsl--make-loop condition nil b t))))
     (`(do ,line ,body ,c)
      (let* ((nl-glsl--loops (1+ nl-glsl--loops))
+            (nl-glsl--switch nil)
             (b (nl-glsl--scoped-statement body))
             (test (nl-glsl--boolean c line "while")))
        (list 'loop test nil b nil)))
@@ -623,31 +675,137 @@ PRE is a declaration statement or nil."
        (setf (nl-glsl-function-returns nl-glsl--function) t)
        (list 'return value)))
     (`(,(and kind (or 'break 'continue)) ,line)
-     (when (= nl-glsl--loops 0)
+     (cond
+      ((and (eq kind 'break) nl-glsl--switch) (list 'break))
+      ((= nl-glsl--loops 0)
        (nl-glsl--err line kind "%s statement only allowed in loops" kind))
-     (list kind))
+      (nl-glsl--switch
+       ;; The switch is a loop run once: leave it, then continue.
+       (setcdr nl-glsl--switch t)
+       (list 'block (nl-glsl--set-flag (car nl-glsl--switch)) (list 'break)))
+      (t (list kind))))
+    (`(switch ,line ,value ,items) (nl-glsl--check-switch line value items))
     (`(discard ,line)
      (unless (eq nl-glsl--stage 'fragment)
        (nl-glsl--err line "discard" "not supported in this stage"))
      (list 'discard))))
 
+(defun nl-glsl--flag-var ()
+  "Return a new bool variable for a lowered switch."
+  (nl-glsl--make-var :name "nlg-flag" :type 'bool :storage 'local :used t :written t))
+
+(defun nl-glsl--set-flag (var)
+  "Return the statement that sets the flag VAR."
+  (list 'expr (list 'assign 'bool (list 'var 'bool var) (nl-glsl--const 'bool t))))
+
+(defun nl-glsl--check-switch (line value items)
+  "Check the switch at LINE on VALUE with ITEMS; return statements without it.
+It becomes a loop run once, in which every run of statements is guarded by
+the labels before it, so that `break' leaves it."
+  (let* ((value (nl-glsl--rvalue value))
+         (type (nl-glsl--ty value)))
+    (unless (memq type '(int uint))
+      (nl-glsl--err line "switch" "init-expression in a switch statement must be a scalar integer"))
+    (when (and items (not (memq (car (car items)) '(case default))))
+      (nl-glsl--err line "switch" "statement before the first label"))
+    (when (and items (memq (car (car (last items))) '(case default)))
+      (nl-glsl--err line "switch" "no statement between the last label and the end of the switch"))
+    (nl-glsl--in-scope
+     (let ((nl-glsl--switch (cons (nl-glsl--flag-var) nil))
+           (selector (nl-glsl--make-var :name "nlg-switch" :type type :storage 'local
+                                        :used t))
+           (fall (nl-glsl--flag-var))
+           (seen nil) (default nil) (hoisted nil)
+           (groups nil)                 ; (LABELS . STATEMENTS), newest first
+           (labels nil) (body nil))
+       (cl-flet ((close-group ()
+                   (when (or labels body)
+                     (push (cons (nreverse labels) (nreverse body)) groups))
+                   (setq labels nil body nil)))
+         (dolist (item items)
+           (pcase item
+             (`(case ,at ,expr)
+              (when body (close-group))
+              (let ((k (nl-glsl--rvalue expr)))
+                (unless (and (eq (car k) 'const) (eq (nl-glsl--ty k) type))
+                  (nl-glsl--err at "case" "label must be a constant of the type of the switch"))
+                (let ((n (aref (nth 2 k) 0)))
+                  (when (memql n seen) (nl-glsl--err at "case" "duplicate case label"))
+                  (push n seen)
+                  ;; The tests nest one `or' for each label.
+                  (when (nthcdr 256 seen) (nl-glsl--err at "case" "too many case labels")))
+                (push k labels)))
+             (`(default ,at)
+              (when body (close-group))
+              (when default (nl-glsl--err at "default" "duplicate default label"))
+              (setq default t)
+              (push 'default labels))
+             (_
+              (let ((s (nl-glsl--check-statement item)))
+                ;; A declaration is seen by the runs after it: allocate it
+                ;; outside, and assign where it stood.
+                (dolist (s (if (eq (car-safe s) 'splice) (cdr s) (and s (list s))))
+                  (if (eq (car s) 'decl)
+                      (let ((var (nth 1 s)) (init (nth 2 s)))
+                        (push (list 'decl var nil) hoisted)
+                        (when init
+                          (setf (nl-glsl-var-written var) t)
+                          (push (list 'expr (list 'assign (nl-glsl-var-type var)
+                                                  (list 'var (nl-glsl-var-type var) var)
+                                                  init))
+                                body)))
+                    (push s body)))))))
+         (close-group))
+       (let* ((read (list 'var type selector))
+              (same (lambda (n) (list 'equal 'bool read (list 'const type (vector n)))))
+              (either (lambda (a b) (if a (list 'or 'bool a b) b)))
+              (none (let ((any nil))
+                      (dolist (n seen) (setq any (funcall either any (funcall same n))))
+                      (if any (list 'not 'bool any) (nl-glsl--const 'bool t))))
+              (runs (mapcar
+                     (lambda (group)
+                       (let ((test (list 'var 'bool fall)))
+                         (dolist (label (car group))
+                           (setq test (funcall either test
+                                               (if (eq label 'default) none
+                                                 (funcall same (aref (nth 2 label) 0))))))
+                         (list 'if test
+                               (cons 'block (cons (nl-glsl--set-flag fall) (cdr group)))
+                               nil)))
+                     (nreverse groups)))
+              (again (car nl-glsl--switch)))
+         (append (list 'block
+                       (list 'decl selector value)
+                       (list 'decl fall nil)
+                       (list 'decl again nil))
+                 (nreverse hoisted)
+                 (list (list 'loop (nl-glsl--const 'bool nil) nil (cons 'block runs) nil))
+                 (and (cdr nl-glsl--switch)
+                      (list (list 'if (list 'var 'bool again) (list 'block (list 'continue)) nil)))))))))
+
 (defun nl-glsl--precision-statement (line precision type)
   "Set the default PRECISION of TYPE at LINE."
-  (unless (memq type '(float int sampler2D samplerCube))
+  (unless (or (memq type '(float int sampler2D samplerCube))
+              (and (>= nl-glsl--ver 300) (nl-glsl--sampler-p type)))
     (nl-glsl--err line "precision" "illegal type argument for default precision qualifier"))
   (setf (alist-get type (car nl-glsl--precisions)) precision))
 
-(defun nl-glsl--declared-type (spec size line name)
-  "Return the type of the variable NAME declared with SPEC and SIZE at LINE."
+(defun nl-glsl--declared-type (spec size line name &optional init)
+  "Return the type of the variable NAME declared with SPEC and SIZE at LINE.
+INIT, its typed initializer, gives an unsized array its length."
   (when (eq spec 'void) (nl-glsl--err line name "illegal use of type 'void'"))
-  (nl-glsl--array-of spec size line))
+  (nl-glsl--sized (nl-glsl--array-of spec size line) init line))
+
+(defun nl-glsl--no-array-init (line name type)
+  "Fail at LINE if the variable NAME of TYPE may not have an initializer."
+  (when (and (< nl-glsl--ver 300) (nl-glsl--array-p type))
+    (nl-glsl--err line name "arrays cannot be initialized")))
 
 (defun nl-glsl--const-value (line name type init)
   "Return the constant scalars of INIT, the initializer of the const NAME."
-  (unless init (nl-glsl--err line name "variables with qualifier 'const' must be initialized"))
-  (when (nl-glsl--contains type #'nl-glsl--array-p)
+  (when (and (< nl-glsl--ver 300) (nl-glsl--contains type #'nl-glsl--array-p))
     (nl-glsl--err line name "arrays cannot be initialized"))
-  (let ((e (nl-glsl--rvalue init)))
+  (let ((e init))
     (unless (equal (nl-glsl--ty e) type)
       (nl-glsl--err line "=" "cannot convert from '%s' to '%s'"
                     (nl-glsl--type-name (nl-glsl--ty e)) (nl-glsl--type-name type)))
@@ -666,7 +824,11 @@ PRE is a declaration statement or nil."
       (nl-glsl--err line "qualifier" "not allowed on a local variable"))
     (dolist (d decls)
       (pcase-let ((`(,dline ,name ,size ,init ,_) d))
-        (let* ((type (nl-glsl--declared-type type0 size dline name))
+        (when (and (eq storage 'const) (not init))
+          (nl-glsl--err dline name "variables with qualifier 'const' must be initialized"))
+        (let* ((typed (and init (nl-glsl--rvalue init)))
+               (type (nl-glsl--declared-type type0 size dline name typed))
+               (init typed)
                (precision (nl-glsl--effective-precision type (plist-get quals :precision) dline)))
           (when (nl-glsl--contains type #'nl-glsl--sampler-p)
             (nl-glsl--err dline name "samplers must be uniform"))
@@ -676,14 +838,11 @@ PRE is a declaration statement or nil."
                  name (cons 'var (nl-glsl--make-var :name name :type type :storage 'const
                                                     :value value :precision precision))
                  dline))
-            (let ((value (and init
-                              (progn
-                                (when (nl-glsl--array-p type)
-                                  (nl-glsl--err dline name "arrays cannot be initialized"))
-                                (nl-glsl--rvalue init))))
+            (let ((value init)
                   (var (nl-glsl--make-var :name name :type type :storage 'local
                                           :precision precision :line dline)))
               (when value
+                (nl-glsl--no-array-init dline name type)
                 (unless (equal (nl-glsl--ty value) type)
                   (nl-glsl--err dline "=" "cannot convert from '%s' to '%s'"
                                 (nl-glsl--type-name (nl-glsl--ty value))
@@ -725,7 +884,8 @@ PRE is a declaration statement or nil."
          (when (or (eq nl-glsl--stage 'fragment) t)
            (nl-glsl--err line name "integer varyings must be qualified flat"))))
       ('output
-       (unless (and (memq base '(float int uint)) (not (nl-glsl--matrix-p elt)))
+       (unless (and (memq base '(float int uint)) (not (nl-glsl--matrix-p elt))
+                    (not (nl-glsl--struct-p elt)))
          (funcall bad "a fragment output"))))))
 
 (defun nl-glsl--global-decl (line quals spec decls)
@@ -746,16 +906,22 @@ PRE is a declaration statement or nil."
                (not (or (and (eq storage 'attribute) (eq nl-glsl--stage 'vertex))
                         (eq storage 'output))))
       (nl-glsl--err line "location" "not allowed here"))
+    (when (or (plist-get quals :packing) (plist-member quals :row-major))
+      (nl-glsl--err line "layout" "only allowed on uniform blocks"))
     (when (and (plist-get quals :interp) (not (eq storage 'varying)))
       (nl-glsl--err line (plist-get quals :interp) "only allowed on varyings"))
     (when (and (null decls) (plist-get quals :precision))
       (nl-glsl--effective-precision type0 (plist-get quals :precision) line))
     (dolist (d decls)
       (pcase-let ((`(,dline ,name ,size ,init ,_) d))
-        (let* ((type (nl-glsl--declared-type type0 size dline name))
+        (when (and storage (not (eq storage 'const)) init)
+          (nl-glsl--err dline name "cannot initialize this type of qualifier"))
+        (when (and (eq storage 'const) (not init))
+          (nl-glsl--err dline name "variables with qualifier 'const' must be initialized"))
+        (let* ((typed (and init (nl-glsl--rvalue init)))
+               (type (nl-glsl--declared-type type0 size dline name typed))
+               (init typed)
                (precision (nl-glsl--effective-precision type (plist-get quals :precision) dline)))
-          (when (and storage (not (eq storage 'const)) init)
-            (nl-glsl--err dline name "cannot initialize this type of qualifier"))
           (when (and (not (eq storage 'uniform))
                      (nl-glsl--contains type #'nl-glsl--sampler-p))
             (nl-glsl--err dline name "samplers must be uniform"))
@@ -773,9 +939,8 @@ PRE is a declaration statement or nil."
                         :location (plist-get quals :location)))
                   (value nil))
               (when init
-                (when (nl-glsl--array-p type)
-                  (nl-glsl--err dline name "arrays cannot be initialized"))
-                (let ((e (nl-glsl--rvalue init)))
+                (nl-glsl--no-array-init dline name type)
+                (let ((e init))
                   (unless (equal (nl-glsl--ty e) type)
                     (nl-glsl--err dline "=" "cannot convert from '%s' to '%s'"
                                   (nl-glsl--type-name (nl-glsl--ty e))
@@ -795,6 +960,8 @@ PRE is a declaration statement or nil."
            (mode (if (memq storage '(nil const)) 'in storage))
            (type (nl-glsl--declared-type (nl-glsl--resolve-type spec line) size line
                                          (or name "parameter"))))
+      (when (and (nl-glsl--array-p type) (not (nth 2 type)))
+        (nl-glsl--err line "[]" "array size is required"))
       (unless (memq storage '(nil const in out inout))
         (nl-glsl--err line storage "qualifier not allowed on a parameter"))
       (when (and const (not (eq mode 'in)))
@@ -821,8 +988,9 @@ PRE is a declaration statement or nil."
       (nl-glsl--err line name "no qualifiers allowed for function return"))
     (unless (eq type 'void)
       (nl-glsl--effective-precision type (plist-get quals :precision) line))
-    (when (or (nl-glsl--array-p type) (nl-glsl--contains type #'nl-glsl--sampler-p)
-              (and (< nl-glsl--ver 300) (nl-glsl--contains type #'nl-glsl--array-p)))
+    (when (or (nl-glsl--contains type #'nl-glsl--sampler-p)
+              (and (< nl-glsl--ver 300) (nl-glsl--contains type #'nl-glsl--array-p))
+              (and (nl-glsl--array-p type) (not (nth 2 type))))
       (nl-glsl--err line name "function cannot return this type"))
     (nl-glsl--check-name name line)
     (when (gethash name nl-glsl--builtin-table)
@@ -862,11 +1030,70 @@ PRE is a declaration statement or nil."
       (unless (or (eq type 'void) (nl-glsl-function-returns fn))
         (nl-glsl--err line name "function does not return a value")))))
 
+(defun nl-glsl--uniform-block (line quals name members instance size)
+  "Declare the uniform block NAME at LINE.
+QUALS, MEMBERS, INSTANCE and SIZE are as `nl-glsl--interface-block' parsed them."
+  (nl-glsl--check-name name line)
+  (when (member name nl-glsl--blocks)
+    (nl-glsl--err line name "redefinition of a uniform block"))
+  (push name nl-glsl--blocks)
+  (when (or (plist-get quals :location) (plist-get quals :invariant) (plist-get quals :interp))
+    (nl-glsl--err line name "qualifier not allowed on a uniform block"))
+  (let ((row-major (if (plist-member quals :row-major) (plist-get quals :row-major)
+                     (plist-get nl-glsl--block-defaults :row-major)))
+        (fields nil) (majors nil) (total 0) block)
+    (dolist (m members)
+      (pcase-let* ((`(,mquals ,spec ,mname ,msize ,mline) m)
+                   (type (nl-glsl--array-of (nl-glsl--resolve-type spec mline) msize mline)))
+        (unless (memq (plist-get mquals :storage) '(nil uniform))
+          (nl-glsl--err mline mname "storage qualifier not allowed on a block member"))
+        (when (plist-get mquals :location)
+          (nl-glsl--err mline mname "location not allowed on a block member"))
+        (when (eq type 'void) (nl-glsl--err mline mname "illegal use of type 'void'"))
+        (when (nl-glsl--contains type #'nl-glsl--sampler-p)
+          (nl-glsl--err mline mname "samplers are not allowed in uniform blocks"))
+        (when (and (nl-glsl--array-p type) (not (nth 2 type)))
+          (nl-glsl--err mline mname "array size is required"))
+        (nl-glsl--effective-precision type (plist-get mquals :precision) mline)
+        (when (assoc mname fields) (nl-glsl--err mline mname "duplicate member name"))
+        (push (cons mname type) fields)
+        (push (if (plist-member mquals :row-major) (plist-get mquals :row-major) row-major)
+              majors)
+        (setq total (+ total (nl-glsl--size type)))
+        (when (> total nl-glsl--max-type-size)
+          (nl-glsl--err mline mname "uniform block is too large"))))
+    (setq fields (nreverse fields))
+    (let ((count (and size (nl-glsl--array-length size line))))
+      (when (and count (> (* count total) nl-glsl--max-type-size))
+        (nl-glsl--err line name "uniform block is too large"))
+      (setq block (list :name name :instance instance :count count
+                        :members fields :row-major (nreverse majors)))
+      (if (not instance)
+          (dolist (f fields)
+            (let ((var (nl-glsl--make-var :name (car f) :type (cdr f) :storage 'uniform
+                                          :line line :block block)))
+              (nl-glsl--declare (car f) (cons 'var var) line)
+              (push var nl-glsl--globals)))
+        (setq nl-glsl--struct-count (1+ nl-glsl--struct-count))
+        (let* ((struct (list 'struct name fields nl-glsl--struct-count))
+               (var (nl-glsl--make-var
+                     :name instance :type (if count (list 'array struct count) struct)
+                     :storage 'uniform :line line :block block)))
+          (nl-glsl--declare instance (cons 'var var) line)
+          (push var nl-glsl--globals))))))
+
 (defun nl-glsl--external-check (decl)
   "Check the top level declaration DECL."
   (pcase decl
     (`(precision ,line ,p ,type) (nl-glsl--precision-statement line p type))
     (`(empty ,_))
+    (`(default-layout ,line ,quals)
+     (when (plist-get quals :location)
+       (nl-glsl--err line "location" "not allowed here"))
+     (when (plist-member quals :row-major)
+       (setq nl-glsl--block-defaults (list :row-major (plist-get quals :row-major)))))
+    (`(uniform-block ,line ,quals ,name ,members ,instance ,size)
+     (nl-glsl--uniform-block line quals name members instance size))
     (`(invariant ,line ,names)
      (dolist (name names)
        (let ((entry (nl-glsl--lookup name)))
@@ -895,8 +1122,14 @@ PRE is a declaration statement or nil."
     (dolist (c '(("gl_MaxVertexAttribs" . 16) ("gl_MaxVertexUniformVectors" . 256)
                  ("gl_MaxVaryingVectors" . 30) ("gl_MaxVertexTextureImageUnits" . 16)
                  ("gl_MaxCombinedTextureImageUnits" . 32) ("gl_MaxTextureImageUnits" . 16)
-                 ("gl_MaxFragmentUniformVectors" . 256) ("gl_MaxDrawBuffers" . 1)))
+                 ("gl_MaxFragmentUniformVectors" . 256)))
       (constant (car c) (cdr c)))
+    (constant "gl_MaxDrawBuffers" (if (< nl-glsl--ver 300) 1 4))
+    (when (>= nl-glsl--ver 300)
+      (constant "gl_MaxVertexOutputVectors" 30)
+      (constant "gl_MaxFragmentInputVectors" 30)
+      (constant "gl_MinProgramTexelOffset" -8)
+      (constant "gl_MaxProgramTexelOffset" 7))
     (puthash "gl_DepthRange"
              (cons 'var (nl-glsl--make-var
                          :name "gl_DepthRange" :storage 'const :value [0.0 1.0 1.0]
@@ -905,10 +1138,15 @@ PRE is a declaration statement or nil."
              (car nl-glsl--scopes))
     (if (eq nl-glsl--stage 'vertex)
         (progn (var "gl_Position" 'vec4 'builtin-out 'highp)
-               (var "gl_PointSize" 'float 'builtin-out 'mediump))
+               (var "gl_PointSize" 'float 'builtin-out 'mediump)
+               (when (>= nl-glsl--ver 300)
+                 (var "gl_VertexID" 'int 'builtin-in 'highp)
+                 (var "gl_InstanceID" 'int 'builtin-in 'highp)))
       (var "gl_FragCoord" 'vec4 'builtin-in 'mediump)
       (var "gl_FrontFacing" 'bool 'builtin-in nil)
       (var "gl_PointCoord" 'vec2 'builtin-in 'mediump)
+      (when (>= nl-glsl--ver 300)
+        (var "gl_FragDepth" 'float 'builtin-out 'highp))
       (when (< nl-glsl--ver 300)
         (var "gl_FragColor" 'vec4 'builtin-out 'mediump)
         (var "gl_FragData" '(array vec4 1) 'builtin-out 'mediump)))))
@@ -951,7 +1189,10 @@ VERSION and EXTENSIONS come from the preprocessor."
          (nl-glsl--globals nil)
          (nl-glsl--inits nil)
          (nl-glsl--functions nil)
-         (nl-glsl--struct-count 0))
+         (nl-glsl--struct-count 0)
+         (nl-glsl--switch nil)
+         (nl-glsl--blocks nil)
+         (nl-glsl--block-defaults nil))
     (nl-glsl--builtin-globals)
     ;; User declarations get their own scope above the built-ins.
     (push (make-hash-table :test 'equal) nl-glsl--scopes)

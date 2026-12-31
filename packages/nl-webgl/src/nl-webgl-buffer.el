@@ -16,10 +16,15 @@
 
 (require 'nl-webgl-core)
 
+(declare-function nl-webgl2--half "nl-webgl2-texture" (bits))
+(declare-function nl-webgl2--bind-buffer "nl-webgl2" (gl target buffer))
+(declare-function nl-webgl2--unbind-buffer "nl-webgl2" (gl buffer))
+(declare-function nl-webgl2--buffer-at "nl-webgl2" (gl target))
+
 (defun nl-webgl--type-size (type)
   "Return the size in bytes of an element of TYPE, or nil."
   (cond ((memql type (list nl-webgl-BYTE nl-webgl-UNSIGNED_BYTE)) 1)
-        ((memql type (list nl-webgl-SHORT nl-webgl-UNSIGNED_SHORT)) 2)
+        ((memql type (list nl-webgl-SHORT nl-webgl-UNSIGNED_SHORT #x140B)) 2) ; HALF_FLOAT
         ((memql type (list nl-webgl-FLOAT nl-webgl-INT nl-webgl-UNSIGNED_INT)) 4)))
 
 ;; NeLisp has no `frexp' or `ldexp' without its editor image.  Every step
@@ -103,6 +108,7 @@
                                  (ash (aref bytes (+ at 2)) 16)
                                  (ash (aref bytes (+ at 3)) 24))))))
         (cond ((= type nl-webgl-FLOAT) (setq v (nl-webgl--bits-float v)))
+              ((= type #x140B) (setq v (nl-webgl2--half v)))
               ((and signed (>= v (ash 1 (1- (* 8 size)))))
                (setq v (- v (ash 1 (* 8 size))))))
         (aset data i v))
@@ -150,6 +156,7 @@ Signal for another type; record INVALID_OPERATION and return nil otherwise."
   "Bind BUFFER, or nil, to TARGET."
   (nl-webgl--check gl)
   (cond
+   ((and (nl-webgl--context-es3 gl) (nl-webgl2--bind-buffer gl target buffer)) nil)
    ((not (memql target (list nl-webgl-ARRAY_BUFFER nl-webgl-ELEMENT_ARRAY_BUFFER)))
     (nl-webgl--error gl nl-webgl-INVALID_ENUM))
    ((and buffer (not (nl-webgl--owned gl buffer #'nl-webgl--buffer-p))) nil)
@@ -180,6 +187,7 @@ Signal for another type; record INVALID_OPERATION and return nil otherwise."
         (when (eq (nl-webgl--attrib-buffer (aref attribs i)) buffer)
           (setf (nl-webgl--attrib-buffer (aref attribs i)) nil))
         (setq i (1+ i))))
+    (when (nl-webgl--context-es3 gl) (nl-webgl2--unbind-buffer gl buffer))
     nil))
 
 (defun nl-webgl--bound-buffer (gl target)
@@ -189,6 +197,9 @@ Signal for another type; record INVALID_OPERATION and return nil otherwise."
              (nl-webgl--error gl nl-webgl-INVALID_OPERATION)))
         ((eql target nl-webgl-ELEMENT_ARRAY_BUFFER)
          (or (nl-webgl--context-element-buffer gl)
+             (nl-webgl--error gl nl-webgl-INVALID_OPERATION)))
+        ((nl-webgl--context-es3 gl)
+         (or (nl-webgl2--buffer-at gl target)
              (nl-webgl--error gl nl-webgl-INVALID_OPERATION)))
         (t (nl-webgl--error gl nl-webgl-INVALID_ENUM))))
 
@@ -208,7 +219,11 @@ USAGE is STREAM_DRAW, STATIC_DRAW or DYNAMIC_DRAW."
   (let ((buffer (nl-webgl--bound-buffer gl target)))
     (cond
      ((null buffer) nil)
-     ((not (memql usage (list nl-webgl-STREAM_DRAW nl-webgl-STATIC_DRAW nl-webgl-DYNAMIC_DRAW)))
+     ((not (or (memql usage (list nl-webgl-STREAM_DRAW nl-webgl-STATIC_DRAW
+                                  nl-webgl-DYNAMIC_DRAW))
+               ;; The READ and COPY usages of WebGL 2.
+               (and (nl-webgl--context-es3 gl)
+                    (memql usage '(#x88E1 #x88E2 #x88E5 #x88E6 #x88E9 #x88EA)))))
       (nl-webgl--error gl nl-webgl-INVALID_ENUM))
      ((integerp data)
       (cond ((< data 0) (nl-webgl--error gl nl-webgl-INVALID_VALUE))
@@ -302,8 +317,11 @@ integers, STRIDE bytes apart (0: tightly packed), from byte OFFSET."
       (setq size (nl-webgl--int size) stride (nl-webgl--int stride)
             offset (nl-webgl--int offset))
       (cond
-       ((not (memql type (list nl-webgl-BYTE nl-webgl-UNSIGNED_BYTE nl-webgl-SHORT
-                               nl-webgl-UNSIGNED_SHORT nl-webgl-FLOAT)))
+       ((not (or (memql type (list nl-webgl-BYTE nl-webgl-UNSIGNED_BYTE nl-webgl-SHORT
+                                   nl-webgl-UNSIGNED_SHORT nl-webgl-FLOAT))
+                 ;; INT, UNSIGNED_INT and HALF_FLOAT of WebGL 2.
+                 (and (nl-webgl--context-es3 gl)
+                      (memql type (list nl-webgl-INT nl-webgl-UNSIGNED_INT #x140B)))))
         (nl-webgl--error gl nl-webgl-INVALID_ENUM))
        ((or (< size 1) (> size 4) (< stride 0) (> stride 255) (< offset 0))
         (nl-webgl--error gl nl-webgl-INVALID_VALUE))

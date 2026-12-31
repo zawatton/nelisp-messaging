@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<!-- plan {"times":[100],"tol":"soft","webgl2":true} -->
+<html><body style="margin:0">
+<canvas id="c" width="320" height="240"></canvas>
+<script type="module">
+import * as THREE from './lib/three-today/three.module.js';
+const renderer = new THREE.WebGLRenderer({ canvas: document.getElementById('c'), antialias: false, preserveDrawingBuffer: true });
+// The renderer of today's three.js is its WebGL 2 one.
+if (THREE.REVISION !== '188' || !(renderer instanceof THREE.WebGLRenderer) ||
+    !(renderer.getContext() instanceof WebGL2RenderingContext)) throw new Error('not three.js 188 on WebGL 2');
+renderer.setSize(320, 240, false);
+const scene = new THREE.Scene(); scene.background = new THREE.Color(0x202830);
+const camera = new THREE.PerspectiveCamera(45, 320 / 240, 0.1, 100); camera.position.set(0, 0, 4);
+function checker() {
+  const sheet = document.createElement('canvas'); sheet.width = sheet.height = 64;
+  const g = sheet.getContext('2d');
+  for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) { g.fillStyle = (x + y) % 2 ? '#e76f51' : '#f1faee'; g.fillRect(8 * x, 8 * y, 8, 8); }
+  const tex = new THREE.CanvasTexture(sheet); tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+const many = new THREE.InstancedMesh(new THREE.BoxGeometry(0.3, 0.3, 0.3), new THREE.MeshLambertMaterial(), 25);
+scene.add(new THREE.HemisphereLight(0xffffff, 0x334455, 2.5));
+const m = new THREE.Matrix4(), colour = new THREE.Color();
+for (let i = 0; i < 25; i++) {
+  m.makeRotationY(i * 0.3); m.setPosition((i % 5) * 0.55 - 1.1, Math.floor(i / 5) * 0.5 - 1.0, 0);
+  many.setMatrixAt(i, m); many.setColorAt(i, colour.setHSL(i / 25, 0.7, 0.55));
+}
+scene.add(many);
+scene.fog = new THREE.Fog(0x202830, 3, 6);
+renderer.render(scene, camera);
+if (renderer.info.render.triangles === 0) throw new Error('nothing was drawn');
+</script>
+</body></html>

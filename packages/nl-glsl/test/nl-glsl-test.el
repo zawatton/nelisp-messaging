@@ -463,5 +463,159 @@ void main(){
     ;; 0xFFFFFFFF + 9 wraps to 8; MAXINT + 5 wraps; ((5<<4)|3)^(5&6) = 87.
     (should (equal (cl-subseq out 0 4) [8.0 -2147483644.0 3.0 10.5]))))
 
+(defun nl-glsl-test--es3-hook (function _sampler unit x y z w lod out)
+  (cond ((eq function 'size) (aset out 0 8) (aset out 1 4) (aset out 2 2))
+        ((eq function 'grad) (aset out 1 (aref out 3)))
+        (t (aset out 0 x) (aset out 1 y) (aset out 2 z) (aset out 3 (+ unit lod w)))))
+
+(defun nl-glsl-test--es3 (decls body want &rest setup)
+  "Run a 3.00 fragment with DECLS and BODY; compare its output with WANT.
+SETUP is a list of uniform names, each followed by its floats."
+  (let* ((program (nl-glsl-test--program
+                   "#version 300 es\nvoid main(){}"
+                   (concat "#version 300 es\nprecision highp float; precision highp int;\n"
+                           "out vec4 c;\n" decls "\nvoid main(){ " body " }\n")))
+         (run (nl-glsl-function program 'fragment :texture #'nl-glsl-test--es3-hook))
+         (uniforms (make-vector (max 1 (nl-glsl-program-uniform-size program)) 0.0))
+         (out (make-vector 17 0.0)))
+    (cl-loop for (name values) on setup by #'cddr
+             do (cl-loop with entry = (cl-find name (nl-glsl-program-uniforms program)
+                                               :key (lambda (e) (aref e 0)) :test #'equal)
+                         for v in values for i from (aref entry 3)
+                         do (aset uniforms i (float v))))
+    (funcall run (make-vector 8 0.0) uniforms (vector) out)
+    (cl-loop for w in want for i from 0
+             do (should (< (abs (- w (aref out i))) 1e-6)))))
+
+(ert-deftest nl-glsl-es3-switch ()
+  (let ((body (concat "int r = 0; switch (m) { case 0: r = 1; break; case 1: r = 2; "
+                      "case 2: r += 10; break; default: r = 100; } c = vec4(r);")))
+    (nl-glsl-test--es3 "uniform int m;" body '(12 12) "m" '(1))
+    (nl-glsl-test--es3 "uniform int m;" body '(100) "m" '(7)))
+  (nl-glsl-test--es3 "uniform int m;"
+                     (concat "int r = 0; switch (m) { case 0: r += 1; break; "
+                             "default: r += 100; case 1: r += 2; } c = vec4(r);")
+                     '(102) "m" '(9))
+  (nl-glsl-test--es3 ""
+                     (concat "int s = 0; for (int i = 0; i < 6; i++) { switch (i) { "
+                             "case 1: continue; case 3: break; "
+                             "default: int k = i * 2; s += k; break; } s += 100; } c = vec4(s);")
+                     '(522))
+  (nl-glsl-test--es3 (concat "int f(int i) { switch (i) { case 0: return 5; "
+                             "default: return 7; } return 0; }")
+                     "c = vec4(f(0), f(1), 0, 0);" '(5 7)))
+
+(ert-deftest nl-glsl-es3-arrays ()
+  (nl-glsl-test--es3 "" (concat "float a[3] = float[](1.0, 2.0, 3.0); float[3] b = a; a[1] = 9.0; "
+                                "int i = 2; c = vec4(a[1], b[1], b[i], a == b ? 1.0 : 0.0);")
+                     '(9 2 3 0))
+  (nl-glsl-test--es3 "const vec2 k[2] = vec2[2](vec2(1,2), vec2(3,4)); uniform int i;"
+                     "c = vec4(k[i], k[1]);" '(3 4 3 4) "i" '(1))
+  (nl-glsl-test--es3 "float[2] f(float x) { return float[2](x, x + 1.0); }"
+                     "float v[] = f(3.0); c = vec4(v[0], v[1], v.length(), 0);" '(3 4 2 0))
+  (nl-glsl-test--es3 "struct S { float a; vec2 b; }; S l[2] = S[2](S(1.0, vec2(2,3)), S(4.0, vec2(5,6)));"
+                     "c = vec4(l[1].b, l[0].a, l[1].a);" '(5 6 1 4)))
+
+(ert-deftest nl-glsl-es3-matrices ()
+  (nl-glsl-test--es3 "uniform mat2x3 m; uniform vec2 v; uniform vec3 w;"
+                     "vec3 a = m * v; vec2 b = w * m; c = vec4(a.x, a.z, b);"
+                     '(9 15 14 32) "m" '(1 2 3 4 5 6) "v" '(1 2) "w" '(1 2 3))
+  (nl-glsl-test--es3 "" (concat "mat2x3 a = mat2x3(1,2,3,4,5,6); mat3x2 b = mat3x2(1,0,0,1,1,1); "
+                                "mat3 p = a * b; mat2 q = b * a; "
+                                "c = vec4(p[2][0], p[2][2], q[0][0], q[1][1]);")
+                     '(5 9 4 11))
+  (nl-glsl-test--es3 "" (concat "mat2x3 a = mat2x3(1,2,3,4,5,6); mat3x2 t = transpose(a); "
+                                "mat4x3 g = mat4x3(a); c = vec4(t[0][1], t[2][0], g[1][1], g[2][2]);")
+                     '(4 3 5 1))
+  (nl-glsl-test--es3 "" (concat "mat3x2 m = outerProduct(vec2(1,2), vec3(3,4,5)); "
+                                "mat3 d = mat3(2,0,0, 0,3,0, 1,0,4); "
+                                "c = vec4(m[2][1], determinant(d), determinant(mat2(1,2,3,4)), m[0][0]);")
+                     '(10 24 -2 3))
+  (nl-glsl-test--es3 "" (concat "mat3 d = mat3(2,0,0, 0,4,0, 1,0,1); mat3 i = d * inverse(d); "
+                                "mat4 e = mat4(1,0,0,0, 2,1,0,0, 0,0,1,0, 3,0,0,1); "
+                                "mat4 j = e * inverse(e); c = vec4(i[2][0], i[1][1], j[3][0], j[3][3]);")
+                     '(0 1 0 1)))
+
+(ert-deftest nl-glsl-es3-bits ()
+  (nl-glsl-test--es3 "" (concat "int a = floatBitsToInt(1.0); uint b = floatBitsToUint(-2.0); "
+                                "float d = intBitsToFloat(1056964608); "
+                                "c = vec4(a == 1065353216, b == 3221225472u, d, uintBitsToFloat(1073741824u));")
+                     '(1 1 0.5 2))
+  (nl-glsl-test--es3 "uniform float z;"
+                     "c = vec4(isnan(z / z), isinf(1.0 / z), isnan(1.0), isinf(z));"
+                     '(1 1 0 0) "z" '(0))
+  (nl-glsl-test--es3 "uniform uint u;"
+                     "uint v = u * 3u + (u << 30u) + (~0u >> 31u); c = vec4(v & 65535u, v >> 16u, 0, 0);"
+                     '(16 16384) "u" '(5)))
+
+(ert-deftest nl-glsl-es3-blocks-and-textures ()
+  (nl-glsl-test--es3 (concat "layout(std140) uniform B { float a; vec3 b; mat2x3 m; float arr[2]; }; "
+                             "layout(std140) uniform C { vec4 v; } inst;")
+                     "c = vec4(a + b.z, m[1][2], arr[1], inst.v.w);" '(5 10 12 16)
+                     "a" '(1) "b" '(2 3 4) "m" '(5 6 7 8 9 10) "arr[0]" '(11 12)
+                     "C.v" '(13 14 15 16))
+  (nl-glsl-test--es3 "uniform highp sampler2DArray s;"
+                     "ivec3 z = textureSize(s, 0); c = vec4(z, 1);" '(8 4 2 1))
+  (nl-glsl-test--es3 "uniform highp sampler3D s; uniform highp usampler2D u;"
+                     "c = texelFetch(s, ivec3(1,2,3), 0) + vec4(texelFetch(u, ivec2(4,5), 1));"
+                     '(5 7 3 1))
+  (nl-glsl-test--es3 "uniform sampler2D s;"
+                     "c = textureGrad(s, vec2(0), vec2(7,0), vec2(8,0));" '(7 8))
+  (nl-glsl-test--es3 "uniform highp sampler2DShadow s; uniform highp samplerCubeShadow q;"
+                     (concat "c = vec4(texture(s, vec3(0.25, 0.5, 0.75)), "
+                             "textureProj(s, vec4(1, 2, 3, 4)), texture(q, vec4(1,2,3,4)), 0);")
+                     '(0.25 0.25 1 0)))
+
+(ert-deftest nl-glsl-es3-refused ()
+  (dolist (case '(("int i = 0; switch (i) { case 0u: break; }" "")
+                  ("int i = 0; switch (i) { case 0: case 0: break; }" "")
+                  ("int i = 0; switch (i) { default: continue; }" "")
+                  ("float a[2] = float[](1.0);" "")
+                  ("mat2x3 a; vec3 v = a * vec3(1.0);" "")
+                  ("a = 1.0;" "uniform B { float a; };")
+                  ("" "uniform B { sampler2D s; };")
+                  ("" "layout(std430) uniform B { float a; };")))
+    (should-error (nl-glsl-compile (concat "#version 300 es\nprecision highp float;\n"
+                                           (nth 1 case) "\nvoid main(){ " (car case) " }")
+                                   'fragment)
+                  :type 'nl-glsl-error))
+  (should-error (nl-glsl-compile "void main(){ float a[2] = float[2](1.0, 2.0); }" 'fragment)
+                :type 'nl-glsl-error))
+
+(ert-deftest nl-glsl-es3-interface ()
+  "Outputs with locations, built-in ids, gl_FragDepth and std140 offsets."
+  (let* ((program
+          (nl-glsl-test--program
+           "#version 300 es
+flat out int id;
+uniform B { float a; vec3 b; mat3 m; float arr[3]; vec2 c; } blk;
+struct S { float x; vec2 y; };
+layout(std140, row_major) uniform R { mat2x3 r; S s[2]; uint u; };
+void main(){ id = gl_VertexID + gl_InstanceID * 10;
+  gl_Position = vec4(blk.b, blk.a + float(u) + r[0].x + s[1].y.x + blk.c.x); }"
+           "#version 300 es
+precision mediump float; flat in int id;
+layout(location=1) out vec4 b; layout(location=0) out vec4 a;
+layout(location=2) out uvec4 d[2];
+void main(){ a = vec4(float(id)); b = a * 2.0; d[0] = uvec4(7u); d[1] = uvec4(id);
+  gl_FragDepth = 0.25; }"))
+         (vs (nl-glsl-function program 'vertex))
+         (fs (nl-glsl-function program 'fragment))
+         (uniforms (make-vector (nl-glsl-program-uniform-size program) 0.0))
+         (in (make-vector (nl-glsl-program-attribute-size program) 0.0))
+         (varyings (make-vector (nl-glsl-program-varying-size program) 0.0))
+         (out (make-vector 17 0.0)))
+    (should (equal (mapcar (lambda (block)
+                             (list (car block) (nth 1 block)
+                                   (mapcar (lambda (m) (aref m 4)) (nth 2 block))))
+                           (nl-glsl-program-blocks program))
+                   '(("B" 144 (0 16 32 80 128)) ("R" 96 (0 48 56 64 72 80)))))
+    (should (= (length in) 2))
+    (aset in 0 3.0) (aset in 1 2.0)
+    (funcall vs in uniforms varyings (make-vector 8 0.0))
+    (funcall fs (vector 0.0 0.0 0.0 1.0 1.0) uniforms varyings out)
+    (should (equal (mapcar (lambda (i) (aref out i)) '(0 4 8 12 16))
+                   '(23.0 46.0 7.0 23.0 0.25)))))
+
 (provide 'nl-glsl-test)
 ;;; nl-glsl-test.el ends here
