@@ -129,6 +129,9 @@
   "A WebGL 1 rendering context."
   width height attributes color depth stencil
   (spans nil)
+  (samples nil)                         ; vector of 4 [COLOR DEPTH STENCIL]
+  (unresolved nil)                      ; non-nil when COLOR is behind SAMPLES
+  (extensions nil)
   (errors nil)
   cull blend depth-test stencil-test scissor-test (dither t) offset-fill a2c sample-cov
   viewport scissor clear-color (clear-depth 1.0) (clear-stencil 0)
@@ -188,7 +191,8 @@
   "Return a context with a WIDTH by HEIGHT drawing buffer.
 ATTRIBUTES is a plist of :alpha :depth :stencil :antialias
 :premultiplied-alpha and :preserve-drawing-buffer, with the defaults of
-WebGL.  Antialiasing is not implemented, so it is always reported as off."
+WebGL except :antialias, which is on only when asked for: every fragment is
+then shaded 4 times."
   (unless (and (integerp width) (integerp height)
                (<= 1 width nl-webgl-max-size) (<= 1 height nl-webgl-max-size))
     (nl-webgl--fail "bad drawing buffer size"))
@@ -197,6 +201,7 @@ WebGL.  Antialiasing is not implemented, so it is always reported as off."
          (alpha (funcall get :alpha t))
          (depth (funcall get :depth t))
          (stencil (funcall get :stencil nil))
+         (antialias (funcall get :antialias nil))
          (n (* width height))
          (units2d (make-vector nl-webgl-max-units nil))
          (unitscube (make-vector nl-webgl-max-units nil))
@@ -207,10 +212,17 @@ WebGL.  Antialiasing is not implemented, so it is always reported as off."
       (setq i (1+ i)))
     (nl-webgl--context-make
      :width width :height height
-     :attributes (list :alpha alpha :depth depth :stencil stencil :antialias nil
+     :attributes (list :alpha alpha :depth depth :stencil stencil :antialias antialias
                        :premultiplied-alpha (funcall get :premultiplied-alpha t)
                        :preserve-drawing-buffer (funcall get :preserve-drawing-buffer nil))
      :color (make-vector n (if alpha 0 255))
+     :samples (and antialias
+                   (let ((planes (make-vector 4 nil)))
+                     (dotimes (k 4)
+                       (aset planes k (vector (make-vector n (if alpha 0 255))
+                                              (and depth (make-vector n #xffffff))
+                                              (and stencil (make-vector n 0)))))
+                     planes))
      :depth (and depth (make-vector n #xffffff))
      :stencil (and stencil (make-vector n 0))
      :viewport (vector 0 0 width height)
@@ -247,11 +259,55 @@ WebGL.  Antialiasing is not implemented, so it is always reported as off."
   (nl-webgl--check gl)
   (nl-webgl--context-height gl))
 
+(defvar nl-webgl-mirror-sample-depth nil
+  "Non-nil to take the depth of a sample at its position mirrored in x.
+SwiftShader does so; a comparison with it sets this.")
+
+(defvar nl-webgl--sample nil "The sample being rendered, 0 to 3, or nil.")
+
+;; Where the four samples are, in 1/256 pixel from the centre of the pixel:
+;; the standard pattern of 4x multisampling.
+(defconst nl-webgl--sample-x [-32 96 -96 32])
+(defconst nl-webgl--sample-y [-96 -32 32 96])
+
+(defun nl-webgl--multisample-p (gl)
+  "Return non-nil when GL draws into its multisampled drawing buffer."
+  (and (nl-webgl--context-samples gl) (not (nl-webgl--context-framebuffer gl))))
+
+(defun nl-webgl--resolve (gl)
+  "Average the samples of GL into its pixel vector when it is behind."
+  (when (nl-webgl--context-unresolved gl)
+    (setf (nl-webgl--context-unresolved gl) nil)
+    (let* ((planes (nl-webgl--context-samples gl))
+           (a (aref (aref planes 0) 0)) (b (aref (aref planes 1) 0))
+           (c (aref (aref planes 2) 0)) (d (aref (aref planes 3) 0))
+           (out (nl-webgl--context-color gl))
+           (i (length out)))
+      (while (> i 0)
+        (setq i (1- i))
+        (let ((p (aref a i)) (q (aref b i)) (r (aref c i)) (s (aref d i)))
+          (aset out i
+                (if (and (= p q) (= p r) (= p s))
+                    p
+                  (let ((value 0) (shift 0))
+                    (while (< shift 32)
+                      (setq value (logior value
+                                          (ash (ash (+ (logand (ash p (- shift)) 255)
+                                                       (logand (ash q (- shift)) 255)
+                                                       (logand (ash r (- shift)) 255)
+                                                       (logand (ash s (- shift)) 255)
+                                                       2)
+                                                    -2)
+                                               shift))
+                            shift (+ shift 8)))
+                    value))))))))
+
 (defun nl-webgl-pixels (gl)
   "Return the live pixel vector of the drawing buffer of GL.
 It holds #xRRGGBBAA values, row 0 at the top, premultiplied by alpha when
 the context attribute :premultiplied-alpha is on."
   (nl-webgl--check gl)
+  (nl-webgl--resolve gl)
   (nl-webgl--context-color gl))
 
 (defun nl-webgl-present (gl)
@@ -260,6 +316,7 @@ The colours are straight (not premultiplied) alpha.  Unless the context
 preserves its drawing buffer, the buffer and the depth and stencil planes
 are cleared afterwards, as a browser does after compositing."
   (nl-webgl--check gl)
+  (nl-webgl--resolve gl)
   (let* ((src (nl-webgl--context-color gl))
          (n (length src))
          (out (make-vector n 0))
@@ -284,7 +341,13 @@ are cleared afterwards, as a browser does after compositing."
     (unless (plist-get attributes :preserve-drawing-buffer)
       (fillarray src (if (plist-get attributes :alpha) 0 255))
       (when (nl-webgl--context-depth gl) (fillarray (nl-webgl--context-depth gl) #xffffff))
-      (when (nl-webgl--context-stencil gl) (fillarray (nl-webgl--context-stencil gl) 0)))
+      (when (nl-webgl--context-stencil gl) (fillarray (nl-webgl--context-stencil gl) 0))
+      (when (nl-webgl--context-samples gl)
+        (dotimes (k 4)
+          (let ((plane (aref (nl-webgl--context-samples gl) k)))
+            (fillarray (aref plane 0) (if (plist-get attributes :alpha) 0 255))
+            (when (aref plane 1) (fillarray (aref plane 1) #xffffff))
+            (when (aref plane 2) (fillarray (aref plane 2) 0))))))
     out))
 
 ;;;; Capabilities and state.
@@ -541,10 +604,24 @@ are cleared afterwards, as a browser does after compositing."
       (progn (setf (nl-webgl--context-line-width gl) width) nil)
     (nl-webgl--error gl nl-webgl-INVALID_VALUE)))
 
+(defconst nl-webgl-extensions '("OES_element_index_uint" "OES_standard_derivatives")
+  "The extensions a context can enable.")
+
+(defun nl-webgl-enable-extension (gl name)
+  "Enable the extension NAME of GL.  Return nil when there is no such one."
+  (nl-webgl--check gl)
+  (when (member name nl-webgl-extensions)
+    (unless (member name (nl-webgl--context-extensions gl))
+      (push name (nl-webgl--context-extensions gl)))
+    t))
+
 (defun nl-webgl-hint (gl target mode)
   "Record the hint MODE for TARGET."
   (nl-webgl--check gl)
-  (if (and (eql target nl-webgl-GENERATE_MIPMAP_HINT)
+  (if (and (or (eql target nl-webgl-GENERATE_MIPMAP_HINT)
+               ;; FRAGMENT_SHADER_DERIVATIVE_HINT_OES
+               (and (eql target #x8B8B)
+                    (member "OES_standard_derivatives" (nl-webgl--context-extensions gl))))
            (memql mode (list nl-webgl-FASTEST nl-webgl-NICEST nl-webgl-DONT_CARE)))
       (progn (setf (nl-webgl--context-mipmap-hint gl) mode) nil)
     (nl-webgl--error gl nl-webgl-INVALID_ENUM)))

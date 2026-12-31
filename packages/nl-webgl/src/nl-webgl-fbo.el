@@ -328,10 +328,17 @@ the largest level of each (0 for a missing channel)."
   "Return the render target of GL, or record the error and return nil."
   (let ((fb (nl-webgl--context-framebuffer gl)))
     (if (not fb)
+        ;; A multisampled buffer is drawn to one sample at a time and read
+        ;; resolved.
         (let ((w (nl-webgl--context-width gl))
-              (h (nl-webgl--context-height gl)))
-          (vector (nl-webgl--context-color gl) (* (1- h) w) (- w) w h
-                  (nl-webgl--context-depth gl) 24 (nl-webgl--context-stencil gl) nil
+              (h (nl-webgl--context-height gl))
+              (plane (and nl-webgl--sample
+                          (aref (nl-webgl--context-samples gl) nl-webgl--sample))))
+          (unless plane (nl-webgl--resolve gl))
+          (vector (if plane (aref plane 0) (nl-webgl--context-color gl))
+                  (* (1- h) w) (- w) w h
+                  (if plane (aref plane 1) (nl-webgl--context-depth gl)) 24
+                  (if plane (aref plane 2) (nl-webgl--context-stencil gl)) nil
                   (plist-get (nl-webgl--context-attributes gl) :alpha)))
       (if (/= (nl-webgl--framebuffer-status fb) nl-webgl-FRAMEBUFFER_COMPLETE)
           (nl-webgl--error gl nl-webgl-INVALID_FRAMEBUFFER_OPERATION)
@@ -379,6 +386,15 @@ the largest level of each (0 for a missing channel)."
 (defun nl-webgl-clear (gl mask)
   "Clear the buffers selected by MASK (the *_BUFFER_BIT constants)."
   (nl-webgl--check gl)
+  (if (and (not nl-webgl--sample) (nl-webgl--multisample-p gl))
+      (progn
+        (dotimes (k 4)
+          (let ((nl-webgl--sample k)) (nl-webgl-clear gl mask)))
+        (setf (nl-webgl--context-unresolved gl) t))
+    (nl-webgl--clear gl mask)))
+
+(defun nl-webgl--clear (gl mask)
+  "Clear the buffers of the current target of GL selected by MASK."
   (setq mask (nl-webgl--int mask))
   (if (/= 0 (logand mask (lognot (logior nl-webgl-COLOR_BUFFER_BIT nl-webgl-DEPTH_BUFFER_BIT
                                          nl-webgl-STENCIL_BUFFER_BIT))))
