@@ -30,6 +30,39 @@ incomplete), state (a plist, see `nl-webgl--state`) and target (a plist: `:objec
 `target` of `clear` is the same plist plus `:bounds` (X0 Y0 X1 Y1, GL coordinates), `:color-mask` and
 `:stencil-mask`; `mask` keeps only the buffers that exist and may be written.
 
+## SPIR-V modules
+
+`(nl-glsl-spirv (nl-webgl--call-ir call) &rest options)` (nl-glsl 0.2, option `:loop-limit`) returns
+
+```
+(:vertex UNIBYTE :fragment UNIBYTE
+ :attributes ((NAME TYPE LOCATION COLUMNS)...)
+ :uniform-block-size BYTES
+ :uniforms ((:name N :type T :count C :offset BYTE :array-stride S :matrix-stride M :float-offset F)...)
+ :samplers ((NAME TYPE BINDING)...)
+ :push-constant-size 0-or-16)
+```
+
+Entry points are `main`, set 0 throughout. Attributes are vec4 inputs at LOCATION ... LOCATION+COLUMNS-1. The
+uniform block (binding 0) is filled from the call's float vector: element E of a member starts at `:offset` +
+E * `:array-stride`, column C at + 16 C, and its floats at `:float-offset` + E * size + C * rows; `int` and
+`bool` members are written as 32 bit integers. Bindings 1 ... 16 are the samplers in the order of the call's
+`textures` vector. A sampler array indexed by anything but a constant is refused (`nl-glsl-error`).
+
+Depth is corrected in the module (z = (z + w) / 2); y is not. The fragment push constant at offset 0 is
+`[height, y, -, -]`:
+
+| target | y | viewport | front face |
+| --- | --- | --- | --- |
+| drawing buffer (top row first) | 0 | flipped | as the state says |
+| framebuffer (bottom row first) | 1 | not flipped | exchanged |
+
+With these, `gl_FragCoord`, `gl_PointCoord`, `gl_FrontFacing` and `dFdy` mean what they mean in WebGL.
+
+Checked: every module of the test shaders passes `spirv-val --target-env vulkan1.0`. On lavapipe (Mesa,
+LLVM 20) 1015 draws with a small C host, not kept here, agreed with the CPU values or the definitions, both
+rows of the table included; `asin` and `acos` there are good to about 2e-4 only. Not run on a hardware GPU.
+
 ## Boundary
 
 One draw call, after validation and before any vertex is processed. Clear, and the moments at which the Lisp
