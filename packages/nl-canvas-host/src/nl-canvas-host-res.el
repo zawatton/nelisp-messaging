@@ -68,33 +68,38 @@ ROOT is the directory of the page."
                     (string-match-p "\\`[/\\\\~]" name)
                     (string-match-p "[:\\\\\0]" name)
                     (member ".." (split-string name "/")))
-          (let* ((dir (file-name-as-directory (nl-canvas-host-res--truename root)))
-                 (file (nl-canvas-host-res--truename (concat dir name))))
-            (and (string-prefix-p dir file)
-                 (file-regular-p file)
-                 file)))))))
+          (nl-canvas-host-res--walk
+           (file-name-as-directory (expand-file-name root))
+           (delete "." (delete "" (split-string name "/")))))))))
 
-(defun nl-canvas-host-res--truename (file)
-  "FILE with symbolic links resolved."
-  (if (fboundp 'file-truename)
-      (file-truename file)
-    (let ((full (expand-file-name file)) (n 0) target)
-      (while (and (< n 20) (setq target (file-symlink-p (directory-file-name full))))
-        (setq full (expand-file-name target (file-name-directory (directory-file-name full)))
-              n (1+ n)))
-      full)))
+(defun nl-canvas-host-res--walk (dir parts)
+  "The regular file that the list of names PARTS leads to from DIR, or nil.
+No part may be a symbolic link; all but the last must be directories.
+The type is taken from the mode string, as NeLisp's `file-regular-p'
+is true for pipes and devices, and its `file-truename' keeps links."
+  (let ((path (and parts dir)))
+    (while (and path parts)
+      (let* ((next (concat path (car parts)))
+             (mode (and (not (file-symlink-p next))
+                        (nth 8 (file-attributes next)))))
+        (setq parts (cdr parts)
+              path (and mode
+                        (eq (aref mode 0) (if parts ?d ?-))
+                        (if parts (concat next "/") next)))))
+    path))
 
 (defun nl-canvas-host-res-read (root url)
   "The bytes that URL names, a data: address or a file below ROOT, or nil."
   (if (string-prefix-p "data:" url)
       (cdr (nl-canvas-host-res-data-url url))
     (let ((file (nl-canvas-host-res-path root url)))
-      (when (and file
-                 (<= (or (nth 7 (file-attributes file)) 0) nl-canvas-host-res--max-bytes))
+      (when file
         (with-temp-buffer
           (set-buffer-multibyte nil)
-          (insert-file-contents-literally file)
-          (buffer-string))))))
+          (insert-file-contents-literally
+           file nil 0 (1+ nl-canvas-host-res--max-bytes))
+          (and (<= (buffer-size) nl-canvas-host-res--max-bytes)
+               (buffer-string)))))))
 
 (defun nl-canvas-host-res-picture (bytes)
   "The picture in BYTES as an nl-canvas picture, or nil."

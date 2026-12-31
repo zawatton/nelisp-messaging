@@ -221,6 +221,42 @@ canvas.addEventListener(n, function(e){console.log(n, e.offsetX, e.offsetY, e.bu
           (should (= (length nl-canvas-host-test--errors) 4)))
       (delete-directory top t))))
 
+(ert-deftest nl-canvas-host-no-links-pipes-or-outside-names ()
+  (let* ((top (make-temp-file "nlch" t))
+         (dir (expand-file-name "page" top))
+         (in (lambda (name) (expand-file-name name dir))))
+    (unwind-protect
+        (progn
+          (make-directory dir)
+          (make-directory (funcall in "sub"))
+          (with-temp-file (expand-file-name "secret.txt" top) (insert "secret"))
+          (with-temp-file (funcall in "sub/ok.txt") (insert "ok"))
+          (make-symbolic-link "../secret.txt" (funcall in "link.txt"))
+          (make-symbolic-link ".." (funcall in "up"))
+          (make-symbolic-link "sub" (funcall in "alias"))
+          (should (eql (call-process "mkfifo" nil nil nil (funcall in "pipe")) 0))
+          (should (equal (nl-canvas-host-res-read dir "sub/ok.txt") "ok"))
+          (should (equal (nl-canvas-host-res-read dir "./sub//ok.txt?v#f") "ok"))
+          (dolist (url (list "link.txt" "up/secret.txt" "up/page/sub/ok.txt" "alias/ok.txt"
+                             "pipe" "sub" "sub/" "." "" "../secret.txt" "sub/../../secret.txt"
+                             "%2e%2e/secret.txt" "%2E%2E%2Fsecret.txt"
+                             (expand-file-name "secret.txt" top) "%2fetc/passwd" "~/x" "~"
+                             "/ssh:host:/etc/passwd" "file:///etc/passwd" "//host/share"
+                             "sub/ok.txt%00" "sub\\ok.txt" "sub/ok.txt/x" "/dev/zero"))
+            (should-not (nl-canvas-host-res-read dir url))))
+      (delete-directory top t))))
+
+(ert-deftest nl-canvas-host-read-is-limited ()
+  (let ((dir (make-temp-file "nlch" t)))
+    (unwind-protect
+        (progn
+          (with-temp-file (expand-file-name "f" dir) (insert "12345"))
+          (let ((nl-canvas-host-res--max-bytes 5))
+            (should (equal (nl-canvas-host-res-read dir "f") "12345")))
+          (let ((nl-canvas-host-res--max-bytes 4))
+            (should-not (nl-canvas-host-res-read dir "f"))))
+      (delete-directory dir t))))
+
 (ert-deftest nl-canvas-host-image-from-data-url ()
   (let ((host (nl-canvas-host-test--open
                (concat nl-canvas-host-test--2d
