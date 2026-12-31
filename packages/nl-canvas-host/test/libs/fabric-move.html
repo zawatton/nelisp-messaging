@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<!-- plan {"times":[100,400,700],"events":[[150,"mousemove",60,50],[160,"mousedown",60,50],[180,"mousemove",90,100],[200,"mousemove",130,120],[250,"mouseup",130,120],[450,"mousemove",10,10],[460,"mousedown",10,10],[480,"mousemove",120,200],[500,"mousemove",310,230],[550,"mouseup",310,230]],"tol":"text"} -->
+<html><body style="margin:0">
+<canvas id="c" width="320" height="240" style="position:absolute;visibility:hidden"></canvas>
+<div id="box" style="width:320px;height:240px"><canvas id="f" width="320" height="240"></canvas></div>
+<script src="lib/fabric.js"></script>
+<script>
+var canvas = new fabric.Canvas('f', { enableRetinaScaling: false });
+canvas.add(new fabric.Rect({ left: 20, top: 20, width: 80, height: 60, fill: '#2a9d8f' }));
+canvas.add(new fabric.Circle({ left: 150, top: 40, radius: 40, fill: '#e76f51' }));
+canvas.add(new fabric.FabricText('move me', { left: 60, top: 150, fontSize: 28, fontFamily: 'NL', fill: '#264653' }));
+canvas.renderAll();
+var shot = document.getElementById('c').getContext('2d');
+setInterval(function () {
+  shot.fillStyle = 'white'; shot.fillRect(0, 0, 320, 240);
+  var all = document.getElementById('box').getElementsByTagName('canvas');
+  for (var i = 0; i < all.length; i++) shot.drawImage(all[i], 0, 0, 320, 240);
+}, 10);
+</script>
+</body></html>

@@ -64,15 +64,25 @@
 (defun nl-canvas-host-html-parse (html)
   "Read the page HTML.
 Return a list of items in document order: (script ATTRIBUTES TEXT),
-(element TAG ATTRIBUTES TEXT) and (body ATTRIBUTES)."
-  (let ((pos 0) (n (length html)) (count 0) out
+(element TAG ATTRIBUTES TEXT PARENT) and (body ATTRIBUTES).  Only canvases,
+images and elements with an id are listed; PARENT is the number of the listed
+element around one, counted from 0, or nil for none."
+  (let ((pos 0) (n (length html)) (count 0) (elements 0) (depth 0) out open
         (case-fold-search t))
-    (while (and (< pos n) (string-match "<\\(!--\\|[a-zA-Z][-a-zA-Z0-9]*\\)" html pos))
+    (while (and (< pos n) (string-match "<\\(!--\\|/?[a-zA-Z][-a-zA-Z0-9]*\\)" html pos))
       (let ((name (match-string 1 html))
             (after (match-end 0)))
         (if (equal name "!--")
             (setq pos (if (string-match "-->" html after) (match-end 0) n))
-          (let ((end (nl-canvas-host-html--tag-end html after)))
+          (if (eq (aref name 0) ?/)
+              ;; Close the nearest open element of this name, if any.
+              (let* ((tag (downcase (substring name 1)))
+                     (at (cl-position tag open :key #'car :test #'equal)))
+                (when at
+                  (setq open (nthcdr (1+ at) open)
+                        depth (- depth (1+ at))))
+                (setq pos after))
+            (let ((end (nl-canvas-host-html--tag-end html after)))
             (if (not end)
                 (setq pos n)
               (let ((tag (downcase name))
@@ -83,19 +93,35 @@ Return a list of items in document order: (script ATTRIBUTES TEXT),
                   (setq pos n))
                 (cond
                  ((member tag '("script" "style" "textarea" "title"))
+                  ;; Their text is taken whole, so they never stay open.
                   (let* ((close (string-match (concat "</" tag "[ \t\n\r]*>") html pos))
                          (text (substring html pos (or close n))))
                     (setq pos (if close (match-end 0) n))
                     (cond ((equal tag "script") (push (list 'script attrs text) out))
                           ((assoc "id" attrs)
-                           (push (list 'element tag attrs (nl-canvas-host-html--entities text)) out)))))
+                           (push (list 'element tag attrs (nl-canvas-host-html--entities text)
+                                       (cl-some #'cdr open))
+                                 out)
+                           (setq elements (1+ elements))))))
                  ((equal tag "body") (push (list 'body attrs) out))
-                 ((or (member tag '("canvas" "img")) (assoc "id" attrs))
-                  (let ((stop (or (string-search "<" html pos) n)))
-                    (push (list 'element tag attrs
-                                (nl-canvas-host-html--entities
-                                 (string-trim (substring html pos (min stop (+ pos 10000))))))
-                          out))))))))))
+                 (t
+                  (let (index)
+                    (when (or (member tag '("canvas" "img")) (assoc "id" attrs))
+                      (let ((stop (or (string-search "<" html pos) n)))
+                        (push (list 'element tag attrs
+                                    (nl-canvas-host-html--entities
+                                     (string-trim (substring html pos (min stop (+ pos 10000)))))
+                                    (cl-some #'cdr open))
+                              out))
+                      (setq index elements
+                            elements (1+ elements)))
+                    ;; Deeper than any page goes, elements are siblings.
+                    (unless (or (< 500 depth)
+                                (eq (aref html (1- end)) ?/)
+                                (member tag '("html" "head" "body" "area" "base" "br" "col" "embed"
+                                              "hr" "img" "input" "link" "meta" "source" "track" "wbr")))
+                      (push (cons tag index) open)
+                      (setq depth (1+ depth)))))))))))))
     (nreverse out)))
 
 (provide 'nl-canvas-host-html)

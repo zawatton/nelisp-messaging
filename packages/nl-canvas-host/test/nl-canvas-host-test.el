@@ -531,6 +531,24 @@ and unpremultiplying at this alpha doubles that step."
       (should (> nl-webgl-gpu-total-draws before))
       (should (nl-canvas-host-test--close cpu gpu)))))
 
+;; The lines are what Chromium prints for this page.
+(ert-deftest nl-canvas-host-document-tree ()
+  (nl-canvas-host-test--open "<html><body><div id=\"box\"><div id=\"p\"><canvas id=\"f\"></canvas></div></div><img id=\"i\"><script>
+const box = document.getElementById('box'), f = document.getElementById('f');
+const names = e => Array.from(e.children, c => c.id || c.tagName).join();
+console.log(names(box), f.parentNode.parentNode.id, box.getElementsByTagName('canvas').length, document.getElementById('i').parentNode.tagName);
+const w = document.createElement('div'), a = document.createElement('span'), b = document.createElement('b');
+w.id = 'w'; box.appendChild(a); box.insertBefore(b, a); console.log(names(box));
+console.log(box.replaceChild(w, a) === a, names(box), a.parentNode);
+w.style.setProperty('left', '3px'); console.log(w.style.getPropertyValue('left'), w.style.getPropertyValue('top') === '');
+console.log(document.defaultView === window, {}.toString.call(window));
+fetch('data:text/plain,h%C3%A9').then(r => r.text()).then(t => console.log(t, t.length));
+</script></body></html>")
+  (should-not nl-canvas-host-test--errors)
+  (should (equal (nl-canvas-host-test--lines)
+                 '("p box 1 BODY" "p,B,SPAN" "true p,B,w null" "3px true"
+                   "true [object Window]" "hé 2"))))
+
 (provide 'nl-canvas-host-test)
 ;;; nl-canvas-host-test.el ends here
 

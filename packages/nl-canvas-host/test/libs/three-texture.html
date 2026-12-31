@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<!-- plan {"times":[100],"tol":"soft"} -->
+<html><body style="margin:0">
+<canvas id="c" width="320" height="240"></canvas>
+<script src="lib/three.js"></script>
+<script>
+var renderer = new THREE.WebGLRenderer({ canvas: document.getElementById('c'), preserveDrawingBuffer: true });
+renderer.setSize(320, 240, false);
+var scene = new THREE.Scene(); scene.background = new THREE.Color(0x202830);
+var camera = new THREE.PerspectiveCamera(45, 320 / 240, 0.1, 100); camera.position.set(0, 0, 4);
+
+var sheet = document.createElement('canvas'); sheet.width = sheet.height = 64;
+var g = sheet.getContext('2d');
+for (var y = 0; y < 8; y++) for (var x = 0; x < 8; x++) { g.fillStyle = (x + y) % 2 ? '#e76f51' : '#f1faee'; g.fillRect(8 * x, 8 * y, 8, 8); }
+var tex = new THREE.CanvasTexture(sheet); tex.colorSpace = THREE.SRGBColorSpace;
+var cube = new THREE.Mesh(new THREE.BoxGeometry(1.5, 1.5, 1.5), new THREE.MeshBasicMaterial({ map: tex }));
+cube.rotation.set(0.5, 0.7, 0); scene.add(cube);
+renderer.render(scene, camera);
+</script>
+</body></html>

@@ -6,7 +6,7 @@
 #   sh packages/nl-canvas-host/test/libs/fetch.sh DIR
 #   NL_PROGRAMS=DIR tools/canvas-host-compare.sh
 #
-# Licences: Chart.js, Konva, Fabric.js, PixiJS are MIT; p5.js is
+# Licences: Chart.js, Konva, Fabric.js, PixiJS, three.js are MIT; p5.js is
 # LGPL-2.1.
 set -eu
 here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
@@ -28,5 +28,6 @@ konva 9.3.20 konva.min.js cb45f4f19e434ae02257f076f43fd301f7ab2f970543a2e7af6b20
 fabric 6.7.1 dist/index.min.js d175b13efc06e08d3791de20992f613d7b4ce959ab1203c872a7acfe595a20fd
 p5 1.11.10 lib/p5.min.js 27f0eef91b77749fdb730cbbc34505d9234b1810f900c1024df828a1a98e1972
 pixi.js-legacy 7.4.3 dist/pixi-legacy.min.js 83f0bbe05dcaaec2fe9b442810df7f7dddcc4f014a809f5d726c63a7ef9bda09
+three 0.160.0 build/three.min.js 1ee2f935c4f555814b388e87b5ef78a44856bd2e9d0feb88643a6e193fb42856
 LIST
-echo "fetch.sh: 5 libraries in $dir/lib"
+echo "fetch.sh: 6 libraries in $dir/lib"

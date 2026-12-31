@@ -568,7 +568,7 @@
           (cond
            ((and (not this) (not (eq v nl-js--absent)) (not (vectorp v)))
             (puthash key value (aref o 1)) (setq done t))
-           ((and (eq class 'Global) (eq v nl-js--absent))
+           ((and (eq class 'Global) (stringp key) (eq v nl-js--absent))
             (set (nl-js--global-cell key) value) (setq done t)))
           (unless done
             (let ((p o))
