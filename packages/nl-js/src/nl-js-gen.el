@@ -84,7 +84,9 @@
                   found)))))
 
 (defun nl-js--has-yield (node)
-  (nl-js--walk node (lambda (n) (memq (car n) '(yield await ystmt lisp-stmt)))))
+  (nl-js--walk node (lambda (n) (or (memq (car n) '(yield await ystmt lisp-stmt))
+                                    ;; for await
+                                    (and (eq (car n) 'forof) (nth 5 n))))))
 
 (defun nl-js--has-closure (node)
   (and (consp node)
@@ -1243,6 +1245,28 @@ the (LOOP-BODY . CONTINUE-BODY) forms."
                                              (funcall ,brk))
                                           `(progn ,(and update (nl-js--expr update))
                                                   (aset ,gs 0 ,loop)))))))))
+        (`(forof ,kind ,target ,obj ,body t)
+         (let ((nl-js--scopes (cons nil nl-js--scopes))
+               (next (make-symbol "next")) (x (make-symbol "x")))
+           (when (memq kind '(let const))
+             (dolist (n (nl-js--pattern-names target)) (nl-js--declare n kind)))
+           (let ((vars (mapcar (lambda (b) (aref (cdr b) 1)) (car nl-js--scopes)))
+                 (source (nl-js--expr obj)))
+             `(let ((,next (nl-js--async-iterator ,source))
+                    (,x nil))
+                ,(nl-js--cps-loop
+                  labels k
+                  (lambda (loop cont brk)
+                    (cons (nl-js--cps-seq
+                           (list (list 'ystmt x (list 'lisp `(funcall ,next)) nil t)
+                                 (list 'lisp-stmt
+                                       `(if (nl-js--iter-done-p ,x)
+                                            (funcall ,brk)
+                                          (let ,vars
+                                            ,@(nl-js--bind target `(nl-js--get ,x "value"))
+                                            ,(nl-js--cps-body body cont)))))
+                           cont)
+                          `(aset ,gs 0 ,loop))))))))
         (`(,(and type (or 'forof 'forin)) ,kind ,target ,obj ,body . ,_)
          (let ((nl-js--scopes (cons nil nl-js--scopes))
                (next (make-symbol "next")) (x (make-symbol "x")))

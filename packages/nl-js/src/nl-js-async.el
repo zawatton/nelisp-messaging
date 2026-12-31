@@ -365,5 +365,31 @@
       ((nl-js-error error) (funcall (cdr r) (nl-js--exception err))))
     p))
 
+(defun nl-js--iter-done-p (result)
+  (unless (nl-js--objectp result) (nl-js--type-error "iterator result is not an object"))
+  (nl-js--truthy (nl-js--get result "done")))
+
+(defun nl-js--async-iterator (v)
+  "The function returning what `for await' awaits for each step over V."
+  (let ((m (and (not (memq v '(:undefined :null))) (nl-js--get v nl-js--sym-async-iterator))))
+    (if (nl-js--functionp m)
+        (let* ((it (funcall (aref m 4) v))
+               (next (progn (unless (nl-js--objectp it) (nl-js--type-error "iterator is not an object"))
+                            (nl-js--get it "next"))))
+          (lambda () (funcall (nl-js--fnof next) it)))
+      (let ((next (car (nl-js--iterator v))))
+        (lambda ()
+          (let ((value (funcall next)))
+            (if (eq value nl-js--done) (nl-js--iter-result :undefined t)
+              (let* ((p (nl-js--new-promise))
+                     (r (nl-js--resolvers p)))
+                (nl-js--reaction (nl-js--resolved value) (nl-js--async-wrap r))
+                p))))))))
+
+(defun nl-js--async-wrap (r)
+  (lambda (state v)
+    (if (eq state 'fulfilled) (funcall (car r) (nl-js--iter-result v nil))
+      (funcall (cdr r) v))))
+
 (provide 'nl-js-async)
 ;;; nl-js-async.el ends here

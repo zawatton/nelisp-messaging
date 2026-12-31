@@ -18,6 +18,7 @@
 (require 'nl-js-async)
 (require 'nl-js-regexp)
 (require 'nl-js-typed)
+(require 'nl-js-early)
 
 (defvar nl-js-byte-compile t
   "Byte-compile generated code and, on first use, the runtime.")
@@ -169,7 +170,7 @@ An uncaught exception signals `nl-js-uncaught' with (DESCRIPTION VALUE)."
         (signal 'nl-js-uncaught (list "RangeError: Maximum call stack size exceeded" :undefined)))))))
 
 (defun nl-js--compile (tree &optional module)
-  (let ((form (nl-js--compile-program tree module)))
+  (let ((form (nl-js--compile-program (nl-js--early tree) module)))
     (if (and nl-js-byte-compile (fboundp 'byte-compile))
         (let ((byte-compile-warnings nil))
           (byte-compile form))
