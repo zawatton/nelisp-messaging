@@ -36,7 +36,10 @@
   '("void" "float" "int" "bool" "vec2" "vec3" "vec4" "ivec2" "ivec3" "ivec4"
     "bvec2" "bvec3" "bvec4" "mat2" "mat3" "mat4" "sampler2D" "samplerCube"))
 
-(defconst nl-glsl--type-words-3 '("uint" "uvec2" "uvec3" "uvec4"))
+(defconst nl-glsl--type-words-3
+  (append '("uint" "uvec2" "uvec3" "uvec4" "mat2x2" "mat3x3" "mat4x4"
+            "mat2x3" "mat2x4" "mat3x2" "mat3x4" "mat4x2" "mat4x3")
+          (mapcar #'symbol-name (cddr nl-glsl--sampler-types))))
 
 (defconst nl-glsl--keywords
   '("attribute" "const" "uniform" "varying" "break" "continue" "do" "for"
@@ -54,7 +57,7 @@
   "Words reserved by GLSL ES 1.00.")
 
 (defconst nl-glsl--reserved-3
-  '("attribute" "varying" "switch" "default" "coherent" "restrict" "readonly"
+  '("attribute" "varying" "coherent" "restrict" "readonly"
     "writeonly" "resource" "atomic_uint" "noperspective" "patch" "sample"
     "subroutine" "common" "partition" "active" "filter" "image1D" "image2D"
     "asm" "class" "union" "enum" "typedef" "template" "this" "goto" "inline"
@@ -147,6 +150,8 @@
               (and (member text nl-glsl--keywords)
                    (not (and nl-glsl--es3 (member text '("attribute" "varying"))))))
       (nl-glsl--syntax (or what "a name")))
+    (when (and nl-glsl--es3 (member text '("switch" "case" "default" "flat" "smooth" "centroid")))
+      (nl-glsl--syntax (or what "a name")))
     (when (or (member text (if nl-glsl--es3 nl-glsl--reserved-3 nl-glsl--reserved))
               (and nl-glsl--es3 (member text '("layout"))))
       (nl-glsl--fail (aref tok 2) "'%s' : Reserved word." text))
@@ -164,7 +169,7 @@
              (key nil) (val nil) (rank 0))
         (cond
          ((string= text "invariant") (setq key :invariant val t rank 1))
-         ((and nl-glsl--es3 (string= text "layout")) (setq key :location rank 2))
+         ((and nl-glsl--es3 (string= text "layout")) (setq key :layout rank 2))
          ((and nl-glsl--es3 (member text '("flat" "smooth" "centroid")))
           (setq key (if (string= text "centroid") :centroid :interp) val (intern text) rank 3))
          ((member text '("const" "uniform")) (setq key :storage val (intern text) rank 4))
@@ -184,22 +189,39 @@
                      ;; const in precision
                      (not (and (eq val 'in) (eq (plist-get quals :storage) 'const))))
             (nl-glsl--fail line "'%s' : syntax error: qualifiers out of order" text))
-          (when (eq key :location)
-            (nl-glsl--expect "(")
-            (unless (nl-glsl--accept "location") (nl-glsl--syntax "location"))
-            (nl-glsl--expect "=")
-            (let ((num (nl-glsl--next)))
-              (unless (and (eq (aref num 0) 'num) (string-match-p "\\`[0-9]+\\'" (aref num 1)))
-                (nl-glsl--fail line "'location' : expected a number"))
-              (setq val (string-to-number (aref num 1))))
-            (nl-glsl--expect ")"))
+          (when (eq key :layout)
+            (setq quals (nl-glsl--layout quals line)))
           ;; `const in' keeps both.
-          (if (and (eq key :storage) (eq val 'in) (eq (plist-get quals :storage) 'const))
-              (setq quals (plist-put quals :const-in t))
-            (setq quals (plist-put quals key val)))
+          (cond
+           ((eq key :layout))
+           ((and (eq key :storage) (eq val 'in) (eq (plist-get quals :storage) 'const))
+            (setq quals (plist-put quals :const-in t)))
+           (t (setq quals (plist-put quals key val))))
           (setq quals (plist-put quals :rank rank)))))
     ;; `const in' was caught above only when the repeat check allowed it.
     quals))
+
+(defun nl-glsl--layout (quals line)
+  "Parse the list after `layout' at LINE into the plist QUALS."
+  (nl-glsl--expect "(")
+  (while (progn
+           (let* ((tok (nl-glsl--next))
+                  (name (aref tok 1)))
+             (cond
+              ((string= name "location")
+               (nl-glsl--expect "=")
+               (let ((num (nl-glsl--next)))
+                 (unless (and (eq (aref num 0) 'num) (string-match-p "\\`[0-9]+\\'" (aref num 1)))
+                   (nl-glsl--fail line "'location' : expected a number"))
+                 (setq quals (plist-put quals :location (string-to-number (aref num 1))))))
+              ((member name '("std140" "shared" "packed"))
+               (setq quals (plist-put quals :packing (intern name))))
+              ((member name '("row_major" "column_major"))
+               (setq quals (plist-put quals :row-major (string= name "row_major"))))
+              (t (nl-glsl--fail line "'%s' : invalid layout qualifier" name))))
+           (nl-glsl--accept ",")))
+  (nl-glsl--expect ")")
+  quals)
 
 (defun nl-glsl--type-start-p (&optional n)
   "Non-nil if the Nth token ahead begins a type."
@@ -210,13 +232,24 @@
              (nl-glsl--struct-name-p (aref tok 1))))))
 
 (defun nl-glsl--type-spec ()
-  "Parse a type specifier."
+  "Parse a type specifier, with the array size a 3.00 source may give it."
+  (let ((type (nl-glsl--type-name-spec)))
+    (if (and nl-glsl--es3 (nl-glsl--is "["))
+        (let ((size (car (nl-glsl--array-suffix))))
+          (when (nl-glsl--is "[")
+            (nl-glsl--fail (nl-glsl--cur-line) "'[]' : cannot declare arrays of arrays"))
+          (list 'array-spec type size))
+      type)))
+
+(defun nl-glsl--type-name-spec ()
+  "Parse a type specifier without an array size."
   (let ((tok (car nl-glsl--toks)))
     (cond
      ((nl-glsl--accept "struct") (nl-glsl--struct-spec (aref tok 2)))
      ((and tok (eq (aref tok 0) 'id) (nl-glsl--basic-word-p (aref tok 1)))
       (nl-glsl--next)
-      (intern (aref tok 1)))
+      (pcase (aref tok 1)
+        ("mat2x2" 'mat2) ("mat3x3" 'mat3) ("mat4x4" 'mat4) (name (intern name))))
      ((and tok (eq (aref tok 0) 'id) (nl-glsl--struct-name-p (aref tok 1)))
       (nl-glsl--next)
       (list 'named (aref tok 1)))
@@ -411,13 +444,17 @@
 ;;; Declarations and statements
 
 (defun nl-glsl--array-suffix ()
-  "Parse an optional [SIZE]; return (SIZE) or nil."
+  "Parse an optional [SIZE]; return (SIZE) or nil.
+SIZE is `unsized' for the [] a 3.00 source may write."
   (when (nl-glsl--accept "[")
-    (when (nl-glsl--is "]")
-      (nl-glsl--fail (nl-glsl--cur-line) "'[]' : array size is required"))
-    (let ((size (nl-glsl--full-expression)))
-      (nl-glsl--expect "]")
-      (list size))))
+    (cond
+     ((nl-glsl--accept "]")
+      (unless nl-glsl--es3
+        (nl-glsl--fail (nl-glsl--cur-line) "'[]' : array size is required"))
+      (list 'unsized))
+     (t (let ((size (nl-glsl--full-expression)))
+          (nl-glsl--expect "]")
+          (list size))))))
 
 (defun nl-glsl--declarators (line first)
   "Parse declarators at LINE; FIRST is the name already taken, or nil."
@@ -549,12 +586,38 @@
           (nl-glsl--next)
           (nl-glsl--expect ";")
           (list (intern word) line))
+         ((and "switch" (guard nl-glsl--es3))
+          (nl-glsl--next)
+          (nl-glsl--expect "(")
+          (let ((value (nl-glsl--full-expression)))
+            (nl-glsl--expect ")")
+            (nl-glsl--expect "{")
+            (nl-glsl--scoped (nl-glsl--switch-body line value))))
          ("precision" (nl-glsl--next) (nl-glsl--precision line))
          (_ (if (nl-glsl--declaration-p)
                 (nl-glsl--declaration)
               (let ((e (nl-glsl--full-expression)))
                 (nl-glsl--expect ";")
                 (list 'expr line e)))))))))
+
+(defun nl-glsl--switch-body (line value)
+  "Parse the body of the switch at LINE on VALUE, after its `{'.
+The items are (case LINE EXPR), (default LINE) and statements."
+  (let ((out nil))
+    (while (not (nl-glsl--is "}"))
+      (unless nl-glsl--toks (nl-glsl--syntax "}"))
+      (let ((at (nl-glsl--cur-line)))
+        (cond
+         ((nl-glsl--accept "case")
+          (let ((e (nl-glsl--full-expression)))
+            (nl-glsl--expect ":")
+            (push (list 'case at e) out)))
+         ((nl-glsl--accept "default")
+          (nl-glsl--expect ":")
+          (push (list 'default at) out))
+         (t (push (nl-glsl--parse-statement) out)))))
+    (nl-glsl--next)
+    (list 'switch line value (nreverse out))))
 
 (defun nl-glsl--parameters ()
   "Parse the parameters of a function after its `('."
@@ -582,6 +645,48 @@
       (nl-glsl--expect ")")))
     (nreverse out)))
 
+(defun nl-glsl--block-follows-p (quals)
+  "Non-nil if QUALS are followed by a uniform block or a default layout."
+  (and nl-glsl--es3 (eq (plist-get quals :storage) 'uniform)
+       (or (nl-glsl--is ";")
+           (and (nl-glsl--peek) (eq (aref (nl-glsl--peek) 0) 'id) (nl-glsl--is "{" 1)))))
+
+(defun nl-glsl--interface-block (line quals)
+  "Parse the uniform block at LINE with QUALS, or `layout(...) uniform;'."
+  (if (nl-glsl--accept ";")
+      (list 'default-layout line quals)
+    (let* ((name (nl-glsl--name "a block name"))
+           (members (nl-glsl--block-members line))
+           (instance nil) (size nil))
+      (unless (nl-glsl--is ";")
+        (setq instance (nl-glsl--name "an instance name"))
+        (setq size (car (nl-glsl--array-suffix))))
+      (nl-glsl--expect ";")
+      (list 'uniform-block line quals name members instance size))))
+
+(defun nl-glsl--block-members (line)
+  "Parse the members of a uniform block at LINE, braces included.
+Return a list of (QUALS TYPE NAME SIZE LINE)."
+  (nl-glsl--expect "{")
+  (let ((members nil) (count 0))
+    (while (not (nl-glsl--is "}"))
+      (let* ((quals (nl-glsl--qualifiers))
+             (type (nl-glsl--type-spec)))
+        (when (eq (car-safe type) 'struct-spec)
+          (nl-glsl--fail (nth 1 type) "'struct' : embedded structure definitions are not supported"))
+        (while (progn
+                 (let ((mline (nl-glsl--cur-line))
+                       (member (nl-glsl--name "a member name")))
+                   (setq count (1+ count))
+                   (when (> count 1024)
+                     (nl-glsl--fail mline "'uniform' : too many members"))
+                   (push (list quals type member (car (nl-glsl--array-suffix)) mline) members))
+                 (nl-glsl--accept ",")))
+        (nl-glsl--expect ";")))
+    (nl-glsl--next)
+    (unless members (nl-glsl--fail line "'uniform' : empty block"))
+    (nreverse members)))
+
 (defun nl-glsl--external ()
   "Parse one declaration of the translation unit."
   (let ((line (nl-glsl--cur-line)))
@@ -602,8 +707,10 @@
         (nl-glsl--fail line "';' : syntax error: empty declaration")))
      (t
       (let* ((quals (nl-glsl--qualifiers))
-             (type (nl-glsl--type-spec)))
+             (type (and (not (nl-glsl--block-follows-p quals)) (nl-glsl--type-spec))))
         (cond
+         ((not type) (nl-glsl--interface-block line quals))
+
          ((nl-glsl--accept ";") (list 'decl line quals type nil))
          (t
           (let* ((nline (nl-glsl--cur-line))

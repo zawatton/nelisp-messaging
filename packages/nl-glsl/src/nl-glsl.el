@@ -66,7 +66,16 @@ OPTIONS is a plist:
   :sampler FN       (FN UNIT S T LOD OUT) fills the 4-vector OUT
   :cube-sampler FN  (FN UNIT X Y Z LOD OUT) likewise for cube maps
   :derivative FN    (FN SITE AXIS VALUE) returns dFdx (AXIS 0) or dFdy (1)
-  :loop-limit N     loop iterations of one invocation, default 65536"
+  :loop-limit N     loop iterations of one invocation, default 65536
+  :texture FN       (FN FUNCTION SAMPLER UNIT X Y Z W LOD OUT) for the
+                    other samplers and texture functions of 3.00: FUNCTION is
+                    `texture' (LOD is a bias), `lod', `fetch', `size' or `grad'
+                    (the gradients are in OUT[0..2] and OUT[3..5] on entry);
+                    a shadow sampler takes its reference in Z (2D) or W and
+                    fills OUT[0]
+
+The outputs of a 3.00 fragment shader go to OUTPUT at 4 times their
+location; gl_FragDepth, when the shader writes it, to OUTPUT[16]."
   (nl-glsl--guarded
    (let ((shader (pcase stage
                    ('vertex (nl-glsl-program-vertex program))
@@ -82,7 +91,10 @@ OPTIONS is a plist:
             (or (plist-get options :cube-sampler)
                 (lambda (_unit _x _y _z _lod out) (fillarray out 0.0) (aset out 3 1.0)))
             (or (plist-get options :derivative)
-                (lambda (_site _axis _value) 0.0)))
+                (lambda (_site _axis _value) 0.0))
+            (or (plist-get options :texture)
+                (lambda (_function _sampler _unit _x _y _z _w _lod out)
+                  (fillarray out 0))))
       limit))))
 
 (provide 'nl-glsl)

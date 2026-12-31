@@ -181,29 +181,6 @@
 
 ;;;; Constants.
 
-(defun nl-glsl-spirv--float-bits (x)
-  "Return the IEEE single nearest to the number X."
-  (let ((x (float x)))
-    (if (/= x x) #x7fc00000
-      (let ((sign (if (or (< x 0) (and (= x 0) (< (/ 1.0 x) 0))) #x80000000 0))
-            (a (abs x))
-            (e 0))
-        (logior
-         sign
-         (cond
-          ((= a 0) 0)
-          ((>= a 3.5e38) #x7f800000)
-          (t (while (>= a 2.0) (setq a (/ a 2.0) e (1+ e)))
-             (while (and (< a 1.0) (> e -200)) (setq a (* a 2.0) e (1- e)))
-             (if (< e -126)
-                 (let ((m a))
-                   (dotimes (_ (min 200 (- -126 e))) (setq m (/ m 2.0)))
-                   (round (* m 8388608.0)))
-               (let ((m (round (* (- a 1.0) 8388608.0))))
-                 (when (= m 8388608) (setq m 0 e (1+ e)))
-                 (if (> e 127) #x7f800000
-                   (logior (ash (+ e 127) 23) m)))))))))))
-
 (defun nl-glsl-spirv--constant (type word)
   "Return the id of the constant of scalar TYPE with the bits WORD."
   (nl-glsl-spirv--cached (list 'constant type word)
@@ -218,7 +195,7 @@
 
 (defun nl-glsl-spirv--float (x)
   "Return the float constant X."
-  (nl-glsl-spirv--constant 'float (nl-glsl-spirv--float-bits x)))
+  (nl-glsl-spirv--constant 'float (nl-glsl--float-bits x)))
 
 (defun nl-glsl-spirv--scalar (kind value)
   "Return the constant of scalar KIND and VALUE."

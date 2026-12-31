@@ -19,6 +19,13 @@
 
 ;; Matches the interfaces of two shaders and lays out their data in flat
 ;; float vectors; README.org describes the layout.
+;;
+;; The members of uniform blocks are part of the uniform vector too: a caller
+;; fills them from its buffers before a draw, as `nl-glsl-program-blocks'
+;; says.  That is a list of (NAME SIZE MEMBERS STAGES): NAME is the block's,
+;; with [I] for a block array; SIZE the bytes of its std140 layout; STAGES a
+;; list of `vertex' and `fragment'; MEMBERS a list of vectors
+;; [NAME TYPE COUNT FLOAT-OFFSET BYTE-OFFSET ARRAY-STRIDE MATRIX-STRIDE ROW-MAJOR].
 
 ;;; Code:
 
@@ -31,6 +38,7 @@
 (defconst nl-glsl--max-varying-vectors 30 "Varying vectors of a program.")
 (defconst nl-glsl--max-uniform-vectors 1024 "Uniform vectors of one stage.")
 (defconst nl-glsl--max-textures 32 "Sampler uniforms of a program.")
+(defconst nl-glsl--max-outputs 4 "Draw buffers of a 3.00 fragment shader.")
 (defconst nl-glsl--max-cost 60000 "Largest syntax tree of a stage after inlining.")
 
 (cl-defstruct (nl-glsl-program (:constructor nl-glsl--make-program) (:copier nil))
@@ -39,7 +47,8 @@
   attributes uniforms varyings
   ;; Lengths of the float vectors.
   attribute-size uniform-size varying-size
-  plan)
+  plan
+  blocks)
 
 (defun nl-glsl--link-fail (fmt &rest args)
   "Signal a link error made from FMT and ARGS."
@@ -155,11 +164,137 @@ Return the list of those passed on, with their offsets, and the total size."
       (nl-glsl--link-fail "too many varyings"))
     (cons (nreverse list) offset)))
 
+(defun nl-glsl--std140-shape (type row-major)
+  "Return (ALIGNMENT . BYTES) of TYPE in a std140 block with ROW-MAJOR matrices."
+  (pcase type
+    (`(array ,elt ,n)
+     (let* ((e (nl-glsl--std140-shape elt row-major))
+            (align (* 16 (/ (+ (car e) 15) 16)))
+            (stride (* align (/ (+ (cdr e) align -1) align))))
+       (cons align (* n stride))))
+    (`(struct ,_ ,fields ,_)
+     (let ((align 16) (at 0))
+       (dolist (f fields)
+         (let ((s (nl-glsl--std140-shape (cdr f) row-major)))
+           (setq align (max align (car s))
+                 at (+ (* (car s) (/ (+ at (car s) -1) (car s))) (cdr s)))))
+       (cons align (* align (/ (+ at align -1) align)))))
+    (_ (if (nl-glsl--matrix-p type)
+           (cons 16 (* 16 (if row-major (nl-glsl--rows type) (nl-glsl--cols type))))
+         (pcase (nl-glsl--rows type)
+           (1 (cons 4 4)) (2 (cons 8 8)) (n (cons 16 (* 4 n))))))))
+
+(defun nl-glsl--std140-members (name type row-major float byte)
+  "Return the member vectors of NAME of TYPE at FLOAT and BYTE offsets."
+  (pcase type
+    ((and `(array ,elt ,n) (guard (nl-glsl--base elt)))
+     (let ((stride (/ (cdr (nl-glsl--std140-shape type row-major)) n)))
+       (list (vector (concat name "[0]") elt n float byte stride
+                     (if (nl-glsl--matrix-p elt) 16 0)
+                     (and row-major (nl-glsl--matrix-p elt))))))
+    (`(array ,elt ,n)
+     (let ((stride (/ (cdr (nl-glsl--std140-shape type row-major)) n))
+           (size (nl-glsl--size elt))
+           (out nil))
+       (dotimes (i n)
+         (push (nl-glsl--std140-members (format "%s[%d]" name i) elt row-major
+                                        (+ float (* i size)) (+ byte (* i stride)))
+               out))
+       (apply #'append (nreverse out))))
+    (`(struct ,_ ,fields ,_)
+     (let ((at byte) (out nil))
+       (dolist (f fields (apply #'append (nreverse out)))
+         (let ((s (nl-glsl--std140-shape (cdr f) row-major)))
+           (setq at (* (car s) (/ (+ at (car s) -1) (car s))))
+           (push (nl-glsl--std140-members (concat name "." (car f)) (cdr f) row-major float at)
+                 out)
+           (setq at (+ at (cdr s))
+                 float (+ float (nl-glsl--size (cdr f))))))))
+    (_ (list (vector name type 1 float byte 0 (if (nl-glsl--matrix-p type) 16 0)
+                     (and row-major (nl-glsl--matrix-p type)))))))
+
+(defun nl-glsl--block-layout (block float)
+  "Return (MEMBERS SIZE OFFSETS) of one instance of BLOCK, at FLOAT.
+OFFSETS are the float offsets of its members, in order."
+  (let ((at 0) (out nil) (offsets nil)
+        (prefix (if (plist-get block :instance) (concat (plist-get block :name) ".") "")))
+    (cl-loop for f in (plist-get block :members)
+             for row-major in (plist-get block :row-major)
+             do (let ((s (nl-glsl--std140-shape (cdr f) row-major)))
+                  (setq at (* (car s) (/ (+ at (car s) -1) (car s))))
+                  (push (nl-glsl--std140-members (concat prefix (car f)) (cdr f)
+                                                 row-major float at)
+                        out)
+                  (push float offsets)
+                  (setq at (+ at (cdr s))
+                        float (+ float (nl-glsl--size (cdr f))))))
+    (list (apply #'append (nreverse out)) (* 16 (/ (+ at 15) 16)) (nreverse offsets))))
+
+(defun nl-glsl--link-blocks (vs fs offset)
+  "Lay out the uniform blocks of VS and FS in the uniform vector from OFFSET.
+Return (BLOCKS ENTRIES SIZE BLOCK-VARS), BLOCK-VARS an alist of variable to
+its float offset."
+  (let ((seen nil)                      ; (NAME BLOCK OFFSET VARS STAGES)
+        (vars nil))
+    (dolist (shader (list vs fs))
+      (dolist (var (nl-glsl-shader-globals shader))
+        (let ((block (nl-glsl-var-block var)))
+          (when block
+            (let* ((name (plist-get block :name))
+                   (entry (assoc name seen))
+                   (stage (nl-glsl-shader-stage shader)))
+              (cond
+               ((not entry)
+                (setq entry (list name block nil nil (list stage)))
+                (setq seen (append seen (list entry))))
+               (t
+                (let ((other (nth 1 entry)))
+                  (unless (and (equal (plist-get block :count) (plist-get other :count))
+                               (equal (plist-get block :row-major) (plist-get other :row-major))
+                               (eq (not (plist-get block :instance))
+                                   (not (plist-get other :instance)))
+                               (= (length (plist-get block :members))
+                                  (length (plist-get other :members)))
+                               (cl-every (lambda (a b)
+                                           (and (equal (car a) (car b))
+                                                (nl-glsl--same-type (cdr a) (cdr b))))
+                                         (plist-get block :members) (plist-get other :members)))
+                    (nl-glsl--link-fail "definitions of uniform block '%s' differ" name)))
+                (unless (memq stage (nth 4 entry))
+                  (setcar (nthcdr 4 entry) (append (nth 4 entry) (list stage))))))
+              (push var (nth 3 entry)))))))
+    (let ((blocks nil) (entries nil))
+      (dolist (entry seen)
+        (pcase-let* ((`(,name ,block ,_ ,users ,stages) entry)
+                     (count (plist-get block :count))
+                     (start offset)
+                     (offsets nil))
+          (dotimes (i (or count 1))
+            (pcase-let ((`(,members ,size ,at) (nl-glsl--block-layout block offset)))
+              (push (list (if count (format "%s[%d]" name i) name) size members stages) blocks)
+              (when (= i 0)
+                (setq offsets at)
+                (dolist (m members)
+                  (push (vector (aref m 0) (aref m 1) (aref m 2) (aref m 3)) entries))))
+            (setq offset (+ offset (cl-loop for f in (plist-get block :members)
+                                            sum (nl-glsl--size (cdr f))))))
+          (when (> offset (* 4 2 nl-glsl--max-uniform-vectors))
+            (nl-glsl--link-fail "too many uniforms"))
+          (dolist (var users)
+            (push (cons var (if (plist-get block :instance)
+                                start
+                              (let ((k (cl-position (nl-glsl-var-name var)
+                                                    (plist-get block :members)
+                                                    :key #'car :test #'equal)))
+                                (nth k offsets))))
+                  vars))))
+      (list (nreverse blocks) (nreverse entries) offset vars))))
+
 (defun nl-glsl--link-uniforms (vs fs vused fused)
   "Lay out the uniforms of VS and FS, used as VUSED and FUSED say.
 Return (ENTRIES SIZE OFFSETS)."
-  (let ((all (nl-glsl--globals-of vs 'uniform))
-        (other (nl-glsl--globals-of fs 'uniform))
+  (let ((all (cl-remove-if #'nl-glsl-var-block (nl-glsl--globals-of vs 'uniform)))
+        (other (cl-remove-if #'nl-glsl-var-block (nl-glsl--globals-of fs 'uniform)))
         (entries nil) (offsets nil) (offset 0) (textures 0)
         (vcount 0) (fcount 0))
     (dolist (f other)
@@ -236,10 +371,14 @@ BINDINGS is an alist of name to location.  Return (ENTRIES SIZE)."
       (let ((loc (or (nl-glsl-var-location var)
                      (if (cdr outputs)
                          (nl-glsl--link-fail "outputs need locations")
-                       0))))
-        (when (or (> (+ loc (nl-glsl--vectors (nl-glsl-var-type var))) 1) (memql loc taken))
+                       0)))
+            (n (nl-glsl--vectors (nl-glsl-var-type var))))
+        (when (> (+ loc n) nl-glsl--max-outputs)
           (nl-glsl--link-fail "bad location of output '%s'" (nl-glsl-var-name var)))
-        (push loc taken)
+        (dotimes (k n)
+          (when (memql (+ loc k) taken)
+            (nl-glsl--link-fail "bad location of output '%s'" (nl-glsl-var-name var)))
+          (push (+ loc k) taken))
         (push (cons (nl-glsl-var-name var) loc) out)))
     out))
 
@@ -256,13 +395,23 @@ BINDINGS is an alist of name to location.  Return (ENTRIES SIZE)."
          (fused (nl-glsl--used-globals fs))
          (attributes (nl-glsl--link-attributes vs vused bindings))
          (varyings (nl-glsl--link-varyings vs fs vused fused))
-         (uniforms (nl-glsl--link-uniforms vs fs vused fused)))
+         (uniforms (nl-glsl--link-uniforms vs fs vused fused))
+         (blocks (nl-glsl--link-blocks vs fs (nth 1 uniforms)))
+         (ids (cl-loop for v being the hash-keys of vused
+                       thereis (member (nl-glsl-var-name v) '("gl_VertexID" "gl_InstanceID"))))
+         (size (nth 1 attributes))
+         (depth (cl-find "gl_FragDepth" (nl-glsl-shader-globals fs)
+                         :key #'nl-glsl-var-name :test #'equal)))
     (nl-glsl--make-program
      :vertex vs :fragment fs
-     :attributes (nth 0 attributes) :attribute-size (nth 1 attributes)
+     :attributes (nth 0 attributes) :attribute-size (if ids (+ size 2) size)
      :varyings (car varyings) :varying-size (cdr varyings)
-     :uniforms (nth 0 uniforms) :uniform-size (nth 1 uniforms)
+     :uniforms (append (nth 0 uniforms) (nth 1 blocks)) :uniform-size (nth 2 blocks)
+     :blocks (car blocks)
      :plan (list :uniforms (nth 2 uniforms)
+                 :block-vars (nth 3 blocks)
+                 :vertex-id (and ids size)
+                 :frag-depth (and depth (nl-glsl-var-written depth))
                  :attributes (mapcar (lambda (e) (cons (aref e 0) (aref e 3)))
                                      (nth 0 attributes))
                  :varyings (mapcar (lambda (e) (cons (aref e 0) (aref e 3))) (car varyings))
