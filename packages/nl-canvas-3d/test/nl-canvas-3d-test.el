@@ -262,5 +262,188 @@
     (should (> compared 3000))
     (should (= far 0))))
 
+;;;; The packed vertex stage
+
+(require 'nl-ndarray-packed nil t)
+
+(defvar nl-ndarray-packed-force-lisp)
+(declare-function nl-ndarray-packed-available-p "nl-ndarray-packed")
+(declare-function nl-ndarray-packed-freed "nl-ndarray-packed")
+
+(defun nl3t-packed-p ()
+  (and (featurep 'nl-ndarray-packed) (nl-ndarray-packed-available-p)))
+
+(defun nl3t-wave (cells &rest options)
+  (apply #'nl-canvas-3d-surface (lambda (x y) (* 0.5 (sin (* 2 x)) (cos (* 2 y))))
+         -2 2 -2 2 cells cells options))
+
+(defun nl3t-packed-scenes ()
+  "A list of (NAME SCENE . OBJECTS) of the cases compared."
+  (let ((camera '(:eye (4 -5 3) :target (0 0 0) :up (0 0 1)))
+        (under '(:eye (1 -2 -5) :target (0 0 0) :up (0 0 1))))
+    (cl-flet ((case-of (name camera &rest adds)
+                (let ((scene (nl-canvas-3d-create 64 48 :camera camera :ambient 0.2
+                                                  :light '(0.3 -0.5 0.8))))
+                  (cons name (cons scene (mapcar (lambda (a)
+                                                   (apply #'nl-canvas-3d-add scene a))
+                                                 adds))))))
+      (list (case-of "box" camera (list (nl-canvas-3d-box 2 1 1.5 :color "#ff8000")))
+            (case-of "sphere" camera (list (nl-canvas-3d-sphere 1.5 8 :color "#3366cc")))
+            (case-of "cylinder" camera (list (nl-canvas-3d-cylinder 1 2 8)))
+            (case-of "plane below" under (list (nl-canvas-3d-plane 3 3 :color "#22aa55")))
+            (case-of "one-sided below" under
+                     (list (nl-canvas-3d-plane 3 3 :two-sided nil)))
+            (case-of "surface" camera (list (nl3t-wave 6 :color "#cc3366")))
+            (case-of "flat surface below" under (list (nl3t-wave 4 :smooth nil)))
+            (case-of "one-sided surface" under (list (nl3t-wave 4 :two-sided nil)))
+            (case-of "mesh colours" camera
+                     (list (nl-canvas-3d-mesh '((-1 0 -1) (1 0 -1) (0 0 1.3)) '((0 1 2))
+                                              :colors '("#ff0000" "#00ff00" "#0000ff"))))
+            ;; A degenerate triangle: its normal has no length.
+            (case-of "degenerate" camera
+                     (list (nl-canvas-3d-mesh '((0 0 0) (1 1 1) (2 2 2) (-1 0 1))
+                                              '((0 1 2) (0 1 3)))))
+            (case-of "lines and several" camera
+                     (list (nl-canvas-3d-box 1 1 1) :position '(-1.5 0 0)
+                           :rotation '(10 20 30) :scale '(1 2 0.5))
+                     (list (nl-canvas-3d-lines '((-2 -2 0) (2 2 1)) :color "#000000"))
+                     (list (nl-canvas-3d-sphere 0.8 8) :position '(1.5 0.5 0)
+                           :scale -1.3)
+                     (list (nl3t-wave 4) :rotation '(0 0 45) :position '(0 0 -1)))))))
+
+(defun nl3t-move (objects frame)
+  (let ((k 0))
+    (dolist (o objects)
+      (nl-canvas-3d-move o :rotation (list (* 11 frame) (* 3 k) (* 17 frame))
+                         :position (list (* 0.2 k) (* 0.1 frame) 0))
+      (setq k (1+ k)))))
+
+(defun nl3t-frames (name packed)
+  "Draw case NAME: (PNG . VERTICES) of three frames, with the stage if PACKED."
+  (let* ((entry (assoc name (nl3t-packed-scenes)))
+         (scene (nth 1 entry))
+         (nl-canvas-3d--packed-threshold (if packed 0 most-positive-fixnum))
+         (assembler nl-webgl--assembler)
+         (file (make-temp-file "nl3t" nil ".png"))
+         frames)
+    (unwind-protect
+        (dotimes (frame 2)
+          (unless (= frame 0) (nl3t-move (cddr entry) frame))
+          (let (seen)
+            (let ((nl-webgl--assembler
+                   (lambda (p mode count get)
+                     (dotimes (i count) (push (format "%S" (funcall get i)) seen))
+                     (funcall assembler p mode count get))))
+              (setf (nl-canvas-3d-scene-dirty scene) t)
+              (nl-canvas-3d-write-png scene file))
+            (push (cons (with-temp-buffer
+                          (set-buffer-multibyte nil)
+                          (let ((coding-system-for-read 'binary))
+                            (insert-file-contents file))
+                          (buffer-string))
+                        (nreverse seen))
+                  frames)))
+      (nl-canvas-3d-release scene)
+      (delete-file file))
+    frames))
+
+(ert-deftest nl-canvas-3d-packed-same-bits ()
+  (skip-unless (nl3t-packed-p))
+  (let ((calls 0)
+        (stage (symbol-function 'nl-canvas-3d--packed-stage)))
+    (cl-letf (((symbol-function 'nl-canvas-3d--packed-stage)
+               (lambda (&rest args) (cl-incf calls) (apply stage args))))
+      (dolist (name (mapcar #'car (nl3t-packed-scenes)))
+        (setq calls 0)
+        (let ((plain (nl3t-frames name nil)))
+          (should (= calls 0))
+          (let ((packed (nl3t-frames name t)))
+            (should (> calls 0))
+            (should (> (length (cdr (car plain))) 0))
+            (cl-loop for a in plain for b in packed
+                     do (should (equal (cons name (cdr a)) (cons name (cdr b))))
+                     (should (equal (cons name (car a)) (cons name (car b)))))))))))
+
+(defun nl3t-mappings ()
+  (with-temp-buffer
+    (insert-file-contents "/proc/self/maps")
+    (count-lines (point-min) (point-max))))
+
+;; The count of lines also moves with the Lisp heap, so it is compared between
+;; rounds with a margin well below what leaked arrays would add.
+(ert-deftest nl-canvas-3d-packed-release ()
+  (skip-unless (nl3t-packed-p))
+  (let* ((nl-canvas-3d--packed-threshold 0)
+         (scene (nl-canvas-3d-create 32 32))
+         (mesh (nl3t-wave 12))
+         (object (nl-canvas-3d-add scene mesh))
+         (box (nl-canvas-3d-box 1 1 1))
+         (other (nl-canvas-3d-add scene box))
+         (map (symbol-function 'nl-ndarray-packed--map))
+         (maps 0)
+         arrays counts)
+    (cl-letf (((symbol-function 'nl-ndarray-packed--map)
+               (lambda (&rest args) (cl-incf maps) (apply map args))))
+      (cl-flet ((frame (n)
+                  (nl-canvas-3d-move object :rotation (list 0 0 n))
+                  (nl-canvas-3d-draw scene))
+                (held ()
+                  (let (all)
+                    (maphash (lambda (_ work)
+                               (setq all (append (nl-canvas-3d--packed-arrays work) all)))
+                             (nl-canvas-3d-scene-packed scene))
+                    all)))
+        (dotimes (round 4)
+          (frame 0)
+          (setq arrays (held))
+          (should (= (length arrays) 52))
+          (setq maps 0)
+          (dotimes (n (if (= round 0) 50 5)) (frame (1+ n)))
+          ;; Nothing is mapped or made while frames are drawn.
+          (should (= maps 0))
+          (should (equal (held) arrays))
+          (should (cl-notany #'nl-ndarray-packed-freed arrays))
+          (when (= round 3)
+            ;; Removing the last object of a mesh frees its arrays only.
+            (nl-canvas-3d-remove scene other)
+            (should (= (length (held)) 26))
+            (should (= (cl-count-if #'nl-ndarray-packed-freed arrays) 26)))
+          (nl-canvas-3d-release scene)
+          (should (= (hash-table-count (nl-canvas-3d-scene-packed scene)) 0))
+          (should (cl-every #'nl-ndarray-packed-freed arrays))
+          (garbage-collect)
+          (push (nl3t-mappings) counts))
+        (should (< (- (car counts) (nth 2 counts)) 20))))))
+
+(ert-deftest nl-canvas-3d-packed-optional ()
+  (let ((nl-canvas-3d--packed-threshold 0)
+        (nl-ndarray-packed-force-lisp t)
+        (scene (nl3t-scene)))
+    (nl-canvas-3d-add scene (nl-canvas-3d-box 2 2 2 :color "#ff8000"))
+    (should (equal (nl3t-rgb (nl-canvas-3d-draw scene) 20 20) '(255 128 0)))
+    (should (= (hash-table-count (nl-canvas-3d-scene-packed scene)) 0))))
+
+(ert-deftest nl-canvas-3d-vertex-stage-hook ()
+  ;; The general hook of nl-webgl, without packed arrays: the arguments it
+  ;; gets, and that the vertices it returns are the ones drawn.
+  (let* ((scene (nl3t-scene))
+         (calls nil))
+    (nl-canvas-3d-add scene (nl-canvas-3d-box 2 2 2 :color "#ff8000"))
+    (let ((nl-canvas-3d--packed-threshold most-positive-fixnum)
+          (plain (nl3t-rgb (nl-canvas-3d-draw scene) 20 20)))
+      (should (equal plain '(255 128 0))))
+    (let ((draw (symbol-function 'nl-webgl-draw-arrays)))
+      (cl-letf (((symbol-function 'nl-webgl-draw-arrays)
+                 (lambda (&rest args)
+                   (let ((nl-webgl-vertex-stage-function
+                          (lambda (_program first count)
+                            (push (list first count) calls)
+                            ;; Every vertex at one point: nothing is drawn.
+                            (lambda (_i) (vector 0.0 0.0 0.0 1.0 0.0 1.0 1.0 1.0)))))
+                     (apply draw args)))))
+        (setf (nl-canvas-3d-scene-dirty scene) t)
+        (should (equal (nl3t-rgb (nl-canvas-3d-draw scene) 20 20) '(0 0 0)))))
+    (should (equal calls '((0 36))))))
+
 (provide 'nl-canvas-3d-test)
 ;;; nl-canvas-3d-test.el ends here
