@@ -710,7 +710,9 @@ requestAnimationFrame(frame);
   (cl-letf (((symbol-function 'nl-canvas-image--canvas-p) (lambda () t))
             ((symbol-function 'create-image)
              (lambda (data type _data-p &rest props)
-               (append (list 'image :type type :data data) props))))
+               (append (list 'image :type type :data data) props)))
+            ;; A runtime which has canvas images refuses the made-up ones.
+            ((symbol-function 'canvas-refresh) #'ignore))
     (dolist (attributes '("{}" "{alpha: false}" "{premultipliedAlpha: false}"
                           "{preserveDrawingBuffer: true}"))
       (let* ((direct (+ nl-canvas-image-direct nl-canvas-image-composed))

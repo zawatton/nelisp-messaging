@@ -70,13 +70,17 @@
               (setq todo (append (cdr (assoc p table)) todo)))))))))
 
 (ert-deftest nl-canvas-window-needs-no-page-engine ()
+  ;; Drawing from Lisp, 2D and 3D, needs no JavaScript; nl-webgl is the engine
+  ;; for it and may be reached.
   (let ((table (nl-canvas-window-test--table)))
     ;; The sources were read.
     (should (member "nl-canvas" (cdr (assoc "nl-canvas-window" table))))
     (should (member "nl-canvas-window" (cdr (assoc "nl-canvas-view" table))))
+    (should (member "nl-webgl" (cdr (assoc "nl-canvas-3d" table))))
     (should-not (nl-canvas-window-test--reached
-                 table '("nl-canvas-window" "nl-canvas" "nl-canvas-gpu" "nl-canvas-chart")
-                 '("nl-js" "nl-canvas-host" "nl-webgl")))))
+                 table '("nl-canvas-window" "nl-canvas" "nl-canvas-gpu" "nl-canvas-chart"
+                         "nl-webgl" "nl-webgl-gpu" "nl-glsl" "nl-canvas-3d")
+                 '("nl-js" "nl-canvas-host" "nl-webgl-js")))))
 
 (ert-deftest nl-canvas-window-dependency-check-can-fail ()
   (should (equal (nl-canvas-window-test--reached

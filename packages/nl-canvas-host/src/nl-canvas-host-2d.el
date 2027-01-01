@@ -27,7 +27,7 @@
 
 (defvar nl-canvas-host-webgl-function #'nl-canvas-host-webgl-context
   "Function (HOST NODE ATTRIBUTES) returning a WebGL context object, or nil.
-The default one uses nl-webgl when it can be loaded.  While it is nil,
+The default one uses nl-webgl-js when it can be loaded.  While it is nil,
 `getContext' of WebGL returns null.")
 
 ;;;; The record of a context

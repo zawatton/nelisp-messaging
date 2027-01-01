@@ -50,7 +50,11 @@ Only when the cache has nothing by then, which is so at the first use.")
   '("nl-canvas-common" "nl-canvas" "nl-canvas-path" "nl-canvas-font" "nl-canvas-png"
     "nl-canvas-data" "nl-canvas-style" "nl-canvas-composite" "nl-canvas-effects"
     "nl-canvas-image" "nl-canvas-gpu" "nl-canvas-text" "nl-canvas-window"
-    "nl-canvas-chart" "nelisp-gpu-server")
+    "nl-canvas-chart" "nelisp-gpu-server"
+    ;; What draws each frame of a 3D scene.
+    "nl-webgl-core" "nl-webgl-buffer" "nl-webgl-program" "nl-webgl-texture"
+    "nl-webgl-raster" "nl-webgl-fast" "nl-webgl-draw" "nl-webgl-backend"
+    "nl-webgl-glsl" "nl-webgl-canvas" "nl-canvas-3d")
   "The libraries whose functions are compiled, when they are loaded.")
 
 (defvar nl-canvas-cache--tried nil

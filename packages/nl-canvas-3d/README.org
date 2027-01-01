@@ -1,0 +1,41 @@
+#+title: nl-canvas-3d
+
+3D scenes drawn directly from Lisp, for NeLisp and GNU Emacs, over the engine of [[file:../nl-webgl/README.org][nl-webgl]].
+No JavaScript.  The CPU draws; the GPU does when =nl-webgl-gpu= has been loaded before the first picture.
+
+* Use
+#+begin_src elisp
+(require 'nl-canvas-3d)
+(let* ((scene (nl-canvas-3d-create 480 360 :camera '(:eye (5 -6 4) :up (0 0 1))))
+       (plot (nl-canvas-3d-surface (lambda (x y) (sin (* x y))) -2 2 -2 2 40 40 :color "#3366cc")))
+  (nl-canvas-3d-add scene plot)
+  (nl-canvas-3d-add scene (nl-canvas-3d-lines '((-2 -2 -1) (2 -2 -1) (-2 -2 -1) (-2 2 -1))))
+  (nl-canvas-3d-show "plot" scene))   ; drag to turn, wheel to come nearer
+#+end_src
+
+* API
+- =nl-canvas-3d-create WIDTH HEIGHT= =:background= colour (CSS string, white), =:ambient= 0..1 (0.3), =:light=
+  the direction (X Y Z) towards the light, =:camera= plist of =:eye :target :up :fov= (degrees) =:near :far=.
+  The default camera is at (0 0 5) and looks at the origin, Y up.
+- Meshes: =nl-canvas-3d-mesh VERTICES TRIANGLES= with =:color=, =:colors= (one per vertex), =:normals=,
+  =:smooth= (else each face is flat) and =:two-sided= (default t: lit from the side which is seen).
+  Triangles wound counterclockwise from outside have outward normals.
+- Shapes about the origin, with the same options: =-box W H D=, =-sphere R [SEGMENTS]=, =-cylinder R H [SEGMENTS]=
+  (along Y), =-plane W D= (XZ, facing up), =-surface FUNCTION X0 X1 Y0 Y1 [NX NY]= (z=f(x,y), smooth).
+  A number before the keywords is the optional count.
+- =-lines POINTS=: segments of two points each, or joined with =:strip t=; =:color=, =:colors= per point.
+- =-add SCENE MESH= =:position :rotation= (degrees, X then Y then Z) =:scale= returns an object;
+  =-move OBJECT= with the same keys, =-remove SCENE OBJECT=, =-set-camera SCENE= with the camera keys.
+- =-draw SCENE= returns the picture, an nl-canvas, or nil when nothing changed since the last call.
+- =-show NAME SCENE= with =:update= (function of SCENE and milliseconds) and =:orbit= (default t).
+  Killing the buffer frees the GL objects; =-release SCENE= does it by hand.
+- =-write-png SCENE FILE=.
+- A bad option signals =nl-canvas-3d-error= naming it.
+
+* How it draws
+Vertex data goes to GL buffers once per scene; a frame sets uniforms and draws.  There is one program for lit
+meshes and one for lines, both ordinary GLSL, with the lighting per vertex.  Depth test is on and back faces are
+kept.  Lines are one pixel wide, pictures are opaque and not antialiased.  There are no textures or shadows.
+
+* Checks
+=NL_TEST_PACKAGES=nl-canvas-3d tools/test.sh=.  The GPU comparison needs =NELISP_GPU_LISP=.

@@ -17,6 +17,9 @@
 (require 'nl-canvas)
 (require 'nl-canvas-window)
 
+;; NeLisp does not always have `float-pi'.
+(defconst nl-canvas-chart--pi (* 4 (atan 1.0)))
+
 (define-error 'nl-canvas-chart-error "nl-canvas-chart error")
 
 (defconst nl-canvas-chart--themes
@@ -505,7 +508,7 @@ Return a list of (TEXT X MAX-WIDTH) on a CANVAS WIDTH pixels wide."
       (nl-canvas-save canvas)
       (nl-canvas-translate canvas (+ (plist-get layout :pad) (/ fs 2.0))
                            (/ (+ top bottom) 2.0))
-      (nl-canvas-rotate canvas (/ float-pi -2))
+      (nl-canvas-rotate canvas (/ nl-canvas-chart--pi -2))
       (nl-canvas-chart--text canvas (nl-canvas-chart-y-title chart) 0 0
                              muted fs 'center 'middle (- bottom top))
       (nl-canvas-restore canvas))
@@ -659,7 +662,7 @@ FROM is a list of vectors, or nil for the opening from the base line."
   (nl-canvas-begin-path canvas)
   (dolist (p points)
     (nl-canvas-move-to canvas (+ (car p) radius) (cdr p))
-    (nl-canvas-arc canvas (car p) (cdr p) radius 0 (* 2 float-pi)))
+    (nl-canvas-arc canvas (car p) (cdr p) radius 0 (* 2 nl-canvas-chart--pi)))
   (nl-canvas-set-fill-style canvas color)
   (nl-canvas-fill canvas))
 

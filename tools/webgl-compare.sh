@@ -53,7 +53,7 @@ mkdir -p "$tmp/apps"
 packages=$(dirname "$pkg")
 ( ulimit -v 8388608
   "$lisp" -Q --batch -L "$pkg/src" -L "$packages/nl-glsl/src" -L "$packages/nl-js/src" \
-      -L "$packages/nl-jsregexp/src" \
+      -L "$packages/nl-jsregexp/src" -L "$packages/nl-webgl-js/src" \
       -L "$packages/nl-canvas/src" -L "$packages/nl-image/src" $gpu -l "$pkg/test/webgl-apps.el" \
       --eval "(nla-main \"$pkg/test/apps\" \"$tmp/apps\" 64)" ) || status=1
 
@@ -64,7 +64,7 @@ mkdir -p "$tmp/apps2"
 render2() { # TAMPER
     ( ulimit -v 8388608
       NL_TAMPER=$1 "$lisp" -Q --batch -L "$pkg/src" -L "$packages/nl-glsl/src" \
-          -L "$packages/nl-js/src" -L "$packages/nl-jsregexp/src" \
+          -L "$packages/nl-js/src" -L "$packages/nl-jsregexp/src" -L "$packages/nl-webgl-js/src" \
           -L "$packages/nl-canvas/src" -L "$packages/nl-image/src" $gpu \
           -l "$pkg/test/webgl-apps.el" \
           --eval "(nla-main \"$pkg/test/apps2\" \"$tmp/apps2\" 64)" )
@@ -84,7 +84,7 @@ if [ -n "${NL_LIBS:-}" ]; then
     "$node" "$pkg/test/webgl-apps.js" "$pkg/test/lib-apps" "$tmp/lib-apps" 64 "$NL_LIBS" "$pkg/test/apps" || exit 1
     ( ulimit -v 8388608
       "$lisp" -Q --batch -L "$pkg/src" -L "$packages/nl-glsl/src" -L "$packages/nl-js/src" \
-          -L "$packages/nl-jsregexp/src" -L "$packages/nl-canvas/src" -L "$packages/nl-image/src" \
+          -L "$packages/nl-jsregexp/src" -L "$packages/nl-webgl-js/src" -L "$packages/nl-canvas/src" -L "$packages/nl-image/src" \
           $gpu -l "$pkg/test/webgl-apps.el" \
           --eval "(nla-main \"$pkg/test/lib-apps\" \"$tmp/lib-apps\" 64 nil \"$NL_LIBS\" \"$pkg/test/apps\")" ) || status=1
 else

@@ -58,8 +58,8 @@ entry into the page.
 
 * WebGL
 
-=getContext("webgl")= uses =nl-webgl= when it is on =load-path= (it also
-needs =nl-glsl=).  The context is that of
+=getContext("webgl")= uses =nl-webgl-js= when it is on =load-path= (it also
+needs =nl-webgl= and =nl-glsl=).  The context is that of
 [[file:../nl-canvas-host/README.org][nl-canvas-host]], which draws on the GPU
 with =nl-canvas-host-gpu= and nl-webgl-gpu, else in Lisp and slowly.
 

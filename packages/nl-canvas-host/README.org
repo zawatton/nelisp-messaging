@@ -70,7 +70,7 @@ the CPU draws it: =getContext('webgl2')= then is nl-webgl's WebGL 2, as far as
 its =docs/webgl2.md= says, and three.js of today runs.  A =WeakRef= keeps its
 target and a =FinalizationRegistry= never calls back.
 
-=getContext('webgl')= is [[file:../nl-webgl/README.org][nl-webgl]] when it can be loaded, else null: =gl.canvas= is
+=getContext('webgl')= is [[file:../nl-webgl-js/README.org][nl-webgl-js]] over nl-webgl when it can be loaded, else null: =gl.canvas= is
 the element, a new width or height is followed, and =toDataURL=, =drawImage=
 and =texImage2D= pass pictures both ways.  As in a browser, only a canvas of
 the document loses its drawing buffer after a frame.
