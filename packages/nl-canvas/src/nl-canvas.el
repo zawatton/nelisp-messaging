@@ -528,7 +528,17 @@ CELLS, a cons, collects in its car the columns where the coverage may change."
         (high (* right 256))
         (first right)
         (last left)
+        (weight 1)
         (k 0))
+    ;; Edges that are upright all through the row: every sample is the same.
+    (let ((list active)
+          (s0 (* row samples))
+          (s1 (* (1+ row) samples)))
+      (while (and list
+                  (let ((e (car list)))
+                    (and (= (aref e 3) 0) (<= (aref e 0) s0) (>= (aref e 1) s1))))
+        (setq list (cdr list)))
+      (unless list (setq weight samples)))
     (while (< k samples)
       (let ((s (+ (* row samples) k))
             (list active)
@@ -543,7 +553,10 @@ CELLS, a cons, collects in its car the columns where the coverage may change."
                 (aset e 2 (+ (aref e 2) (aref e 3))))))
           (setq list (cdr list)))
         (when crossings
-          (setq crossings (sort crossings #'<))
+          (if (and (cdr crossings) (null (cddr crossings)))
+              (when (< (cadr crossings) (car crossings))
+                (setq crossings (list (cadr crossings) (car crossings))))
+            (setq crossings (sort crossings #'<)))
           (let ((wind 0) (from nil))
             (while crossings
               (let* ((c (car crossings))
@@ -557,18 +570,18 @@ CELLS, a cons, collects in its car the columns where the coverage may change."
                          (let ((ia (ash from -8))
                                (ib (ash x -8)))
                            (if (= ia ib)
-                               (aset area ia (+ (aref area ia) (- x from)))
-                             (aset area ia (+ (aref area ia) (- 256 (logand from 255))))
-                             (aset delta (1+ ia) (+ (aref delta (1+ ia)) 256))
-                             (aset delta ib (- (aref delta ib) 256))
-                             (aset area ib (+ (aref area ib) (logand x 255))))
+                               (aset area ia (+ (aref area ia) (* weight (- x from))))
+                             (aset area ia (+ (aref area ia) (* weight (- 256 (logand from 255)))))
+                             (aset delta (1+ ia) (+ (aref delta (1+ ia)) (* weight 256)))
+                             (aset delta ib (- (aref delta ib) (* weight 256)))
+                             (aset area ib (+ (aref area ib) (* weight (logand x 255)))))
                            (when cells
                              (setcar cells (cons ia (cons (1+ ia) (cons ib (car cells))))))
                            (when (< ia first) (setq first ia))
                            (when (> ib last) (setq last ib))))
                        (setq from nil))))
               (setq crossings (cdr crossings))))))
-      (setq k (1+ k)))
+      (setq k (+ k weight)))
     (and (< first right) (cons first last))))
 
 (defun nl-canvas--emit-spans (row span cells right delta area cov full emit run)
@@ -719,6 +732,22 @@ ALPHA is the global alpha, MASK the clip mask or nil."
                 (nl-canvas--over pixels i color a))))))
       (setq x (1+ x)))))
 
+(defun nl-canvas--solid-run (pixels from to value color alpha)
+  "Paint COLOR with the coverage VALUE on PIXELS from index FROM below TO.
+It is `nl-canvas--solid-row' for one coverage and no clip mask."
+  (let* ((sa (/ (+ (* (logand color 255) alpha) 127) 255))
+         (a (/ (+ (* sa value) 127) 255)))
+    (cond
+     ((and (= value 255) (= sa 255))
+      (let ((opaque (logior color 255)))
+        (while (< from to)
+          (aset pixels from opaque)
+          (setq from (1+ from)))))
+     ((> a 0)
+      (while (< from to)
+        (nl-canvas--over pixels from color a)
+        (setq from (1+ from)))))))
+
 (defun nl-canvas--linear-row (pixels base from to cov mask lut alpha q step)
   "Paint a linear gradient; Q is its position at FROM and STEP per column."
   (let ((x from))
@@ -828,6 +857,17 @@ ALPHA is the global alpha, MASK the clip mask or nil."
           (nl-canvas--conic-painter pixels width mask alpha inv lut coords))
          (t (nl-canvas--linear-painter pixels width mask alpha inv lut coords))))))))
 
+(defun nl-canvas--run-painter (canvas style)
+  "Return a function painting a stretch of one coverage with STYLE, or nil."
+  (let ((st (nl-canvas--st canvas)))
+    (when (and (integerp style) (not (nl-canvas--state-mask st)))
+      (let ((pixels (nl-canvas--pixels canvas))
+            (width (nl-canvas--canvas-width canvas))
+            (alpha (nl-canvas--state-alpha st)))
+        (lambda (row from to value)
+          (let ((base (* row width)))
+            (nl-canvas--solid-run pixels (+ base from) (+ base to) value style alpha)))))))
+
 (defun nl-canvas--paint (canvas polygons evenodd style)
   "Fill the device POLYGONS of CANVAS with STYLE, a colour or a gradient."
   (if (nl-canvas--state-effects (nl-canvas--st canvas))
@@ -838,7 +878,8 @@ ALPHA is the global alpha, MASK the clip mask or nil."
         (let ((emit (nl-canvas--painter canvas style)))
           (when emit
             (nl-canvas--raster polygons evenodd (nl-canvas--clip-bounds canvas)
-                               (nl-canvas--canvas-width canvas) emit)))))))
+                               (nl-canvas--canvas-width canvas) emit
+                               (nl-canvas--run-painter canvas style))))))))
 
 (defun nl-canvas--fill-area (canvas rect color)
   "Replace the pixel rectangle RECT of CANVAS with COLOR."
@@ -1766,6 +1807,7 @@ CanvasRenderingContext2D."
 
 (defconst nl-canvas--hot-functions
   '(nl-canvas--add-edges nl-canvas--sweep-row nl-canvas--raster nl-canvas--solid-row
+    nl-canvas--solid-run nl-canvas--emit-spans
     nl-canvas--linear-row nl-canvas--radial-row nl-canvas--image-row nl-canvas--halve nl-canvas--draw-picture-cpu
     nl-canvas--paint nl-canvas--painter nl-canvas--clip nl-canvas--clip-raster nl-canvas--clip-rect nl-canvas--emit-spans nl-canvas--upright-rect nl-canvas--within nl-canvas--clip-bounds nl-canvas--polygon nl-canvas--path-polygons
     nl-canvas--piece nl-canvas--arc-points nl-canvas--join nl-canvas--stroke-line
