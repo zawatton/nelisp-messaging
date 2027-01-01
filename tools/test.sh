@@ -22,6 +22,9 @@ fi
 # NL_TEST_PACKAGES limits the run, for example "nl-qr".
 paths=
 for d in "$root"/packages/*/src; do paths="$paths -L $d"; done
+# nl-canvas-native uses the assembler of nl-ndarray.
+ndarray=${NL_NDARRAY:-$root/../nl-ndarray/packages/nl-ndarray/src}
+[ -d "$ndarray" ] && paths="$paths -L $ndarray"
 tmp=$(mktemp -d) || exit 1
 trap 'rm -rf -- "$tmp"' EXIT
 status=0

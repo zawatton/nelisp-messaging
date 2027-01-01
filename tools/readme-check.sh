@@ -10,7 +10,7 @@ cd "$tmp" || exit 1
 set --
 for dir in "$root"/packages/*/src; do set -- "$@" -L "$dir"; done
 set -- "$@" -l "$root/tools/check/readme.el"
-for p in nl-canvas nl-canvas-window nl-canvas-chart nl-canvas-3d nl-webgl nl-webgl-js; do
+for p in nl-canvas nl-canvas-window nl-canvas-chart nl-canvas-3d nl-canvas-native nl-webgl nl-webgl-js; do
     set -- "$@" "$root/packages/$p/README.org"
 done
 status=0

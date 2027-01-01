@@ -576,7 +576,12 @@ CELLS, a cons, collects in its car the columns where the coverage may change."
                              (aset delta ib (- (aref delta ib) (* weight 256)))
                              (aset area ib (+ (aref area ib) (* weight (logand x 255)))))
                            (when cells
-                             (setcar cells (cons ia (cons (1+ ia) (cons ib (car cells))))))
+                             ;; The samples of a row mostly touch the same columns.
+                             (let ((seen (car cells)) (next (1+ ia)))
+                               (unless (memq ia seen) (setq seen (cons ia seen)))
+                               (unless (memq next seen) (setq seen (cons next seen)))
+                               (unless (memq ib seen) (setq seen (cons ib seen)))
+                               (setcar cells seen)))
                            (when (< ia first) (setq first ia))
                            (when (> ib last) (setq last ib))))
                        (setq from nil))))
@@ -668,11 +673,15 @@ With RUN, long stretches of one coverage above 0 are not put in COVERAGE:
                       (funcall emit row (car span) to cov))))))
             ;; Drop the edges that end in this row.
             (let ((limit (* (1+ row) nl-canvas--samples))
-                  (keep nil))
-              (dolist (e active)
-                (when (> (aref e 1) limit)
-                  (push e keep)))
-              (setq active keep)))
+                  (rest active))
+              (while (and rest (> (aref (car rest) 1) limit))
+                (setq rest (cdr rest)))
+              (when rest
+                (let ((keep nil))
+                  (dolist (e active)
+                    (when (> (aref e 1) limit)
+                      (push e keep)))
+                  (setq active keep)))))
           (setq row (1+ row)))))))
 
 ;;; Painting
