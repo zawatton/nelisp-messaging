@@ -1,0 +1,38 @@
+#+TITLE: nl-canvas-native
+
+Solid-colour drawing of nl-canvas in x86-64 machine code, for NeLisp on Linux.
+
+#+begin_src emacs-lisp
+(require 'nl-canvas-native)
+(let ((c (nl-canvas-native-create 640 400 "#fff")))
+  (nl-canvas-chart-draw chart c)
+  (nl-canvas-native-release c))
+#+end_src
+
+The canvas is an ordinary nl-canvas with a drawing back end, and every pixel is
+the same as without it.  Where machine code cannot be used (GNU Emacs, another
+CPU) =nl-canvas-native-create= returns a canvas without the back end.
+
+* What is native
+
+- Paths filled or stroked in one colour, including alpha, without a clip mask.
+- Rectangles on whole pixels.
+- =nl-canvas-draw-image= of another native canvas, unscaled on whole pixels
+  (this is how the chart copies its fixed layer).
+- The frame bytes for a window.
+
+Anything else (gradients, patterns, clip paths which are not upright
+rectangles, effects, reading pixels) is done by nl-canvas in Lisp.  The whole
+picture is then copied back to Lisp, and to the mapping again by the next
+native operation, which costs far more than a native frame.
+=nl-canvas-native-uploads= and =nl-canvas-native-downloads= count these copies.
+
+* Memory
+
+=nl-canvas-native-release= frees the mapping.  Canvases which are only dropped
+are found through weak hash tables after a garbage collection, once
+=nl-canvas-native-reclaim-bytes= have been mapped since the last look.
+
+* Requirements
+
+nl-canvas, and the assembler of nl-ndarray (=nl-ndarray-packed=).
