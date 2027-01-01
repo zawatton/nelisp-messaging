@@ -307,6 +307,33 @@ TAG makes the labels unique.  Clobbers rax, rcx, rdx, rdi, r8 and r11."
     (mov32 rdx (m rdi)) (and rax rdx) (add rdi 4) (sub rsi 1) (jnz :pixel)
     (shr rax 24) (ret)))
 
+;; Parameters: destination, source, count (above 0), background #xRRGGBB.
+(defun nl-canvas-native--show-program ()
+  "Put pixels over an opaque background, as `nl-canvas-image--over' does."
+  `((push rbx) (push r12)
+    (mov r8 (m rdi)) (mov rsi (m rdi nil 1 8)) (mov rcx (m rdi nil 1 16))
+    (mov r9 (m rdi nil 1 24)) (movabs r10 #xff000000) (or r10 r9)
+    :pixel
+    (mov32 rax (m rsi)) (mov r11 rax) (shr r11 24)
+    (cmp r11 255) (jz :put)
+    (test r11 r11) (jnz :blend)
+    (mov rax r10) (jmp :put)
+    :blend
+    (mov r12 rax) (mov rbx r11) (neg rbx) (add rbx 255)
+    (movabs rdi #xff000000)
+    ,@(cl-loop
+       for shift in '(0 8 16) append
+       `((mov rax r12) ,@(and (> shift 0) `((shr rax ,shift))) (and rax 255)
+         (imul rax r11)
+         (mov rdx r9) ,@(and (> shift 0) `((shr rdx ,shift))) (and rdx 255)
+         (imul rdx rbx) (add rax rdx) (add rax 128)
+         (mov rdx rax) (shr rdx 8) (add rax rdx) (shr rax 8)
+         ,@(and (> shift 0) `((shl rax ,shift))) (or rdi rax)))
+    (mov rax rdi)
+    :put
+    (mov32 (m r8) rax) (add r8 4) (add rsi 4) (sub rcx 1) (jnz :pixel)
+    (pop r12) (pop rbx) (xor32 rax rax) (ret)))
+
 (defvar nl-canvas-native--code nil "Alist of kernel name and address.")
 
 (defun nl-canvas-native--kernel (name)
@@ -614,6 +641,19 @@ The table has the state of the canvas as its only key.")
         (cons (ptr-read-bytes addr (* 4 n))
               (= 255 (nl-canvas-native--call 'opaque addr n)))))))
 
+(defun nl-canvas-native--over (canvas background)
+  "CANVAS over BACKGROUND, #xRRGGBB, as opaque B G R A bytes, else nil."
+  (nl-canvas-native--with-state canvas state
+    (unless (eq (nl-canvas-native--state-where state) 'lisp)
+      (let* ((n (* (nl-canvas--canvas-width canvas)
+                   (nl-canvas--canvas-height canvas)))
+             (to (nl-canvas-native--scratch (* 4 n)))
+             (params (nl-canvas-native--params)))
+        (nl-canvas-native--set params to (nl-canvas-native--addr state)
+                               n background)
+        (nl-canvas-native--call 'show params)
+        (ptr-read-bytes to (* 4 n))))))
+
 (defun nl-canvas-native--layer (_canvas width height)
   (nl-canvas-native--create width height 0))
 
@@ -652,7 +692,7 @@ It needs nl-ndarray 0.2.3 or later; older assemblers lack instructions."
                (nl-ndarray-packed-available-p)
                (condition-case nil
                    (progn (mapc #'nl-canvas-native--kernel
-                                '(paint copy fill opaque))
+                                '(paint copy fill opaque show))
                           t)
                  (error nil)))))
   nl-canvas-native--available)
@@ -684,6 +724,7 @@ It needs nl-ndarray 0.2.3 or later; older assemblers lack instructions."
              :release #'nl-canvas-native-release
              :image-data #'nl-canvas-native--image-data
              :bytes #'nl-canvas-native--bytes
+             :over #'nl-canvas-native--over
              :data state))
       (unless (= color 0)
         (fillarray (nl-canvas--canvas-pixels canvas) color)

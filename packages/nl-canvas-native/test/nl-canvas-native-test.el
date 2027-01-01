@@ -175,6 +175,31 @@
             (should (equal (nl-canvas-image--ready-string b #x336699) want)))))
       (nl-canvas-native-release b))))
 
+(ert-deftest nl-canvas-native-over-a-background ()
+  "All alphas and many colours over some backgrounds, as in Lisp."
+  (skip-unless (nl-canvas-native-available-p))
+  (let* ((c (nl-canvas-native-create 256 40)) (data nil))
+    (dotimes (y 40)
+      (dotimes (x 256)
+        (push (logior (ash (% (* (+ x 3) (+ y 7) 37) 256) 24)
+                      (ash (% (* (+ x 1) (+ y 5) 91) 256) 16)
+                      (ash (% (+ (* x 13) (* y 29)) 256) 8) x)
+              data)))
+    (let ((pixels (nl-canvas--pixels c)) (i 0))
+      (dolist (p (nreverse data)) (aset pixels i p) (setq i (1+ i))))
+    (should-not (nl-canvas-native--over c 0))
+    (nl-canvas-native--upload
+     c (nl-canvas--backend-data (nl-canvas--canvas-backend c)))
+    (setf (nl-canvas-native--state-where
+           (nl-canvas--backend-data (nl-canvas--canvas-backend c)))
+          'both)
+    (dolist (background '(0 #xffffff #x123456 #xfe01ff))
+      (let ((lisp (make-string (* 4 256 40) 0)))
+        (nl-canvas-image--convert-string c lisp background 0 0 256 40)
+        (should (equal lisp (nl-canvas-native--over c background)))
+        (should (equal lisp (nl-canvas-image--ready-string c background)))))
+    (nl-canvas-native-release c)))
+
 (ert-deftest nl-canvas-native-release ()
   (let ((c (nl-canvas-native-create 20 10 "#fff")))
     (skip-unless (nl-canvas-native-p c))

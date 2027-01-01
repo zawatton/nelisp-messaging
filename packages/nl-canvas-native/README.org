@@ -23,7 +23,7 @@ CPU) =nl-canvas-native-create= returns a canvas without the back end.
 - Rectangles on whole pixels.
 - =nl-canvas-draw-image= of another native canvas, unscaled on whole pixels
   (this is how the chart copies its fixed layer).
-- The frame bytes for a window.
+- The frame bytes for a window, over its background.
 
 Anything else (gradients, patterns, clip paths which are not upright
 rectangles, effects, reading pixels) is done by nl-canvas in Lisp.  The whole
