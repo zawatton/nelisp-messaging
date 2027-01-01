@@ -33,6 +33,16 @@
 (defvar nl-webgl--compile-spans nil
   "Non-nil once `nl-webgl-compile' was called: generated loops are compiled.")
 
+(defun nl-webgl--compile-span-loops (gl)
+  "Byte compile the span loops generated for GL, now and from now on.
+Do nothing when GL has none, as when a GPU draws.  Loading the compiler takes
+longer than compiled loops save in one picture."
+  (let ((spans (nl-webgl--context-spans gl)))
+    (when (and spans (not nl-webgl--compile-spans)
+               (fboundp 'byte-compile) (require 'bytecomp nil t))
+      (setq nl-webgl--compile-spans t)
+      (setf (nl-webgl--context-spans gl) nil))))
+
 (defun nl-webgl--mix-form (p q a b)
   "Return the form mixing the texel variables P and Q with weights B and A.
 It is `nl-webgl--mix2' written out; equal texels mix to themselves."

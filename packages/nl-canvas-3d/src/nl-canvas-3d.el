@@ -867,6 +867,9 @@ a mesh lit from the side which is seen."
                   (nl-canvas-3d--look-at (nl-canvas-3d-scene-eye scene)
                                          (nl-canvas-3d-scene-target scene)
                                          (nl-canvas-3d-scene-up scene)))))
+      ;; A second picture: more will follow, so the loops are worth compiling.
+      (when (= (nl-canvas-3d-scene-version scene) 1)
+        (nl-webgl--compile-span-loops gl))
       (nl-webgl-enable gl nl-webgl-DEPTH_TEST)
       (nl-webgl-clear-color gl (aref bg 0) (aref bg 1) (aref bg 2) 1.0)
       (nl-webgl-clear gl (logior nl-webgl-COLOR_BUFFER_BIT nl-webgl-DEPTH_BUFFER_BIT))
