@@ -10,7 +10,7 @@ nelisp=${NELISP:-nelisp}
 emacs=$(command -v "${EMACS:-emacs}") || exit 1
 nelisp=$(command -v "$nelisp") || exit 1
 [ -f "$nelix/nelix-builder.el" ] || { echo "no nelix in $nelix; set NL_NELIX" >&2; exit 1; }
-names="nl-thrift nl-crypto nl-qr nl-mime nl-maildir nl-schedule nl-outbox nl-canvas nl-js nl-image nl-jsregexp nl-glsl nl-webgl nl-webgl-js nl-canvas-host nl-canvas-window nl-canvas-3d nl-canvas-view"
+names="nl-thrift nl-crypto nl-qr nl-mime nl-maildir nl-schedule nl-outbox nl-canvas nl-js nl-image nl-jsregexp nl-glsl nl-webgl nl-webgl-js nl-canvas-host nl-canvas-window nl-canvas-chart nl-canvas-3d nl-canvas-view"
 tmp=$(mktemp -d) || exit 1
 trap 'rm -rf -- "$tmp"' EXIT
 status=0
@@ -54,7 +54,9 @@ else
 fi
 
 # One byte more in a tarball must stop the install.
-printf x >>"$tmp/tree/dist/nl-thrift-0.1.0.tar.gz"
+changed=$(sed -n 's|.*"file://dist/\([^"]*\)".*|\1|p' "$tmp/tree/registry/packages/nelisp/nl-thrift.el" | head -n 1)
+[ -n "$changed" ] && [ -f "$tmp/tree/dist/$changed" ] || { echo "no tarball of nl-thrift to change"; exit 1; }
+printf x >>"$tmp/tree/dist/$changed"
 if install "$tmp/bad" "$tmp/tree" "$tmp/badlog"; then
     echo "changed tarball was installed"; status=1
 elif grep -aq 'hash mismatch' "$tmp/badlog"; then
