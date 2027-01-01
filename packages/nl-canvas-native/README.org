@@ -5,11 +5,15 @@ Solid-colour drawing of nl-canvas in x86-64 machine code, for NeLisp on Linux.
 #+begin_src emacs-lisp
 (require 'nl-canvas-native)
 (let ((c (nl-canvas-native-create 640 400 "#fff")))
-  (nl-canvas-chart-draw chart c)
+  (nl-canvas-set-fill-style c "#3366cc")
+  (nl-canvas-begin-path c)
+  (nl-canvas-arc c 320 200 90 0 6.2832)
+  (nl-canvas-fill c)
   (nl-canvas-native-release c))
 #+end_src
 
-The canvas is an ordinary nl-canvas with a drawing back end, and every pixel is
+The canvas can be given to nl-canvas-chart and nl-canvas-window, too.
+It is an ordinary nl-canvas with a drawing back end, and every pixel is
 the same as without it.  Where machine code cannot be used (GNU Emacs, another
 CPU) =nl-canvas-native-create= returns a canvas without the back end.
 
@@ -35,4 +39,6 @@ are found through weak hash tables after a garbage collection, once
 
 * Requirements
 
-nl-canvas, and the assembler of nl-ndarray (=nl-ndarray-packed=).
+nl-canvas.  The machine code needs the assembler of
+[[https://github.com/zawatton/nl-ndarray][nl-ndarray]] 0.2.3 or later, which is installed separately.  Without it, or with
+an older one, the canvas is drawn in Lisp; =nl-canvas-native-available-p= tells.

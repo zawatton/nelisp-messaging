@@ -21,8 +21,12 @@
 
 (require 'cl-lib)
 (require 'nl-canvas)
-(require 'nl-ndarray-packed)
+(require 'nl-ndarray-packed nil t)     ; its assembler; without it all is Lisp
 
+(declare-function nl-ndarray-packed-available-p "nl-ndarray-packed")
+(declare-function nl-ndarray-packed--assemble "nl-ndarray-packed")
+(declare-function nl-ndarray-packed--load "nl-ndarray-packed")
+(declare-function nl-ndarray-packed--map "nl-ndarray-packed")
 (declare-function syscall-direct "ext:nelisp")
 (declare-function ptr-call "ext:nelisp")
 (declare-function ptr-read-bytes "ext:nelisp")
@@ -637,9 +641,21 @@ Calling it again, or on an ordinary canvas, does nothing."
          (nl-canvas-native--state-addr (nl-canvas--backend-data backend))
          t)))
 
+(defvar nl-canvas-native--available 'unknown)
+
 (defun nl-canvas-native-available-p ()
-  "Non-nil when machine code can be used on this system."
-  (and (nl-ndarray-packed-available-p) t))
+  "Non-nil when machine code can be used on this system.
+It needs nl-ndarray 0.2.3 or later; older assemblers lack instructions."
+  (when (eq nl-canvas-native--available 'unknown)
+    (setq nl-canvas-native--available
+          (and (fboundp 'nl-ndarray-packed-available-p)
+               (nl-ndarray-packed-available-p)
+               (condition-case nil
+                   (progn (mapc #'nl-canvas-native--kernel
+                                '(paint copy fill opaque))
+                          t)
+                 (error nil)))))
+  nl-canvas-native--available)
 
 (defun nl-canvas-native--create (width height color)
   (let* ((canvas (nl-canvas-create width height))
