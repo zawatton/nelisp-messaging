@@ -47,8 +47,7 @@ program that can be; nil compiles none.")
   "Measured time of the NeLisp byte compiler for each cons of a form.")
 
 (defvar nl-js-program-cache
-  (and (boundp 'nelisp-version)
-       (not (equal (getenv "NL_JS_PROGRAM_CACHE") "0")))
+  (not (equal (getenv "NL_JS_PROGRAM_CACHE") "0"))
   "Non-nil to keep translated programs in `nl-js-cache-directory'.")
 
 (defvar nl-js-program-cache-limit (* 64 1024 1024)
@@ -66,7 +65,7 @@ Without it nothing is added to the cache.")
 (defvar nl-js-background-program
   (let ((v (getenv "NL_JS_CHILD")))
     (and v (not (equal v "")) v))
-  "The Lisp the child runs, or nil for GNU Emacs, else the running one.")
+  "The Lisp the child runs, or nil: the running Emacs, or for NeLisp GNU Emacs.")
 
 (defvar nl-js-background-engine t
   "Non-nil if the child also compiles the engine when it is missing.")
@@ -395,13 +394,35 @@ Return (FUNCTION . JOB); JOB is for the child, or nil."
     (cons (if compiled program (eval program t))
           (and key (not kept) (list key module source)))))
 
+(defvar nl-js-program-cache-min-size 50000
+  "Characters from which a script is looked up where each is compiled at once.")
+
+(defun nl-js--prepare-large (source module)
+  "Like `nl-js--prepare' where scripts are byte-compiled when they are loaded.
+One too large for that runs interpreted, unless the child compiled it before."
+  (let* ((key (and nl-js-program-cache nl-js-cache-directory
+                   (>= (length source) nl-js-program-cache-min-size)
+                   (nl-js--program-key source module)))
+         (file (and key (nl-js--program-file key "nljs")))
+         (kept (and file (file-exists-p file) (nl-js--program-read file key)))
+         (program (if kept (nl-js--link kept)
+                    (nl-js--compile (nl-js--parse source module) module))))
+    (if (compiled-function-p program)
+        (list program)
+      (cons (if kept (eval program t) program)
+            (and key (not kept) nl-js-background-compile
+                 (list key module source))))))
+
 (defun nl-js--steps-left ()
   (+ nl-js--steps nl-js--steps-reserve))
 
 (defun nl-js--load (source module &rest args)
   "Run the program SOURCE as a script, or as a MODULE, with ARGS."
   (if nl-js-byte-compile
-      (apply (nl-js--compile (nl-js--parse source module) module) args)
+      (let ((prepared (nl-js--prepare-large source module)))
+        (unwind-protect (apply (car prepared) args)
+          (when (cdr prepared)
+            (push (cdr prepared) nl-js--pending-programs))))
     (let* ((start (float-time))
            (prepared (nl-js--prepare source module))
            (slow (>= (- (float-time) start) nl-js-program-cache-min-seconds))
@@ -429,7 +450,9 @@ mkdir \"$d/build.lock\" 2>/dev/null || exit 0
 
 (defun nl-js--child-program ()
   (or nl-js-background-program
-      (and (fboundp 'executable-find) (executable-find "emacs"))
+      ;; GNU Emacs compiles for itself: another version may not fit.
+      (and (boundp 'nelisp-version)
+           (fboundp 'executable-find) (executable-find "emacs"))
       (and (boundp 'invocation-directory)
            (concat invocation-directory invocation-name))))
 
