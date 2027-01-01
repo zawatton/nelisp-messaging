@@ -334,6 +334,18 @@ TAG makes the labels unique.  Clobbers rax, rcx, rdx, rdi, r8 and r11."
     (mov32 (m r8) rax) (add r8 4) (add rsi 4) (sub rcx 1) (jnz :pixel)
     (pop r12) (pop rbx) (xor32 rax rax) (ret)))
 
+;; Parameters: destination, source, count of four pixels (above 0).
+(defun nl-canvas-native--alpha-program ()
+  "Collect the alpha bytes of pixels."
+  '((mov r8 (m rdi)) (mov rsi (m rdi nil 1 8)) (mov rcx (m rdi nil 1 16))
+    :four
+    (mov32 rax (m rsi)) (shr rax 24)
+    (mov32 rdx (m rsi nil 1 4)) (shr rdx 24) (shl rdx 8) (or rax rdx)
+    (mov32 rdx (m rsi nil 1 8)) (shr rdx 24) (shl rdx 16) (or rax rdx)
+    (mov32 rdx (m rsi nil 1 12)) (shr rdx 24) (shl rdx 24) (or rax rdx)
+    (mov32 (m r8) rax) (add r8 4) (add rsi 16) (sub rcx 1) (jnz :four)
+    (xor32 rax rax) (ret)))
+
 (defvar nl-canvas-native--code nil "Alist of kernel name and address.")
 
 (defun nl-canvas-native--kernel (name)
@@ -519,8 +531,20 @@ The table has the state of the canvas as its only key.")
          (top (max 0 (aref bounds 1)))
          (right (min width (aref bounds 2)))
          (bottom (min height (aref bounds 3)))
-         (sa (/ (+ (* (logand style 255) alpha) 127) 255))
-         (ylo 1e30) (yhi -1e30))
+         (sa (/ (+ (* (logand style 255) alpha) 127) 255)))
+    (nl-canvas-native--sweep
+     (lambda ()
+       (prog1 (nl-canvas-native--upload canvas state)
+         (setf (nl-canvas-native--state-where state) 'native)))
+     width left top right bottom polygons evenodd (ash style -8) sa)))
+
+(defun nl-canvas-native--sweep (surface width left top right bottom
+                                        polygons evenodd color sa)
+  "Paint POLYGONS in COLOR, #xRRGGBB, with the alpha SA inside a rectangle.
+SURFACE is called when there is something to paint and returns the address of
+the pixel 0, 0 of a picture WIDTH pixels wide.
+Return nil when the numbers are too large for the machine code."
+  (let ((ylo 1e30) (yhi -1e30))
     (dolist (p polygons)
       (let ((i 1) (n (length p)))
         (while (< i n)
@@ -547,8 +571,8 @@ The table has the state of the canvas as its only key.")
          ((not ok) nil)
          ((= edges 0) t)
          (t
-          (let* ((addr (nl-canvas-native--upload canvas state))
-                 (columns (nl-canvas-native--column-memory width))
+          (let* ((addr (funcall surface))
+                 (columns (nl-canvas-native--column-memory right))
                  (rows (length buckets))
                  (counts (nl-canvas-native--scratch (+ (* 8 rows) (* 56 edges))))
                  (first (+ counts (* 8 rows)))
@@ -565,13 +589,61 @@ The table has the state of the canvas as its only key.")
             ;; In the order of `nl-canvas-native--slots'.
             (nl-canvas-native--set
              params addr width left top right bottom (if evenodd 1 0)
-             (ash style -8) sa counts first active (+ active (* 8 edges))
+             color sa counts first active (+ active (* 8 edges))
              (car columns) (+ (car columns) (* 8 (cdr columns)))
              0 0 0 0 0 0 0 0 0
-             (logior #xff000000 (ash style -8)) (* left 256) (* right 256))
-            (setf (nl-canvas-native--state-where state) 'native)
+             (logior #xff000000 color) (* left 256) (* right 256))
             (nl-canvas-native--call 'paint params)
             t)))))))
+
+;;;; Coverage for other back ends
+
+(defvar nl-canvas-native--surface nil "(ADDRESS . BYTES) for coverage.")
+
+(defun nl-canvas-native--surface (bytes)
+  "Return the address of at least BYTES of memory for coverage."
+  (unless (and nl-canvas-native--surface
+               (>= (cdr nl-canvas-native--surface) bytes))
+    (when nl-canvas-native--surface
+      (nl-canvas-native--unmap (car nl-canvas-native--surface)
+                               (cdr nl-canvas-native--surface))
+      (setq nl-canvas-native--surface nil))
+    (let ((size (* 65536 (/ (+ bytes 65535) 65536))))
+      (setq nl-canvas-native--surface
+            (cons (nl-canvas-native--map size) size))))
+  (car nl-canvas-native--surface))
+
+(defun nl-canvas-native-coverage (polygons evenodd x y w h &optional top)
+  "Return the coverage of POLYGONS in the rectangle X Y W H, one byte a pixel.
+The polygons are vectors [X0 Y0 X1 Y1 ...].  TOP, Y by default, is the first
+row of the clip: the edges are followed from there, as nl-canvas does it.
+Return nil when machine code is not available or the numbers are too large."
+  (when (and (nl-canvas-native-available-p)
+             (>= x 0) (>= y 0) (> w 0) (> h 0) (<= (+ x w) 32767))
+    (let ((first y))
+      (when (and top (< top y))
+        (dolist (p polygons)
+          (let ((i 1) (n (length p)))
+            (while (< i n)
+              (when (< (aref p i) first)
+                (setq first (max 0 top (floor (max (aref p i) -1e9)))))
+              (setq i (+ i 2))))))
+      (let* ((skip (* w (- y first)))   ; pixels above the rectangle
+             (size (+ skip (* w h)))
+             (words (* 4 (/ (+ (* w h) 3) 4))))
+        (when (<= size 16777216)
+          (let* ((pix (nl-canvas-native--surface (+ (* 4 (+ skip words)) words)))
+                 (out (+ pix (* 4 (+ skip words))))
+                 (params (nl-canvas-native--params)))
+            (nl-canvas-native--fill-rect pix (+ skip words)
+                                         0 0 (+ skip words) 1 0)
+            ;; The alpha of an opaque shape on nothing is its coverage.
+            (when (nl-canvas-native--sweep
+                   (lambda () (- pix (* 4 (+ (* first w) x))))
+                   w x first (+ x w) (+ y h) polygons evenodd 0 255)
+              (nl-canvas-native--set params out (+ pix (* 4 skip)) (/ words 4))
+              (nl-canvas-native--call 'alpha params)
+              (ptr-read-bytes out (* w h)))))))))
 
 (defun nl-canvas-native--whole (v)
   "V as an integer when it is one, else nil."
@@ -692,7 +764,7 @@ It needs nl-ndarray 0.2.3 or later; older assemblers lack instructions."
                (nl-ndarray-packed-available-p)
                (condition-case nil
                    (progn (mapc #'nl-canvas-native--kernel
-                                '(paint copy fill opaque show))
+                                '(paint copy fill opaque show alpha))
                           t)
                  (error nil)))))
   nl-canvas-native--available)

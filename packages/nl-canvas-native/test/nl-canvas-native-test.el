@@ -200,6 +200,33 @@
         (should (equal lisp (nl-canvas-image--ready-string c background)))))
     (nl-canvas-native-release c)))
 
+(ert-deftest nl-canvas-native-coverage-is-the-raster ()
+  "Coverage of random shapes, against the rows of nl-canvas in Lisp."
+  (skip-unless (nl-canvas-native-available-p))
+  (let ((next (nl-canvas-native-test--random 5)) (used 0))
+    (dotimes (i 60)
+      (let* ((x (funcall next 40)) (y (funcall next 30))
+             (w (1+ (funcall next 70))) (h (1+ (funcall next 50)))
+             (coordinate (lambda (from size)
+                           (+ from (/ (funcall next (* 64 size)) 64.0))))
+             (polygon (vconcat (cl-loop repeat (+ 3 (funcall next 8))
+                                        collect (funcall coordinate x w)
+                                        collect (funcall coordinate y h))))
+             (evenodd (= 1 (% i 2)))
+             (lisp (make-string (* w h) 0)))
+        (nl-canvas--raster
+         (list polygon) evenodd (vector x y (+ x w) (+ y h)) (+ x w)
+         (lambda (row from to cover)
+           (while (< from to)
+             (aset lisp (+ (* (- row y) w) (- from x)) (aref cover from))
+             (setq from (1+ from)))))
+        (when (string-match-p "[^\0]" lisp) (setq used (1+ used)))
+        (should (equal lisp (nl-canvas-native-coverage
+                             (list polygon) evenodd x y w h)))))
+    (should (> used 50))
+    (should-not (nl-canvas-native-coverage '([0 0 9 0 9 9]) nil -1 0 9 9))
+    (should-not (nl-canvas-native-coverage '([0 0 9 0 9 9]) nil 0 0 0 9))))
+
 (ert-deftest nl-canvas-native-release ()
   (let ((c (nl-canvas-native-create 20 10 "#fff")))
     (skip-unless (nl-canvas-native-p c))

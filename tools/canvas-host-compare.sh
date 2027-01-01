@@ -6,6 +6,7 @@
 # NL_TAMPER=1 must fail; NL_LOOK=DIR keeps the pictures; arguments name the
 # programs to run.  NL_GPU=1 draws WebGL with nl-webgl-gpu: NL_GPU_LISP is the
 # lisp directory of nelisp-gpu, NL_GPU_SERVER its server program.
+# NL_NDARRAY, the source directory of nl-ndarray, adds nl-canvas-native.
 set -u
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P) || exit 1
 if ! command -v node >/dev/null 2>&1; then
