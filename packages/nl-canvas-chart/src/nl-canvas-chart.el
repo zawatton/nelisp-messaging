@@ -768,9 +768,22 @@ ANIMATE is the seconds of a change or nil, UPDATE the function of `show'."
            (min 1.0 (/ (- time start) (* 1000.0 animate)))
          1)))))
 
+(declare-function nl-canvas-native-create "nl-canvas-native")
+
+(defun nl-canvas-chart--new-canvas (width height)
+  "Return the fastest canvas there is for a window, WIDTH by HEIGHT."
+  (let ((gpu (and (fboundp 'nl-canvas-gpu-create)
+                  (funcall 'nl-canvas-gpu-create width height))))
+    (cond ((and gpu (nl-canvas--canvas-backend gpu)) gpu)
+          ;; An ordinary canvas where machine code can't be used.
+          ((require 'nl-canvas-native nil t)
+           (nl-canvas-native-create width height))
+          (t (or gpu (nl-canvas-create width height))))))
+
 (defun nl-canvas-chart-show (name chart &rest options)
   "Open CHART in a window buffer for NAME and return the buffer.
-OPTIONS are :canvas, else a new one, on the GPU when nl-canvas-gpu is loaded; :animate, the seconds of the
+OPTIONS are :canvas, else a new one, on the GPU when nl-canvas-gpu is loaded,
+in machine code when nl-canvas-native is installed; :animate, the seconds of the
 opening and of value changes, 0.5 by default, nil for none; and :update, a
 function (CHART TIME-MS) called before each frame which returns non-nil when
 it changed values."
@@ -778,11 +791,9 @@ it changed values."
            unless (memq key '(:canvas :animate :update))
            do (nl-canvas-chart--error key "unknown option"))
   (let ((canvas (or (plist-get options :canvas)
-                    (funcall (if (fboundp 'nl-canvas-gpu-create)
-                                 'nl-canvas-gpu-create
-                               #'nl-canvas-create)
-                             (nl-canvas-chart-width chart)
-                             (nl-canvas-chart-height chart))))
+                    (nl-canvas-chart--new-canvas
+                     (nl-canvas-chart-width chart)
+                     (nl-canvas-chart-height chart))))
         (animate (if (plist-member options :animate) (plist-get options :animate) 0.5))
         (update (plist-get options :update)))
     (unless (or (null animate) (and (numberp animate) (> animate 0)))

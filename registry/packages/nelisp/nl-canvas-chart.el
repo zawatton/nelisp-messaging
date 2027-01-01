@@ -4,10 +4,10 @@
 
 (nelix-package
  :name "nl-canvas-chart"
- :version "0.1.0"
+ :version "0.1.1"
  :class 'emacs-package
  :systems
- '((x86_64-linux :source (:type url :url "file://dist/nl-canvas-chart-0.1.0.tar.gz" :sha256 "sha256-857a2143bcd5c0834a635b56472bd378020c77fc403af1bfd257ca4e4b86d762") :dependencies ("nl-canvas" "nl-canvas-window") :install (:type build :build-system emacs-package :pname "nl-canvas-chart" :load-paths ("src") :extra-data-paths ("README.org") :features (nl-canvas-chart)))
-   (x86_64-windows :source (:type url :url "file://dist/nl-canvas-chart-0.1.0.tar.gz" :sha256 "sha256-857a2143bcd5c0834a635b56472bd378020c77fc403af1bfd257ca4e4b86d762") :dependencies ("nl-canvas" "nl-canvas-window") :install (:type build :build-system emacs-package :pname "nl-canvas-chart" :load-paths ("src") :extra-data-paths ("README.org") :features (nl-canvas-chart)))))
+ '((x86_64-linux :source (:type url :url "file://dist/nl-canvas-chart-0.1.1.tar.gz" :sha256 "sha256-af234964ac0544fa3f06bea505809178086fd5ff434357c42465a7e2a6a91561") :dependencies ("nl-canvas" "nl-canvas-window") :install (:type build :build-system emacs-package :pname "nl-canvas-chart" :load-paths ("src") :extra-data-paths ("README.org") :features (nl-canvas-chart)))
+   (x86_64-windows :source (:type url :url "file://dist/nl-canvas-chart-0.1.1.tar.gz" :sha256 "sha256-af234964ac0544fa3f06bea505809178086fd5ff434357c42465a7e2a6a91561") :dependencies ("nl-canvas" "nl-canvas-window") :install (:type build :build-system emacs-package :pname "nl-canvas-chart" :load-paths ("src") :extra-data-paths ("README.org") :features (nl-canvas-chart)))))
 
 ;;; nl-canvas-chart.el ends here
