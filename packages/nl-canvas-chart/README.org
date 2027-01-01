@@ -3,7 +3,9 @@
 Line and bar charts drawn on an =nl-canvas= canvas straight from Lisp, with
 axes, grid, labels, title and legend.  It needs =nl-canvas= and
 =nl-canvas-window=; no JavaScript.  A canvas made by =nl-canvas-gpu-create=
-works the same way.
+or =nl-canvas-native-create= works the same way.  Without =:canvas=,
+=nl-canvas-chart-show= takes the GPU when nl-canvas-gpu is loaded and has one, else machine
+code when nl-canvas-native is installed, else Lisp; the picture of the last two is the same.
 
 * Use
 

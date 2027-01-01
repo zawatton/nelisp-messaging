@@ -293,4 +293,34 @@
         (should (equal partial (nl-canvas-gpu-pixels other)))))
     (should (nl-canvas-gpu-p canvas))))
 
+(declare-function nl-canvas-native-available-p "nl-canvas-native")
+(declare-function nl-canvas-native-p "nl-canvas-native")
+(declare-function nl-canvas-native-release "nl-canvas-native")
+
+(ert-deftest nl-canvas-chart-test-new-canvas ()
+  "A window gets the fastest canvas, and the same picture."
+  (let* ((make (lambda () (nl-canvas-chart-create
+                           :width 160 :height 120 :labels '("a" "b" "c")
+                           :series '((:name "x" :values (1 5 2))
+                                     (:name "y" :type bar :values (3 2 4))))))
+         (new (cl-letf (((symbol-function 'nl-canvas-gpu-create) nil))
+                (nl-canvas-chart--new-canvas 160 120)))
+         (old (nl-canvas-create 160 120)))
+    (should (= (nl-canvas-width new) 160))
+    (should (= (nl-canvas-height new) 120))
+    (when (featurep 'nl-canvas-native)
+      (should (eq (nl-canvas-native-p new) (nl-canvas-native-available-p))))
+    (nl-canvas-chart-draw (funcall make) new)
+    (nl-canvas-chart-draw (funcall make) old)
+    (should (equal (nl-canvas--peek new) (nl-canvas--peek old)))
+    (when (featurep 'nl-canvas-native) (nl-canvas-native-release new))
+    ;; A GPU package without a GPU gives an ordinary canvas: not taken.
+    (cl-letf (((symbol-function 'nl-canvas-gpu-create) #'nl-canvas-create))
+      (let ((canvas (nl-canvas-chart--new-canvas 20 10)))
+        (should (= (nl-canvas-width canvas) 20))
+        (when (featurep 'nl-canvas-native)
+          (should (eq (nl-canvas-native-p canvas)
+                      (nl-canvas-native-available-p)))
+          (nl-canvas-native-release canvas))))))
+
 ;;; nl-canvas-chart-test.el ends here
