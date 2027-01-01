@@ -43,6 +43,9 @@ strings in nemacs, where this is the default."
 (defun nl-canvas-view--data-type (picture)
   "The image data type for PICTURE, `vector' or `string'."
   (cond ((not (nl-canvas--ready-p picture)) nl-canvas-view-data-type)
+        ((and (not (eq nl-canvas-view-ready-data-type 'vector))
+              (nl-canvas--over-p picture))
+         'string)
         ((not (eq nl-canvas-view-ready-data-type 'opaque)) nl-canvas-view-ready-data-type)
         ((eq t (nth 2 (nl-canvas--canvas-frame picture))) 'string)
         (t 'vector)))
@@ -107,8 +110,9 @@ user is never lowered.  Emacs may use about this much more memory meanwhile."
 
 (defun nl-canvas-view--delay (period elapsed)
   "Seconds to wait after a tick that took ELAPSED, for ticks every PERIOD.
-The wait is never zero, so late frames are dropped and input gets its turn."
-  (max (- period elapsed) (* 0.25 elapsed) 0.008))
+The wait is never zero, so late frames are dropped and input gets its turn:
+events are read before the next timer runs."
+  (max (- period elapsed) 0.008))
 
 (defun nl-canvas-view--window-p (buffer)
   "Return non-nil when some window shows BUFFER."

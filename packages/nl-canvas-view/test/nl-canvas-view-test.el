@@ -50,7 +50,7 @@ requestAnimationFrame(f);
 
 (ert-deftest nl-canvas-view-delay ()
   (should (< (abs (- (nl-canvas-view--delay 0.1 0.04) 0.06)) 1e-9))
-  (should (= (nl-canvas-view--delay 0.1 0.5) 0.125))
+  (should (= (nl-canvas-view--delay 0.1 0.5) 0.008))
   (should (= (nl-canvas-view--delay 0.033 0.031) 0.008)))
 
 (ert-deftest nl-canvas-view-one-frame-a-tick ()
