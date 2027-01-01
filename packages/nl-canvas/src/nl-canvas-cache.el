@@ -40,13 +40,17 @@ No child is started in batch unless the value is `always'.")
 (defvar nl-canvas-cache-program nil
   "The Lisp the child runs, or nil: the running one.")
 
+(defvar nl-canvas-cache-after 2.0
+  "Seconds of drawing after which a window compiles the loops itself.
+Only when the cache has nothing by then, which is so at the first use.")
+
 (defvar nl-canvas-cache--spawn t "Nil to start no child, for tests.")
 
 (defconst nl-canvas-cache--libraries
   '("nl-canvas-common" "nl-canvas" "nl-canvas-path" "nl-canvas-font" "nl-canvas-png"
     "nl-canvas-data" "nl-canvas-style" "nl-canvas-composite" "nl-canvas-effects"
     "nl-canvas-image" "nl-canvas-gpu" "nl-canvas-text" "nl-canvas-window"
-    "nelisp-gpu-server")
+    "nl-canvas-chart" "nelisp-gpu-server")
   "The libraries whose functions are compiled, when they are loaded.")
 
 (defvar nl-canvas-cache--tried nil

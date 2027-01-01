@@ -746,6 +746,28 @@
                   (nl-canvas-to-png c)))))
     (should (equal (let ((nl-canvas--clips nil)) (funcall draw))
                    (funcall draw)))))
+(ert-deftest nl-canvas-create-like-uses-the-same-back-end ()
+  (let* ((released nil)
+         (canvas (nl-canvas-create 4 4 "red"))
+         (plain (nl-canvas-create-like canvas 6 2)))
+    (should (= (nl-canvas-width plain) 6))
+    (should (= (nl-canvas-height plain) 2))
+    (should (equal (nl-canvas-get-pixel plain 0 0) '(0 0 0 0)))
+    (nl-canvas-fill-rect plain 0 0 1 1)
+    (should (equal (nl-canvas-get-pixel plain 0 0) '(0 0 0 255)))
+    (setf (nl-canvas--canvas-backend canvas)
+          (nl-canvas--backend-make
+           :layer (lambda (of width height)
+                    (should (eq of canvas))
+                    (nl-canvas-create width height "blue"))
+           :release (lambda (c) (setq released c))))
+    (let ((like (nl-canvas-create-like canvas 3 3)))
+      (should (= (nl-canvas-width like) 3))
+      (should (equal (nl-canvas-get-pixel like 0 0) '(0 0 255 255)))
+      (setf (nl-canvas--canvas-backend like) (nl-canvas--canvas-backend canvas))
+      (nl-canvas--release-like like)
+      (should (eq released like)))))
+
 
 ;;; nl-canvas-test.el ends here
 

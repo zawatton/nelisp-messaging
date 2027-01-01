@@ -167,5 +167,7 @@ writes the file, unless =nl-canvas-cache-background= is nil; none is started in 
 compiled functions are left alone.
 
 * Other drawing back ends
+=(nl-canvas-create-like CANVAS WIDTH HEIGHT)= returns a transparent canvas drawn by the same back end as CANVAS, for
+layers which are copied into it with =nl-canvas-draw-image=.
 The canvas slot =backend= (=nl-canvas--backend= in =nl-canvas-common.el=) replaces the
 lowest level of drawing for one canvas; [[file:../nl-canvas-gpu/README.org][nl-canvas-gpu]] uses it.  It is internal.

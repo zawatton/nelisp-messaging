@@ -86,6 +86,7 @@ for wheel BUTTON is the vertical delta.  CLOSE () is called once at the end."
   last                                  ; clock of the previous running tick
   paused stopped
   (frames 0)
+  drawn                                 ; seconds of work, nil when not counted
   releases                              ; (KEY CODE MODIFIERS DEADLINE)
   click)                                ; (CLOCK X Y) of the last left click
 
@@ -231,9 +232,20 @@ At most one animation frame runs; a long gap is not made up."
                  (nl-canvas-window--schedule state 0.25))
         (let ((start (float-time)))
           (nl-canvas-window--step state start)
+          (nl-canvas-window--count state (- (float-time) start))
           (nl-canvas-window--schedule
            state (nl-canvas-window--delay (/ 1.0 nl-canvas-window-fps)
                                         (- (float-time) start))))))))
+
+(defun nl-canvas-window--count (state seconds)
+  "Add SECONDS of work to STATE and compile the loops when it is enough."
+  (let ((sum (nl-canvas-window--state-drawn state)))
+    (when sum
+      (setq sum (+ sum seconds))
+      (setf (nl-canvas-window--state-drawn state)
+            (and (< sum nl-canvas-cache-after) sum))
+      (when (and (>= sum nl-canvas-cache-after) (nl-canvas-cache--functions))
+        (unless (nl-canvas-cache-load) (nl-canvas-cache-now))))))
 
 (defun nl-canvas-window--end (state)
   "Forget STATE and tell its client, once."
@@ -500,6 +512,8 @@ LABEL starts the messages; LOG is the log buffer, else one is made on demand."
                                              :buffer (current-buffer) :log log)))
     (setq nl-canvas-window--state state)
     (nl-canvas-cache-start)
+    (when nl-canvas-cache-directory
+      (setf (nl-canvas-window--state-drawn state) 0.0))
     (nl-canvas-window--render state)
     (push state nl-canvas-window--states)
     ;; A still picture needs no timer; keys need one for their release.

@@ -75,7 +75,7 @@
     (should (member "nl-canvas" (cdr (assoc "nl-canvas-window" table))))
     (should (member "nl-canvas-window" (cdr (assoc "nl-canvas-view" table))))
     (should-not (nl-canvas-window-test--reached
-                 table '("nl-canvas-window" "nl-canvas" "nl-canvas-gpu")
+                 table '("nl-canvas-window" "nl-canvas" "nl-canvas-gpu" "nl-canvas-chart")
                  '("nl-js" "nl-canvas-host" "nl-webgl")))))
 
 (ert-deftest nl-canvas-window-dependency-check-can-fail ()
