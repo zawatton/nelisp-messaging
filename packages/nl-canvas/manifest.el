@@ -1,1 +1,1 @@
-(:name "nl-canvas" :version "0.5.7" :requires ())
+(:name "nl-canvas" :version "0.5.8" :requires ())
