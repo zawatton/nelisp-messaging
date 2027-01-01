@@ -35,6 +35,12 @@ key has not repeated for a short time (=nl-canvas-window-key-release=).
 =:mouse= gets =(TYPE X Y BUTTON MODIFIERS COUNT)= in canvas coordinates,
 TYPE =move=, =down=, =up= or =wheel= (BUTTON is then the vertical delta).
 
+* Compiled drawing code
+
+Opening a canvas loads the compiled drawing code from the cache of
+=nl-canvas-cache= (=nl-canvas=), or starts a child process which writes it for
+the next time.  =NL_CANVAS_CACHE= names the directory; =0= uses none.
+
 * Keys
 
 | =C-c C-p= | pause or continue |

@@ -13,6 +13,7 @@
 
 (require 'cl-lib)
 (require 'nl-canvas)
+(require 'nl-canvas-cache)
 (require 'nl-canvas-image)
 
 (defgroup nl-canvas-window nil
@@ -498,6 +499,7 @@ LABEL starts the messages; LOG is the log buffer, else one is made on demand."
   (let ((state (nl-canvas-window--state-make :client client :label label
                                              :buffer (current-buffer) :log log)))
     (setq nl-canvas-window--state state)
+    (nl-canvas-cache-start)
     (nl-canvas-window--render state)
     (push state nl-canvas-window--states)
     ;; A still picture needs no timer; keys need one for their release.

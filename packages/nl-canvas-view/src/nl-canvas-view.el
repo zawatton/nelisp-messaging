@@ -134,8 +134,10 @@ ERROR-CELL is a cons whose car the page's error callback sets."
           nl-canvas-view-frame-time-limit)
     (when (car failed)
       (message "nl-canvas-view: the page reported errors (C-c C-l)"))
-    (let ((state (nl-canvas-window--attach
-                  (nl-canvas-view--client host failed) "nl-canvas-view" log)))
+    ;; The host has seen to the compiled code, or :compile says to leave it.
+    (let ((state (let ((nl-canvas-cache-directory nil))
+                   (nl-canvas-window--attach
+                    (nl-canvas-view--client host failed) "nl-canvas-view" log))))
       (unless (nl-canvas-window--state-image state)
         (let ((inhibit-read-only t))
           (erase-buffer)
