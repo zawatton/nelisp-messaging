@@ -1,7 +1,9 @@
 #+TITLE: nl-canvas-view
 
 Run an HTML page with a JavaScript canvas program live in an Emacs buffer.
-The page runs in =nl-canvas-host=; its first canvas is shown as an image.
+The page runs in =nl-canvas-host=; its first canvas is shown as an image by
+[[file:../nl-canvas-window/README.org][nl-canvas-window]], whose settings apply here.  Their former names
+(=nl-canvas-view-fps= and so on) still work.
 
 * Use
 
@@ -23,14 +25,14 @@ In a running nemacs, add the =src= directories of the required packages to
 
 Emacs with =canvas= images (Emacs 32, nemacs) updates one image in place.
 Older Emacs replaces a PNG image for every frame, which costs much more
-for large canvases.  =nl-canvas-view-scale= enlarges the picture; mouse
+for large canvases.  =nl-canvas-window-scale= enlarges the picture; mouse
 coordinates stay canvas coordinates.
 
 * Keys and mouse
 
 Ordinary keys, arrows, Enter, Tab, Backspace and Escape go to the page.
 Emacs has no key release events: =keyup= is sent when a key has not
-repeated for a short time (=nl-canvas-view-key-release=), so a held key
+repeated for a short time (=nl-canvas-window-key-release=), so a held key
 is released late, and two keys held together are not tracked reliably.
 Mouse buttons, movement, dragging, double click and wheel go to the page.
 
@@ -44,10 +46,10 @@ Mouse buttons, movement, dragging, double click and wheel go to the page.
 * Timing
 
 One timer per buffer runs while the buffer is shown, at
-=nl-canvas-view-fps= (30) ticks a second.  A tick runs due timers and at
-most one animation frame; slow frames are not made up, and there is always
-a pause for input.  A page that moves by a fixed step per animation frame
-therefore runs at half the speed it has in a 60 Hz browser.  Page time
+=nl-canvas-window-fps= (60) ticks a second.  A tick runs due timers and at
+most one animation frame; slow frames are not made up, and events are read
+between two ticks.  A page that moves by a fixed step per animation frame
+is slower than in a browser when its frames take longer.  Page time
 advances by at most 100 ms per tick and stops while paused or hidden.
 
 An error in a timer or animation frame stops the animation once; the
@@ -56,8 +58,8 @@ entry into the page.
 
 * WebGL
 
-=getContext("webgl")= uses =nl-webgl= when it is on =load-path= (it also
-needs =nl-glsl=).  The context is that of
+=getContext("webgl")= uses =nl-webgl-js= when it is on =load-path= (it also
+needs =nl-webgl= and =nl-glsl=).  The context is that of
 [[file:../nl-canvas-host/README.org][nl-canvas-host]], which draws on the GPU
 with =nl-canvas-host-gpu= and nl-webgl-gpu, else in Lisp and slowly.
 

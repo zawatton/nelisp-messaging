@@ -1,0 +1,47 @@
+#+TITLE: nl-canvas-chart
+
+Line and bar charts drawn on an =nl-canvas= canvas straight from Lisp, with
+axes, grid, labels, title and legend.  It needs =nl-canvas= and
+=nl-canvas-window=; no JavaScript.  A canvas made by =nl-canvas-gpu-create=
+works the same way.
+
+* Use
+
+#+begin_src emacs-lisp
+(require 'nl-canvas-chart)
+(let ((chart (nl-canvas-chart-create
+              :title "月間売上" :y-title "万円" :labels '("1月" "2月" "3月")
+              :series '((:name "東京" :type bar :values (120 135 150))
+                        (:name "大阪" :values (90 nil 110))))))
+  (nl-canvas-chart-show "sales" chart)
+  (nl-canvas-chart-write-png chart "sales.png"))
+#+end_src
+
+- =(nl-canvas-chart-create &rest OPTIONS)= :: =:type= =line= or =bar= (series may override it); =:width= =:height=
+  (640 by 400); =:labels=; =:series=, plists =(:name :values :color :type)=, nil in =:values= being a gap; =:title=
+  =:x-title= =:y-title=; =:y-min= =:y-max= (computed by default, bars include 0); =:y-ticks=, the wanted number;
+  =:y-format=, a format string or a function; =:legend= =t=, nil or =auto= (two series or more); =:grid= (on);
+  =:points=; =:smooth= (monotone, no overshoot); =:theme= =light=, =dark= or a plist of =:background :title :text
+  :muted :grid :axis :series= over light; =:font-size=.  A bad option signals =nl-canvas-chart-error= naming it.
+- =(nl-canvas-chart-draw CHART CANVAS &optional PROGRESS)= :: returns nil when nothing changed, =t= when all did,
+  else =(X Y WIDTH HEIGHT)=.  PROGRESS 0..1 draws the opening animation.
+- =(nl-canvas-chart-set-values CHART SERIES VALUES)= :: SERIES is an index or a name.
+- =(nl-canvas-chart-add-point CHART LABEL VALUES &optional KEEP)= :: one value per series; keeps the last KEEP.
+- =(nl-canvas-chart-show NAME CHART &rest OPTIONS)= :: =:canvas=, =:animate= seconds (0.5; nil for none) and
+  =:update=, =(CHART TIME-MS)= returning non-nil when it changed values.
+- =(nl-canvas-chart-write-png CHART FILE)=.
+
+Change values with =set-values= and =add-point=; setting other slots of a chart already drawn is not noticed.
+Draw on the canvas of a chart only through these functions.
+
+* Speed
+The fixed parts are drawn once into a second canvas of the same back end (=nl-canvas-create-like=) and again only
+when the size, labels, scale, theme or names change.  A frame copies the plot area from it and draws the marks:
+one path and one stroke for each line, one path and one fill for the bars of a series.  Nothing is drawn when
+nothing changed.
+
+* Colours
+The default series colours are a fixed order checked for colour vision deficiencies.  Some light ones are below
+3:1 against white, so keep the legend, or give the numbers elsewhere.  A ninth series needs its own =:color=.
+
+Licence: GPL-3.0-or-later.

@@ -111,6 +111,9 @@ number, in any tier.
 The same rules as for the engine apply to the files: private directory and
 file, no links, atomic rename; a file whose hash does not fit is ignored.
 =nl-js-program-cache-limit= (64 MB) removes the oldest program files.
+In GNU Emacs, where scripts are byte-compiled when they are loaded, the cache
+serves those of =nl-js-program-cache-min-size= characters or more that are too
+large for that.
 =nl-js-program-cache= nil (or =$NL_JS_PROGRAM_CACHE=0=) switches it off.
 Tiering per function is only designed: =docs/tiers.md=.
 

@@ -1,0 +1,49 @@
+#+title: nl-webgl-js
+
+The JavaScript side of [[file:../nl-webgl/README.org][nl-webgl]]: =WebGLRenderingContext= and 2D canvases for scripts run by nl-js.
+nl-canvas-host uses it for pages; drawing from Lisp needs only nl-webgl.
+
+* Checks
+- =NL_TEST_PACKAGES=nl-webgl-js tools/test.sh=.
+
+* JavaScript
+
+#+begin_src elisp
+(require 'nl-webgl-js)
+(setq realm (nl-js-make-realm) canvas (nl-webgl-js-canvas realm "canvas" 300 150))
+(nl-webgl-js-document canvas)          ; document.getElementById gives the canvas
+(nl-js-run realm "var gl = canvas.getContext('webgl'); /* ... */")
+(nl-webgl-pixels (nl-webgl-js-context canvas))
+#+end_src
+
+Extensions, each off until =getExtension= asks for it: =ANGLE_instanced_arrays=,
+=OES_element_index_uint=, =OES_standard_derivatives=, =OES_texture_float=, =OES_texture_float_linear=,
+=OES_vertex_array_object= and =WEBGL_depth_texture= (see /Float textures/ in nl-webgl).
+The drawing buffer keeps the size the canvas has at the first =getContext=.
+
+* Images and 2D canvases
+
+=(nl-webgl-js-install REALM :read FN ...)= gives a realm the browser objects of =nl-js-dom= with WebGL and 2D
+canvases.  =FN= is called with the address of an image and returns its bytes; base64 =data:= URLs are decoded
+without it, and nothing is read from files or the network otherwise.  PNG is decoded by =nl-canvas=, the
+other formats by =nl-image=, both up to 4096x4096.  =Image=, =ImageData=, canvas elements and objects with
+=width=, =height= and =data= are texture sources of =texImage2D= and =texSubImage2D=, with
+=UNPACK_FLIP_Y_WEBGL= and =UNPACK_PREMULTIPLY_ALPHA_WEBGL=.  A 2D canvas is read back through premultiplied
+alpha, as in Chrome.  The EXIF orientation of a JPEG is not applied, and =UNPACK_COLORSPACE_CONVERSION_WEBGL=
+has no effect.
+
+The 2D context has paths, rectangles, fill and stroke styles, gradients, transforms, =drawImage= and image
+data.  It has no text, patterns, shadows or compositing modes.
+
+The programs of =nl-webgl/test/apps= (26, in the manner of tutorials) run unchanged in Chromium and in nl-js;
+=tools/webgl-compare.sh= compares their pictures, 64x64.  Channels may differ by 3; =grid-lines.js= by 8,
+=instances-by-loop.js= in 2 pixels, =canvas2d-texture.js= in 76 pixels on edges inside its 2D canvas,
+=shadow-map.js= antialiased in 2.  Each program also runs antialiased.
+
+* Public libraries
+
+The programs of =nl-webgl/test/lib-apps= use gl-matrix 3.4.3 and TWGL 5.5.4 (both MIT), which
+=nl-webgl/test/fetch-libs.sh= downloads by version and SHA-256; they are not kept here.  They run unchanged and give
+Chromium's pictures, but for one antialiased pixel in two of them.  Run with
+=NL_LIBS=DIRECTORY tools/webgl-compare.sh=.  regl does not run: it builds its draw functions with the
+=Function= constructor, which nl-js does not have.

@@ -1,10 +1,10 @@
-;;; nl-canvas-host-webgl.el --- getContext('webgl') through nl-webgl  -*- lexical-binding: t; -*-
+;;; nl-canvas-host-webgl.el --- getContext('webgl') through nl-webgl-js  -*- lexical-binding: t; -*-
 
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
 ;;; Commentary:
 
-;; nl-webgl is optional: it is loaded at the first getContext of WebGL, and
+;; nl-webgl-js is optional: it is loaded at the first getContext of WebGL, and
 ;; without it that returns null.  The drawing buffer of a canvas is apart from
 ;; its picture: the picture is what was last shown, at the end of a frame,
 ;; while scripts read the buffer itself.
@@ -93,7 +93,7 @@ Libraries look for it before they ask any canvas for a context."
 
 (defun nl-canvas-host-webgl-context (host node attributes)
   "A WebGL context of the canvas NODE of HOST with ATTRIBUTES, or nil.
-Return nil when nl-webgl cannot be loaded or the canvas is too large."
+Return nil when nl-webgl-js cannot be loaded or the canvas is too large."
   (if (not (require 'nl-webgl-js nil t))
       (progn (nl-canvas-host--warn-once host "WebGL") nil)
     (when (<= (* (nl-canvas-host-node-width node) (nl-canvas-host-node-height node))

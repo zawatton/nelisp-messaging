@@ -619,7 +619,8 @@ for (var i = 0; i < 6; i++) console.log(a.getImageData(50, 50, 1, 1).data[0]);
   "Small and often read canvases are on the CPU, and the report says so."
   (dolist (dir (list (getenv "NL_GPU_LISP")))
     (when dir (add-to-list 'load-path dir)))
-  (unless (require 'nl-canvas-gpu nil t) (ert-skip "no nelisp-gpu"))
+  (unless (condition-case nil (require 'nl-canvas-gpu nil t) (file-missing nil))
+    (ert-skip "no nelisp-gpu"))
   (when (getenv "NL_GPU_SERVER")
     (setq nelisp-gpu-server-bin (getenv "NL_GPU_SERVER")))
   (unless (nl-canvas-gpu-available-p) (ert-skip "no usable GPU"))
@@ -709,7 +710,9 @@ requestAnimationFrame(frame);
   (cl-letf (((symbol-function 'nl-canvas-image--canvas-p) (lambda () t))
             ((symbol-function 'create-image)
              (lambda (data type _data-p &rest props)
-               (append (list 'image :type type :data data) props))))
+               (append (list 'image :type type :data data) props)))
+            ;; A runtime which has canvas images refuses the made-up ones.
+            ((symbol-function 'canvas-refresh) #'ignore))
     (dolist (attributes '("{}" "{alpha: false}" "{premultipliedAlpha: false}"
                           "{preserveDrawingBuffer: true}"))
       (let* ((direct (+ nl-canvas-image-direct nl-canvas-image-composed))

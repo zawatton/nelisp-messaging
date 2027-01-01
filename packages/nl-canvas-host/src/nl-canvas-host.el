@@ -223,7 +223,7 @@ URL names the file of the src attribute and is nil for an inline script."
       (let* ((url (nl-canvas-host-res-resolve src nil))
              (bytes (and url (nl-canvas-host-res-read (nl-canvas-host-root host) url))))
         (if bytes
-            (cons (decode-coding-string bytes 'utf-8) url)
+            (cons (decode-coding-string bytes 'utf-8-unix) url)
           (nl-canvas-host--report host (format "Script not loaded: %.80s" src))
           nil)))))
 
@@ -387,7 +387,7 @@ Signal `nl-canvas-host-error' when it cannot be read."
                (let ((bytes (nl-canvas-host-res-read (nl-canvas-host-root host) url)))
                  (unless bytes
                    (nl-canvas-host--type-error "Module not found: %.80s" url))
-                 (decode-coding-string bytes 'utf-8)))))
+                 (decode-coding-string bytes 'utf-8-unix)))))
       (nl-canvas-host--init host)
       (if (eq type 'js)
           (progn

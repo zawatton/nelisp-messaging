@@ -1,0 +1,58 @@
+#+TITLE: nl-canvas-window
+
+Show and animate an =nl-canvas= picture in an Emacs or nemacs buffer.  It
+needs only =nl-canvas=; no JavaScript package.  A canvas made by
+=nl-canvas-gpu-create= works the same way.
+
+* Use
+
+#+begin_src emacs-lisp
+(require 'nl-canvas-window)
+(let ((canvas (nl-canvas-create 320 240))
+      (x 0))
+  (nl-canvas-window-animate
+   "box" canvas
+   (lambda (c _time-ms)
+     (setq x (% (1+ x) 300))
+     (nl-canvas-clear c)
+     (nl-canvas-fill-rect c x 100 20 20 "#c00")
+     t)))
+#+end_src
+
+- =(nl-canvas-window-animate NAME CANVAS DRAW &rest OPTIONS)= calls
+  =(DRAW CANVAS TIME-MS)= for every frame.  DRAW returns nil when nothing
+  changed, =t= when all did, else =(X Y WIDTH HEIGHT)=.  OPTIONS are
+  =:key=, =:mouse= and =:close= functions.
+- =(nl-canvas-window-show NAME CANVAS)= shows a still picture; no timer runs.
+- =(nl-canvas-window-refresh BUFFER)= shows the canvas again after drawing
+  outside a frame.
+- =(nl-canvas-window-open NAME CLIENT)= shows other content, described by a
+  =nl-canvas-window-client= (=advance=, =picture=, =key=, =mouse=, =close=).
+
+=:key= gets =(TYPE KEY CODE MODIFIERS)= with the key values of the DOM and
+TYPE =down= or =up=.  Emacs has no key release events: =up= is sent when a
+key has not repeated for a short time (=nl-canvas-window-key-release=).
+=:mouse= gets =(TYPE X Y BUTTON MODIFIERS COUNT)= in canvas coordinates,
+TYPE =move=, =down=, =up= or =wheel= (BUTTON is then the vertical delta).
+
+* Compiled drawing code
+
+Opening a canvas loads the compiled drawing code from the cache of
+=nl-canvas-cache= (=nl-canvas=), or starts a child process which writes it for
+the next time.  =NL_CANVAS_CACHE= names the directory; =0= uses none.
+
+* Keys
+
+| =C-c C-p= | pause or continue |
+| =C-c C-l= | log               |
+| =C-c C-q= | close the window  |
+
+* Timing and display
+
+One timer per buffer runs while the buffer is shown, at
+=nl-canvas-window-fps= (60) ticks a second, at most one frame a tick.  Time
+advances by at most 100 ms per tick and stops while paused or hidden.  An
+error in a frame stops the animation once; the message is in the log.
+=nl-canvas-window-scale= enlarges the picture.  Emacs with =canvas= images
+(Emacs 32, nemacs) updates one image in place; older Emacs replaces a PNG
+image for every frame.

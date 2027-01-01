@@ -159,6 +159,15 @@ writes side by side pictures.
 
 Licence: GPL-3.0-or-later.
 
+* Compiled drawing code
+=(nl-canvas-cache-start &optional LIBRARIES)= (feature =nl-canvas-cache=) keeps the drawing functions of the
+loaded libraries byte compiled in a private directory: =nl-canvas-cache-directory= (=$NL_CANVAS_CACHE=, else
+=XDG_CACHE_HOME/nl-canvas=, else =~/.cache/nl-canvas=; nil or =NL_CANVAS_CACHE=0= for none).  A child process
+writes the file, unless =nl-canvas-cache-background= is nil; none is started in batch.  Advised and already
+compiled functions are left alone.
+
 * Other drawing back ends
+=(nl-canvas-create-like CANVAS WIDTH HEIGHT)= returns a transparent canvas drawn by the same back end as CANVAS, for
+layers which are copied into it with =nl-canvas-draw-image=.
 The canvas slot =backend= (=nl-canvas--backend= in =nl-canvas-common.el=) replaces the
 lowest level of drawing for one canvas; [[file:../nl-canvas-gpu/README.org][nl-canvas-gpu]] uses it.  It is internal.

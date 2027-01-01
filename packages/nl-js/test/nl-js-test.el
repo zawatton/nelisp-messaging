@@ -157,6 +157,10 @@ console.log(innerWidth, document.getElementById('c') === c, c.getContext('2d'))"
                 (progn (byte-compile-file source)
                        (rename-file (concat source "c") other)
                        (delete-file source))
+              ;; NeLisp wants the head of such a file, too.
+              (with-temp-file source
+                (insert ";ELC\^_\0\0\0\n;;; Compiled\n"
+                        ";;; in Emacs version 31.1\n\n(setq nl-js-test--loaded t)\n"))
               (rename-file source other)))
           (should-not (funcall try))
           (rename-file other file)
@@ -310,6 +314,25 @@ console.log(JSON.stringify(out))")
                  (length nl-js-test--tier-programs)))
       (dolist (p nl-js-test--tier-programs)
         (should (equal (nl-js-test--output (car p)) (cadr p)))))))
+
+(ert-deftest nl-js-program-cache-large-script ()
+  "Where scripts are compiled when loaded, a large one is taken from the child."
+  (nl-js-test--with-program-cache dir
+    (let ((nl-js-byte-compile t)
+          (nl-js-program-cache-min-size 10)
+          (source "var s = 0; for (var i = 0; i < 9; i++) s += i; s * 2"))
+      (cl-letf (((symbol-function 'nl-js--compile)
+                 ;; As when a script is too large for one piece of byte code.
+                 (lambda (tree &optional module)
+                   (eval (nl-js--evaluable (nl-js--compile-program (nl-js--early tree) module))
+                         t))))
+        (should (equal (nl-js-run (nl-js-make-realm) source) 72)))
+      (should (nl-js-test--programs dir "job"))
+      (nl-js-background-main dir (nl-js-cache-runtime))
+      (should (nl-js-test--programs dir))
+      (cl-letf (((symbol-function 'nl-js--compile)
+                 (lambda (&rest _) (error "not from the cache"))))
+        (should (equal (nl-js-run (nl-js-make-realm) source) 72))))))
 
 (ert-deftest nl-js-program-cache-trust ()
   "A changed, truncated, open or linked file is not used."

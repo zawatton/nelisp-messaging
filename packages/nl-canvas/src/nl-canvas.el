@@ -89,6 +89,36 @@
                         (if background (nl-canvas-parse-color background) 0))
    :state (nl-canvas--state-make)))
 
+(defun nl-canvas-create-like (canvas width height)
+  "Return a transparent WIDTH by HEIGHT canvas drawn the same way as CANVAS.
+When CANVAS has a drawing back end, such as the GPU, the new one uses it too,
+so that `nl-canvas-draw-image' between the two stays there."
+  (nl-canvas--check-size width height)
+  (let* ((b (nl-canvas--canvas-backend canvas))
+         (new (if b
+                  (funcall (nl-canvas--backend-layer b) canvas width height)
+                (nl-canvas-create width height))))
+    (setf (nl-canvas--canvas-state new) (nl-canvas--state-make))
+    new))
+
+(defun nl-canvas--copy-from (canvas source)
+  "Make all pixels of CANVAS those of SOURCE and return t, when that is cheap.
+It is for two canvases of one size without a back end; else return nil."
+  (when (and (null (nl-canvas--canvas-backend canvas))
+             (null (nl-canvas--canvas-backend source))
+             (= (nl-canvas--canvas-width canvas) (nl-canvas--canvas-width source))
+             (= (nl-canvas--canvas-height canvas) (nl-canvas--canvas-height source)))
+    (let ((pixels (copy-sequence (nl-canvas--peek source))))
+      (setf (nl-canvas--canvas-frame canvas) nil
+            (nl-canvas--canvas-store canvas) pixels))
+    t))
+
+(defun nl-canvas--release-like (canvas)
+  "Free what the back end holds for CANVAS, made by `nl-canvas-create-like'.
+CANVAS must not be used afterwards."
+  (let ((b (nl-canvas--canvas-backend canvas)))
+    (when b (funcall (nl-canvas--backend-release b) canvas))))
+
 (defun nl-canvas-p (object)
   "Return non-nil when OBJECT is a canvas."
   (nl-canvas--canvas-p object))

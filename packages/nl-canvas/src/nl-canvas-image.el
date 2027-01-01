@@ -207,8 +207,14 @@ Return nil, having done nothing, when CANVAS holds no frame."
 (defun nl-canvas-image--ready-string (canvas background)
   "The image data string of CANVAS over BACKGROUND, from ready bytes, or nil.
 Neither the pixel vector of CANVAS nor its back end's is made."
-  (let ((ready (and nl-canvas-image-use-bytes (nl-canvas--ready-bytes canvas))))
-    (when ready
+  (let* ((over (and nl-canvas-image-use-bytes
+                    (nl-canvas--over-bytes canvas background)))
+         (ready (and (not over) nl-canvas-image-use-bytes
+                     (nl-canvas--ready-bytes canvas))))
+    (if (not ready)
+        (when over
+          (setq nl-canvas-image-composed (1+ nl-canvas-image-composed))
+          over)
       (let ((bytes (car ready)))
         (if (or (eq (nth 2 ready) t)
                 (and (null (nth 2 ready)) (nl-canvas-image--opaque-p bytes)))

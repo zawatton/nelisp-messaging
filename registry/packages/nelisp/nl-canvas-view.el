@@ -4,10 +4,10 @@
 
 (nelix-package
  :name "nl-canvas-view"
- :version "0.3.2"
+ :version "0.4.2"
  :class 'emacs-package
  :systems
- '((x86_64-linux :source (:type url :url "file://dist/nl-canvas-view-0.3.2.tar.gz" :sha256 "sha256-cb8c2b07cfe7f1ee77f2a667faefda256d495aa6b5406366723056c35118b145") :dependencies ("nl-js" "nl-canvas" "nl-image" "nl-canvas-host") :install (:type build :build-system emacs-package :pname "nl-canvas-view" :load-paths ("src") :extra-data-paths ("README.org") :features (nl-canvas-view)))
-   (x86_64-windows :source (:type url :url "file://dist/nl-canvas-view-0.3.2.tar.gz" :sha256 "sha256-cb8c2b07cfe7f1ee77f2a667faefda256d495aa6b5406366723056c35118b145") :dependencies ("nl-js" "nl-canvas" "nl-image" "nl-canvas-host") :install (:type build :build-system emacs-package :pname "nl-canvas-view" :load-paths ("src") :extra-data-paths ("README.org") :features (nl-canvas-view)))))
+ '((x86_64-linux :source (:type url :url "file://dist/nl-canvas-view-0.4.2.tar.gz" :sha256 "sha256-db49b0b78a95773031f240ec110d82b6e39ccc4c115a5d6f642f5968ba0865f7") :dependencies ("nl-js" "nl-canvas" "nl-image" "nl-canvas-host" "nl-canvas-window") :install (:type build :build-system emacs-package :pname "nl-canvas-view" :load-paths ("src") :extra-data-paths ("README.org") :features (nl-canvas-view)))
+   (x86_64-windows :source (:type url :url "file://dist/nl-canvas-view-0.4.2.tar.gz" :sha256 "sha256-db49b0b78a95773031f240ec110d82b6e39ccc4c115a5d6f642f5968ba0865f7") :dependencies ("nl-js" "nl-canvas" "nl-image" "nl-canvas-host" "nl-canvas-window") :install (:type build :build-system emacs-package :pname "nl-canvas-view" :load-paths ("src") :extra-data-paths ("README.org") :features (nl-canvas-view)))))
 
 ;;; nl-canvas-view.el ends here

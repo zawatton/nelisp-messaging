@@ -481,6 +481,25 @@ substantial cost when none of its rows can be reused."
                                            (aref S (+ base (* (- r left) step)))))))))
                     (store (aref P q)
                            (bitcast-f (/ (+ sum (>> size 1)) size)))))))
+   ;; The picture S over the opaque colour BG, rounded as `nl-canvas-image' does.
+   (cons 'cv-show
+         (let ((channel (lambda (name shift)
+                          `((declare ,name :uint
+                                     (+ (+ (* (% (>> c ,shift) 256) a)
+                                           (* (% (>> bg ,shift) 256) (- 255 a)))
+                                        128))
+                            (set ,name (>> (+ ,name (>> ,name 8)) 8))))))
+           (list :buffers '(S P) :push '(n bg) :local-size 64
+                 :body `((declare i :uint (gid-x))
+                         (when (< i n)
+                           (declare c :uint (bitcast-u (aref S i)))
+                           (declare a :uint (>> c 24))
+                           ,@(funcall channel 'r 16)
+                           ,@(funcall channel 'g 8)
+                           ,@(funcall channel 'b 0)
+                           (store (aref P i)
+                                  (bitcast-f (bor (bor (<< 255 24) (<< r 16))
+                                                  (bor (<< g 8) b)))))))))
    (cons 'cv-unplanes
          '(:buffers (P D) :push (n) :local-size 256
            :body ((declare i :uint (gid-x))
@@ -515,6 +534,8 @@ substantial cost when none of its rows can be reused."
 (cl-defstruct (nl-canvas-gpu--state (:constructor nl-canvas-gpu--state-make)
                                     (:copier nil))
   canvas handle where (tick 0)
+  ;; A buffer for the picture over a background, made when first wanted.
+  shown
   ;; How often the picture was wanted on the CPU.
   (reads 0))
 
@@ -717,8 +738,16 @@ substantial cost when none of its rows can be reused."
 (defun nl-canvas-gpu--size (canvas)
   (* (nl-canvas--canvas-width canvas) (nl-canvas--canvas-height canvas)))
 
+(defun nl-canvas-gpu--state-bytes (state)
+  "The GPU memory which STATE holds."
+  (* (if (nl-canvas-gpu--state-shown state) 8 4)
+     (nl-canvas-gpu--size (nl-canvas-gpu--state-canvas state))))
+
 (defun nl-canvas-gpu--drop (state)
   "Take STATE off the GPU without reading it."
+  (when (nl-canvas-gpu--state-shown state)
+    (nl-canvas-gpu--temp (nl-canvas-gpu--state-shown state))
+    (setf (nl-canvas-gpu--state-shown state) nil))
   (when (nl-canvas-gpu--state-handle state)
     (nl-canvas-gpu--temp (nl-canvas-gpu--state-handle state))
     (setf (nl-canvas-gpu--state-handle state) nil))
@@ -728,8 +757,7 @@ substantial cost when none of its rows can be reused."
   "Remove the least recently used buffers until BYTES more fit; spare KEEP."
   (let ((used (+ bytes
                  (cl-loop for s in nl-canvas-gpu--states
-                          sum (* 4 (nl-canvas-gpu--size
-                                    (nl-canvas-gpu--state-canvas s))))
+                          sum (nl-canvas-gpu--state-bytes s))
                  (cl-loop for e in nl-canvas-gpu--sources
                           sum (* 4 (length (car e)))))))
     (while (and (> used nl-canvas-gpu-memory-limit)
@@ -750,11 +778,10 @@ substantial cost when none of its rows can be reused."
                     (setq nl-canvas-gpu--sources (delq source nl-canvas-gpu--sources)
                           used (- used (* 4 (length (car source))))))
                    (state
+                    (setq used (- used (nl-canvas-gpu--state-bytes state)))
                     (nl-canvas-gpu--sync (nl-canvas-gpu--state-canvas state) nil)
                     (nl-canvas-gpu--drop state)
-                    (setf (nl-canvas-gpu--state-where state) 'cpu)
-                    (setq used (- used (* 4 (nl-canvas-gpu--size
-                                             (nl-canvas-gpu--state-canvas state))))))))))))
+                    (setf (nl-canvas-gpu--state-where state) 'cpu))))))))
 
 (defun nl-canvas-gpu--handle (canvas &rest keep)
   "Return the buffer of CANVAS, current, and mark the GPU as ahead.
@@ -1299,6 +1326,7 @@ progression, so modular uint32 arithmetic on the device is exact."
          :release #'nl-canvas-gpu--release
          :image-data #'nl-canvas-gpu--image-data
          :bytes #'nl-canvas-gpu--ready-bytes
+         :over #'nl-canvas-gpu--over-bytes
          :data state)))
 
 ;;;; Public functions
@@ -1442,6 +1470,28 @@ BYTES are as `nl-canvas-gpu-pixels' returns them; the server says OPAQUE."
             (nelisp-gpu-server-read-frame
              (nl-canvas-gpu--state-handle state) 0 (nl-canvas-gpu--size canvas)
              (nl-canvas--canvas-width canvas)))))))
+
+(defun nl-canvas-gpu--over-bytes (canvas background)
+  "The picture of CANVAS over BACKGROUND, #xRRGGBB, as opaque B G R A bytes.
+Return nil when the picture is not on the GPU."
+  (let ((state (nl-canvas-gpu--state canvas)))
+    (when (and state (not (eq (nl-canvas-gpu--state-where state) 'cpu)))
+      (let ((size (nl-canvas-gpu--size canvas)))
+        (unless (nl-canvas-gpu--state-shown state)
+          (nl-canvas-gpu--room (* 4 size) (list state))
+          (setf (nl-canvas-gpu--state-shown state)
+                (nl-canvas-gpu--guard (nelisp-gpu-server-alloc size))))
+        (nl-canvas-gpu--queue 'cv-show
+                              (list (nl-canvas-gpu--state-handle state)
+                                    (nl-canvas-gpu--state-shown state))
+                              (list size background) size)
+        ;; Showing is no drawing.
+        (setq nl-canvas-gpu--draws (1- nl-canvas-gpu--draws))
+        (nl-canvas-gpu-flush)
+        (car (nl-canvas-gpu--guard
+              (nelisp-gpu-server-read-frame
+               (nl-canvas-gpu--state-shown state) 0 size
+               (nl-canvas--canvas-width canvas))))))))
 
 (defun nl-canvas-gpu-pixels (canvas)
   "Return the pixels of CANVAS as a unibyte string of unmultiplied ARGB32.

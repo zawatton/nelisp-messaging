@@ -68,6 +68,7 @@
   release       ; (canvas): a layer is no longer used
   image-data    ; (canvas sx sy width height)
   bytes         ; (canvas): (BYTES . OPAQUE), straight ARGB32 it has ready, or nil
+  over          ; (canvas background): opaque bytes over #xRRGGBB, or nil
   data)
 
 ;;;; Frames
@@ -133,6 +134,18 @@ The result is (BYTES PREMULTIPLIED OPAQUE), as in the `frame' slot."
              (get (and b (nl-canvas--backend-bytes b)))
              (ready (and get (funcall get canvas))))
         (and ready (list (car ready) nil (if (cdr ready) t 'no))))))
+
+(defun nl-canvas--over-p (canvas)
+  "Non-nil when the back end of CANVAS puts it over a background itself."
+  (let ((b (nl-canvas--canvas-backend canvas)))
+    (and b (not (nl-canvas--canvas-frame canvas))
+         (nl-canvas--backend-over b) t)))
+
+(defun nl-canvas--over-bytes (canvas background)
+  "CANVAS over BACKGROUND, #xRRGGBB, as bytes from its back end, or nil."
+  (and (nl-canvas--over-p canvas)
+       (funcall (nl-canvas--backend-over (nl-canvas--canvas-backend canvas))
+                canvas background)))
 
 (defsubst nl-canvas--pixels (canvas)
   "Return the pixel vector of CANVAS, current and about to be changed."

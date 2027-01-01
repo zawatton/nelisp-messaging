@@ -242,7 +242,7 @@ function compare(a, b, edge) {
     `(${q(name)} ${q(file)} (${p.times.join(' ')}) (${p.events.map(e =>
       `(${e[0]} ${e[1]} ${e.slice(2).map(x => typeof x === 'string' ? q(x) : x).join(' ')})`).join(' ')}))`).join('\n') + ')';
   fs.writeFileSync(path.join(tmp, 'plan.eld'), lisp);
-  const src = ['nl-js', 'nl-jsregexp', 'nl-canvas', 'nl-image', 'nl-glsl', 'nl-webgl', 'nl-canvas-host'].flatMap(n => ['-L', path.join(root, 'packages', n, 'src')]);
+  const src = ['nl-js', 'nl-jsregexp', 'nl-canvas', 'nl-image', 'nl-glsl', 'nl-webgl', 'nl-webgl-js', 'nl-canvas-host'].flatMap(n => ['-L', path.join(root, 'packages', n, 'src')]);
   const nelisp = impl === 'nelisp';
   const extra = nelisp && process.env.NELISP_COMPAT ? ['-L', process.env.NELISP_COMPAT] : [];
   if (process.env.NL_GPU === '1') {
