@@ -21,6 +21,19 @@
 (require 'nl-canvas-window)
 (require 'nl-webgl)
 (require 'nl-webgl-canvas)
+;; Optional: computes the vertices of a mesh at once (NeLisp, x86-64, AVX2).
+(require 'nl-ndarray-packed nil t)
+
+(defvar nl-ndarray-packed-force-lisp)
+(declare-function nl-ndarray-packed-available-p "nl-ndarray-packed")
+(declare-function nl-ndarray-packed-compile "nl-ndarray-packed")
+(declare-function nl-ndarray-packed-make "nl-ndarray-packed")
+(declare-function nl-ndarray-packed-from-vector "nl-ndarray-packed")
+(declare-function nl-ndarray-packed-copy-to-vector "nl-ndarray-packed")
+(declare-function nl-ndarray-packed-mul "nl-ndarray-packed")
+(declare-function nl-ndarray-packed-div "nl-ndarray-packed")
+(declare-function nl-ndarray-packed-free "nl-ndarray-packed")
+(declare-function nl-webgl--view "nl-webgl-buffer")
 
 (declare-function nl-webgl-gpu-attach "nl-webgl-gpu")
 (declare-function nl-webgl-gpu-end-frame "nl-webgl-gpu")
@@ -419,6 +432,7 @@ has one colour per grid point, X running fastest.  It is smooth unless
   gl canvas
   programs              ; (LIT . LINES), each (PROGRAM . LOCATIONS)
   buffers               ; mesh -> GL buffer
+  packed                ; mesh -> packed arrays of the vertex stage
   (dirty t)
   (version 0)           ; pictures drawn
   (reported 0))         ; the version `nl-canvas-3d-draw' returned last
@@ -482,7 +496,8 @@ direction (X Y Z) towards the light, and :camera a plist of :eye :target
                  :light (nl-canvas-3d--normalize light)
                  :eye [0.0 0.0 5.0] :target [0.0 0.0 0.0] :up [0.0 1.0 0.0]
                  :fov 45.0 :near 0.1 :far 100.0
-                 :buffers (make-hash-table :test 'eq)))
+                 :buffers (make-hash-table :test 'eq)
+                 :packed (make-hash-table :test 'eq)))
     (nl-canvas-3d--camera scene (plist-get options :camera))
     scene))
 
@@ -544,7 +559,8 @@ number or (X Y Z)."
                  (not (cl-some (lambda (o) (eq (nl-canvas-3d-object-mesh o) mesh))
                                (nl-canvas-3d-scene-objects scene))))
         (nl-webgl-delete-buffer (nl-canvas-3d-scene-gl scene) buffer)
-        (remhash mesh (nl-canvas-3d-scene-buffers scene))))))
+        (remhash mesh (nl-canvas-3d-scene-buffers scene))
+        (nl-canvas-3d--packed-drop scene mesh)))))
 
 ;;;; Drawing
 
@@ -616,6 +632,183 @@ void main() { v_color = a_color; gl_Position = u_mvp * vec4(a_pos, 1.0); }"
                             nl-webgl-STATIC_DRAW)
       (puthash mesh buffer (nl-canvas-3d-scene-buffers scene)))))
 
+;;;;; The packed vertex stage
+
+;; The same arithmetic, in the same order, as the code generated from
+;; `nl-canvas-3d--lit-shaders', for all vertices of a mesh at once.  Uniform
+;; values are parameters, so that a moving object compiles no new code.
+
+;; Below this number of corners the present path is as fast (measured).
+(defconst nl-canvas-3d--packed-threshold 24)
+
+(cl-defstruct (nl-canvas-3d--packed (:constructor nl-canvas-3d--packed-make)
+                                    (:copier nil))
+  columns               ; X Y Z R G B NX NY NZ
+  normals               ; 3 work arrays
+  points                ; 3 work arrays
+  length dot toward light
+  out                   ; X Y Z W R G B
+  vectors)              ; OUT as Lisp vectors
+
+(defvar nl-canvas-3d--kernels nil
+  "The fused functions: [ROW ROW0 LENGTH DOT TOWARD LIGHT TWO-SIDED-LIGHT].")
+
+(defun nl-canvas-3d--kernels ()
+  (or nl-canvas-3d--kernels
+      (setq nl-canvas-3d--kernels
+            (vector
+             ;; A matrix row times (x y z 1).
+             (nl-ndarray-packed-compile
+              '(x y z a b c d) '(+ (+ (+ (* a x) (* b y)) (* c z)) (* d 1.0)))
+             ;; A matrix row times (x y z 0).
+             (nl-ndarray-packed-compile
+              '(x y z a b c d) '(+ (+ (+ (* a x) (* b y)) (* c z)) (* d 0.0)))
+             (nl-ndarray-packed-compile
+              '(x y z) '(sqrt (+ (+ (* x x) (* y y)) (* z z))))
+             (nl-ndarray-packed-compile
+              '(x y z a b c) '(+ (+ (* x a) (* y b)) (* z c)))
+             ;; dot(n, eye - p)
+             (nl-ndarray-packed-compile
+              '(x y z p q r a b c)
+              '(+ (+ (* x (- a p)) (* y (- b q))) (* z (- c r))))
+             ;; (max dot 0.0) keeps -0.0 and NaN as the shader's clamp does.
+             (nl-ndarray-packed-compile
+              '(dot ambient rest) '(+ ambient (* rest (max dot 0.0))))
+             ;; The factor is -1 where TOWARD < 0, else 1: negating the dot
+             ;; product is negating the normal.  A NaN TOWARD (a non-finite
+             ;; position or eye, which is not drawn anyway) gives NaN.
+             (nl-ndarray-packed-compile
+              '(dot toward ambient rest)
+              '(+ ambient
+                  (* rest
+                     (max (* dot (+ 1.0 (* 2.0 (max -1.0 (* (* (min 0.0 toward) 1e300)
+                                                          1e300)))))
+                          0.0))))))))
+
+(defun nl-canvas-3d--packed-usable-p (count)
+  (and (>= count nl-canvas-3d--packed-threshold)
+       (featurep 'nl-ndarray-packed)
+       (not nl-ndarray-packed-force-lisp)
+       (nl-ndarray-packed-available-p)))
+
+(defun nl-canvas-3d--packed-arrays (work)
+  (delq nil (append (nl-canvas-3d--packed-columns work)
+                    (nl-canvas-3d--packed-normals work)
+                    (nl-canvas-3d--packed-points work)
+                    (list (nl-canvas-3d--packed-length work)
+                          (nl-canvas-3d--packed-dot work)
+                          (nl-canvas-3d--packed-toward work)
+                          (nl-canvas-3d--packed-light work))
+                    (nl-canvas-3d--packed-out work)
+                    nil)))
+
+(defun nl-canvas-3d--packed-drop (scene mesh)
+  "Free the packed arrays of MESH in SCENE."
+  (let ((work (gethash mesh (nl-canvas-3d-scene-packed scene))))
+    (when work
+      (remhash mesh (nl-canvas-3d-scene-packed scene))
+      (mapc #'nl-ndarray-packed-free (nl-canvas-3d--packed-arrays work)))))
+
+(defun nl-canvas-3d--packed-work (scene mesh buffer)
+  "The packed arrays of MESH, whose GL buffer is BUFFER, made once."
+  (or (gethash mesh (nl-canvas-3d-scene-packed scene))
+      ;; The values as the buffer holds them: rounded to 32 bit floats.
+      (let* ((data (nl-webgl--view buffer nl-webgl-FLOAT))
+             (n (nl-canvas-3d-mesh-data-count mesh))
+             (column (make-vector n 0.0))
+             (work (nl-canvas-3d--packed-make
+                    :columns (make-list 9 nil) :normals (make-list 3 nil)
+                    :points (make-list 3 nil) :out (make-list 7 nil)))
+             (done nil))
+        (unwind-protect
+            (let ((new (lambda () (nl-ndarray-packed-make n)))
+                  (cell (nl-canvas-3d--packed-columns work)))
+              (dotimes (k 9)
+                (dotimes (i n) (aset column i (aref data (+ (* i 9) k))))
+                (setcar cell (nl-ndarray-packed-from-vector column))
+                (setq cell (cdr cell)))
+              (dolist (list (list (nl-canvas-3d--packed-normals work)
+                                  (nl-canvas-3d--packed-points work)
+                                  (nl-canvas-3d--packed-out work)))
+                (while list
+                  (setcar list (funcall new))
+                  (setq list (cdr list))))
+              (setf (nl-canvas-3d--packed-length work) (funcall new)
+                    (nl-canvas-3d--packed-dot work) (funcall new)
+                    (nl-canvas-3d--packed-toward work) (funcall new)
+                    (nl-canvas-3d--packed-light work) (funcall new)
+                    (nl-canvas-3d--packed-vectors work)
+                    (mapcar (lambda (_) (make-vector n 0.0))
+                            (nl-canvas-3d--packed-out work)))
+              (setq done t))
+          (unless done
+            (mapc #'nl-ndarray-packed-free (nl-canvas-3d--packed-arrays work))))
+        (puthash mesh work (nl-canvas-3d-scene-packed scene)))))
+
+(defun nl-canvas-3d--packed-stage (scene mesh buffer mvp model normal two)
+  "Compute the lit vertices of MESH and return the function of a vertex number.
+MVP, MODEL and NORMAL are the matrices set as uniforms; TWO is non-nil for
+a mesh lit from the side which is seen."
+  (let* ((work (nl-canvas-3d--packed-work scene mesh buffer))
+         (k (nl-canvas-3d--kernels))
+         (columns (nl-canvas-3d--packed-columns work))
+         (x (nth 0 columns)) (y (nth 1 columns)) (z (nth 2 columns))
+         (nx (nth 6 columns)) (ny (nth 7 columns)) (nz (nth 8 columns))
+         (out (nl-canvas-3d--packed-out work))
+         (n0 (nth 0 (nl-canvas-3d--packed-normals work)))
+         (n1 (nth 1 (nl-canvas-3d--packed-normals work)))
+         (n2 (nth 2 (nl-canvas-3d--packed-normals work)))
+         (len (nl-canvas-3d--packed-length work))
+         (dot (nl-canvas-3d--packed-dot work))
+         (light (nl-canvas-3d--packed-light work))
+         (eye (nl-canvas-3d-scene-eye scene))
+         (lamp (nl-canvas-3d-scene-light scene))
+         (ambient (float (nl-canvas-3d-scene-ambient scene)))
+         (rest (- 1.0 ambient)))
+    (dotimes (r 4)
+      (funcall (aref k 0) x y z (aref mvp r) (aref mvp (+ r 4)) (aref mvp (+ r 8))
+               (aref mvp (+ r 12)) (nth r out)))
+    (dotimes (r 3)
+      (funcall (aref k 1) nx ny nz (aref normal r) (aref normal (+ r 4))
+               (aref normal (+ r 8)) (aref normal (+ r 12))
+               (nth r (nl-canvas-3d--packed-normals work))))
+    (funcall (aref k 2) n0 n1 n2 len)
+    (nl-ndarray-packed-div n0 len n0)
+    (nl-ndarray-packed-div n1 len n1)
+    (nl-ndarray-packed-div n2 len n2)
+    (funcall (aref k 3) n0 n1 n2 (aref lamp 0) (aref lamp 1) (aref lamp 2) dot)
+    (if (not two)
+        (funcall (aref k 5) dot ambient rest light)
+      (let ((points (nl-canvas-3d--packed-points work))
+            (toward (nl-canvas-3d--packed-toward work)))
+        (dotimes (r 3)
+          (funcall (aref k 0) x y z (aref model r) (aref model (+ r 4))
+                   (aref model (+ r 8)) (aref model (+ r 12)) (nth r points)))
+        (funcall (aref k 4) n0 n1 n2 (nth 0 points) (nth 1 points) (nth 2 points)
+                 (aref eye 0) (aref eye 1) (aref eye 2) toward)
+        (funcall (aref k 6) dot toward ambient rest light)))
+    (dotimes (c 3)
+      (nl-ndarray-packed-mul (nth (+ 3 c) columns) light (nth (+ 4 c) out)))
+    (let ((packed out)
+          (vectors (nl-canvas-3d--packed-vectors work)))
+      (while packed
+        (nl-ndarray-packed-copy-to-vector (car packed) (car vectors))
+        (setq packed (cdr packed) vectors (cdr vectors))))
+    (let* ((v (nl-canvas-3d--packed-vectors work))
+           (vx (nth 0 v)) (vy (nth 1 v)) (vz (nth 2 v)) (vw (nth 3 v))
+           (vr (nth 4 v)) (vg (nth 5 v)) (vb (nth 6 v)))
+      (lambda (i)
+        ;; Slot 4, gl_PointSize, stays 0.0 as the shader leaves it.
+        (let ((vertex (make-vector 8 0.0)))
+          (aset vertex 0 (aref vx i))
+          (aset vertex 1 (aref vy i))
+          (aset vertex 2 (aref vz i))
+          (aset vertex 3 (aref vw i))
+          (aset vertex 5 (aref vr i))
+          (aset vertex 6 (aref vg i))
+          (aset vertex 7 (aref vb i))
+          vertex)))))
+
 (defun nl-canvas-3d--draw-object (scene gl view object)
   "Draw OBJECT of SCENE with the matrix VIEW of projection times view."
   (let* ((mesh (nl-canvas-3d-object-mesh object))
@@ -625,10 +818,10 @@ void main() { v_color = a_color; gl_Position = u_mvp * vec4(a_pos, 1.0); }"
          (at (lambda (name) (cdr (assoc name (cdr program)))))
          (model (nl-canvas-3d--model (nl-canvas-3d-object-position object)
                                      (nl-canvas-3d-object-rotation object)
-                                     (nl-canvas-3d-object-scale object))))
+                                     (nl-canvas-3d-object-scale object)))
+         (mvp (nl-canvas-3d--mul view (car model))))
     (nl-webgl-use-program gl (car program))
-    (nl-webgl-uniform-matrix4fv gl (funcall at "u_mvp") nil
-                                (nl-canvas-3d--mul view (car model)))
+    (nl-webgl-uniform-matrix4fv gl (funcall at "u_mvp") nil mvp)
     (unless lines
       (let ((eye (nl-canvas-3d-scene-eye scene))
             (light (nl-canvas-3d-scene-light scene)))
@@ -645,8 +838,19 @@ void main() { v_color = a_color; gl_Position = u_mvp * vec4(a_pos, 1.0); }"
           (nl-webgl-disable-vertex-attrib-array gl i)
         (nl-webgl-enable-vertex-attrib-array gl i)
         (nl-webgl-vertex-attrib-pointer gl i 3 nl-webgl-FLOAT nil 36 (* 12 i))))
-    (nl-webgl-draw-arrays gl (if lines nl-webgl-LINES nl-webgl-TRIANGLES)
-                          0 (nl-canvas-3d-mesh-data-count mesh))))
+    (let* ((count (nl-canvas-3d-mesh-data-count mesh))
+           (nl-webgl-vertex-stage-function
+            (and (not lines)
+                 (nl-canvas-3d--packed-usable-p count)
+                 ;; Only a draw on the CPU calls this.
+                 (lambda (drawn first n)
+                   (and (eq drawn (car program)) (= first 0) (= n count)
+                        (nl-canvas-3d--packed-stage
+                         scene mesh (gethash mesh (nl-canvas-3d-scene-buffers scene))
+                         mvp (car model) (cdr model)
+                         (nl-canvas-3d-mesh-data-two-sided mesh)))))))
+      (nl-webgl-draw-arrays gl (if lines nl-webgl-LINES nl-webgl-TRIANGLES)
+                            0 count))))
 
 (defun nl-canvas-3d--render (scene)
   "Draw SCENE into its canvas if it changed, and return the canvas."
@@ -696,6 +900,11 @@ The same canvas is returned every time."
       (maphash (lambda (_ buffer) (nl-webgl-delete-buffer gl buffer))
                (nl-canvas-3d-scene-buffers scene))
       (clrhash (nl-canvas-3d-scene-buffers scene))
+      (dolist (mesh (let (meshes)
+                      (maphash (lambda (mesh _) (push mesh meshes))
+                               (nl-canvas-3d-scene-packed scene))
+                      meshes))
+        (nl-canvas-3d--packed-drop scene mesh))
       (nl-webgl-delete-program gl (car (car (nl-canvas-3d-scene-programs scene))))
       (nl-webgl-delete-program gl (car (cdr (nl-canvas-3d-scene-programs scene))))
       (setf (nl-canvas-3d-scene-programs scene) nil

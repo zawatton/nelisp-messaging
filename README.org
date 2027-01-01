@@ -15,7 +15,7 @@ Added: [[file:packages/nl-webgl-gpu/README.org][nl-webgl-gpu]] (nl-webgl on the 
 Added: [[file:packages/nl-jsregexp/README.org][nl-jsregexp]] (JavaScript's regular expressions),
 [[file:packages/nl-glsl/README.org][nl-glsl]] (shaders of WebGL), [[file:packages/nl-webgl/README.org][nl-webgl]] (WebGL 1 drawn by the CPU),
 [[file:packages/nl-webgl-js/README.org][nl-webgl-js]] (WebGL for scripts),
-[[file:packages/nl-canvas-3d/README.org][nl-canvas-3d]] (3D scenes drawn from Lisp),
+[[file:packages/nl-canvas-3d/README.org][nl-canvas-3d]] (3D scenes drawn from Lisp; faster without a GPU when [[https://github.com/zawatton/nl-ndarray][nl-ndarray]] is installed),
 [[file:packages/nl-canvas-host/README.org][nl-canvas-host]] (runs HTML and JavaScript canvas pages),
 [[file:packages/nl-canvas-view/README.org][nl-canvas-view]] (shows such a page in a window, with keys and mouse),
 [[file:packages/nl-canvas-window/README.org][nl-canvas-window]] (shows and animates a canvas in a window, without JavaScript),

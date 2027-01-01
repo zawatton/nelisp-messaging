@@ -449,6 +449,16 @@ Points and lines keep the whole of BOUNDS."
          (t (nl-webgl--run-cpu gl program target mode indices first count max-index
                                instances)))))))
 
+(defvar nl-webgl-vertex-stage-function nil
+  "Nil, or a function supplying a precomputed vertex stage to CPU draws.
+It is called once for each draw call (and instance) with PROGRAM, FIRST and
+COUNT: the vertex numbers of the draw are FIRST to FIRST + COUNT - 1 (for an
+indexed draw FIRST is 0 and COUNT one more than the largest index).  It
+returns nil, and the vertex shader runs as usual, or a function of a vertex
+number that returns the output vector of that vertex: slots 0 to 3 are
+gl_Position, slot 4 is gl_PointSize and the varyings follow.  The caller owns
+the exactness of those values; the attributes have been checked already.")
+
 (defun nl-webgl--run-cpu (gl program target mode indices first count max-index instances)
   "Draw INSTANCES (nil: not instanced) of PROGRAM into TARGET."
   ;; The attributes of the last instance are the furthest read.
@@ -474,15 +484,23 @@ Points and lines keep the whole of BOUNDS."
                      (uniforms (nl-webgl--program-values program))
                      (size (+ 5 (nl-webgl--program-nvaryings program)))
                      (cache (and indices (make-vector (1+ max-index) nil)))
-                     (get (lambda (i)
-                            (if indices
-                                (let ((index (aref indices (+ first i))))
-                                  (or (aref cache index)
-                                      (aset cache index
-                                            (nl-webgl--vertex vertex uniforms plan input index
-                                                              size env))))
-                              (nl-webgl--vertex vertex uniforms plan input (+ first i)
-                                                size env)))))
+                     (stage (and nl-webgl-vertex-stage-function
+                                 (funcall nl-webgl-vertex-stage-function program
+                                          (if indices 0 first)
+                                          (if indices (1+ max-index) count))))
+                     (get (if stage
+                              (lambda (i)
+                                (funcall stage (if indices (aref indices (+ first i))
+                                                 (+ first i))))
+                            (lambda (i)
+                              (if indices
+                                  (let ((index (aref indices (+ first i))))
+                                    (or (aref cache index)
+                                        (aset cache index
+                                              (nl-webgl--vertex vertex uniforms plan input index
+                                                                size env))))
+                                (nl-webgl--vertex vertex uniforms plan input (+ first i)
+                                                  size env))))))
                 (let ((nl-webgl--planes (and (nl-webgl--multisample-p gl)
                                              (if (nl-webgl--context-es3 gl)
                                                  (nl-webgl2--sample-planes gl)

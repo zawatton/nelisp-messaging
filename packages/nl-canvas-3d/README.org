@@ -37,5 +37,13 @@ Vertex data goes to GL buffers once per scene; a frame sets uniforms and draws. 
 meshes and one for lines, both ordinary GLSL, with the lighting per vertex.  Depth test is on and back faces are
 kept.  Lines are one pixel wide, pictures are opaque and not antialiased.  There are no textures or shadows.
 
+* Faster vertices on the CPU
+When =nl-ndarray-packed= (package =nl-ndarray=, not a requirement) is on the load path and usable (NeLisp on
+x86-64 Linux with AVX2), a lit mesh of 24 corners or more has its vertices computed all at once with packed
+arrays; the values are bit for bit those of the vertex shader.  Lines, and everything else, go the usual way.
+=nl-ndarray-packed-force-lisp= turns it off.  The arrays are not garbage collected: =nl-canvas-3d-release=
+(or killing the buffer) frees them, and =-remove= frees those of a mesh no object uses any more.  A scene which
+is never released keeps its memory.
+
 * Checks
 =NL_TEST_PACKAGES=nl-canvas-3d tools/test.sh=.  The GPU comparison needs =NELISP_GPU_LISP=.
