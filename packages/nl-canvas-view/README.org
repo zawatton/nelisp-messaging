@@ -44,10 +44,10 @@ Mouse buttons, movement, dragging, double click and wheel go to the page.
 * Timing
 
 One timer per buffer runs while the buffer is shown, at
-=nl-canvas-view-fps= (30) ticks a second.  A tick runs due timers and at
-most one animation frame; slow frames are not made up, and there is always
-a pause for input.  A page that moves by a fixed step per animation frame
-therefore runs at half the speed it has in a 60 Hz browser.  Page time
+=nl-canvas-view-fps= (60) ticks a second.  A tick runs due timers and at
+most one animation frame; slow frames are not made up, and events are read
+between two ticks.  A page that moves by a fixed step per animation frame
+is slower than in a browser when its frames take longer.  Page time
 advances by at most 100 ms per tick and stops while paused or hidden.
 
 An error in a timer or animation frame stops the animation once; the

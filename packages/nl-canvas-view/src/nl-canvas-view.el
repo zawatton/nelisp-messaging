@@ -18,7 +18,7 @@
   "Canvas pages in a buffer."
   :group 'multimedia)
 
-(defcustom nl-canvas-view-fps 30
+(defcustom nl-canvas-view-fps 60
   "Wanted frames per second."
   :type 'number)
 
@@ -112,7 +112,7 @@ user is never lowered.  Emacs may use about this much more memory meanwhile."
   "Seconds to wait after a tick that took ELAPSED, for ticks every PERIOD.
 The wait is never zero, so late frames are dropped and input gets its turn:
 events are read before the next timer runs."
-  (max (- period elapsed) 0.008))
+  (max (- period elapsed) 0.001))
 
 (defun nl-canvas-view--window-p (buffer)
   "Return non-nil when some window shows BUFFER."
