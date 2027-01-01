@@ -445,5 +445,27 @@
         (should (equal (nl3t-rgb (nl-canvas-3d-draw scene) 20 20) '(0 0 0)))))
     (should (equal calls '((0 36))))))
 
+(ert-deftest nl-canvas-3d-test-compiled-from-second-picture ()
+  "The pixel loops are compiled at the second picture, with the same pixels."
+  (skip-unless (and (fboundp 'byte-compile) (not (fboundp 'nl-webgl-gpu-attach))))
+  (let* ((nl-webgl--compile-spans nil)
+         (make (lambda () (let ((scene (nl-canvas-3d-create 40 30)))
+                            (cons scene (nl-canvas-3d-add scene (nl-canvas-3d-box 1 1 1))))))
+         (turn (lambda (pair angle)
+                 (nl-canvas-3d-move (cdr pair) :rotation (list 0 0 angle))
+                 (copy-sequence (nl-canvas-image-data-data
+                                 (nl-canvas-get-image-data (nl-canvas-3d-draw (car pair)) 0 0 40 30)))))
+         (a (funcall make)) (b (funcall make)) first second)
+    (setq first (funcall turn a 10))
+    (should-not nl-webgl--compile-spans)
+    (setq second (funcall turn a 50))
+    (should nl-webgl--compile-spans)
+    (should (cl-every (lambda (entry) (compiled-function-p (cdr entry)))
+                      (nl-webgl--context-spans (nl-canvas-3d-scene-gl (car a)))))
+    (should-not (equal first second))
+    (setq nl-webgl--compile-spans nil)
+    (should (equal second (funcall turn b 50)))
+    (should-not nl-webgl--compile-spans)))
+
 (provide 'nl-canvas-3d-test)
 ;;; nl-canvas-3d-test.el ends here

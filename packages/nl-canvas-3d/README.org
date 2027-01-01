@@ -2,6 +2,7 @@
 
 3D scenes drawn directly from Lisp, for NeLisp and GNU Emacs, over the engine of [[file:../nl-webgl/README.org][nl-webgl]].
 No JavaScript.  The CPU draws; the GPU does when =nl-webgl-gpu= has been loaded before the first picture.
+From the second picture of a scene on, the CPU loops are byte compiled; that picture takes a little longer once.
 
 * Use
 #+begin_src elisp
