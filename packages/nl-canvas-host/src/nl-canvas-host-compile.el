@@ -4,7 +4,7 @@
 
 ;;; Commentary:
 
-;; The drawing loops of nl-canvas and nl-canvas-gpu are kept compiled in the
+;; The functions of nl-canvas, nl-canvas-gpu and this package are kept compiled in the
 ;; private cache of nl-js (`nl-js-cache-directory', subdirectory "canvas").
 ;; A child process of the running Lisp writes the file, as nl-js does for its
 ;; engine.  Without a cache, nothing is compiled in the foreground until the
@@ -29,8 +29,11 @@
 (defconst nl-canvas-host-compile--files
   '("nl-canvas-common" "nl-canvas" "nl-canvas-path" "nl-canvas-font" "nl-canvas-png"
     "nl-canvas-data" "nl-canvas-style" "nl-canvas-composite" "nl-canvas-effects"
-    "nl-canvas-image" "nl-canvas-gpu")
-  "The libraries whose loops are compiled, when they are loaded.")
+    "nl-canvas-image" "nl-canvas-gpu" "nl-canvas-text" "nl-canvas-host-css"
+    "nl-canvas-host-dom" "nl-canvas-host-gpu2d" "nl-canvas-host-js"
+    "nl-canvas-host-objects" "nl-canvas-host-2d" "nl-canvas-host"
+    "nelisp-gpu-server")
+  "The libraries whose functions are compiled, when they are loaded.")
 
 (defvar nl-canvas-host-compile--tried nil
   "The libraries for which the cache was looked at.")
@@ -48,6 +51,17 @@
    (lambda (f) (and (fboundp f) (not (compiled-function-p (symbol-function f)))))
    (append nl-canvas--hot-functions
            (and (featurep 'nl-canvas-gpu) nl-canvas-gpu--hot-functions))))
+
+(defun nl-canvas-host-compile--names (sources)
+  "The functions which the files SOURCES define at top level."
+  (let (names)
+    (dolist (file sources)
+      (with-temp-buffer
+        (insert-file-contents file)
+        (goto-char (point-min))
+        (while (re-search-forward "^(defun \\([^ \t\n()]+\\) " nil t)
+          (push (intern (match-string 1)) names))))
+    (delete-dups (nreverse names))))
 
 (defun nl-canvas-host-compile--directory ()
   (and nl-js-cache-directory
@@ -87,11 +101,14 @@ has `byte-compile', but not all that `byte-compile-file' needs."
          (byte-compile-cond-use-jump-table nil)
          forms)
     (require 'bytecomp)
-    (dolist (f (append nl-canvas--hot-functions
-                       (and (featurep 'nl-canvas-gpu) nl-canvas-gpu--hot-functions)))
+    (dolist (f (delete-dups
+                (append nl-canvas--hot-functions
+                        (and (featurep 'nl-canvas-gpu) nl-canvas-gpu--hot-functions)
+                        (nl-canvas-host-compile--names sources))))
       (when (fboundp f)
         (unless (compiled-function-p (symbol-function f))
-          (byte-compile f))
+          ;; One which cannot be compiled stays as it is.
+          (condition-case nil (byte-compile f) (error nil)))
         (when (compiled-function-p (symbol-function f))
           (push (list 'defalias (list 'quote f) (symbol-function f)) forms))))
     (let ((temp (make-temp-file (concat dir "/build") nil ".el")))
@@ -114,6 +131,16 @@ has `byte-compile', but not all that `byte-compile-file' needs."
     (require (intern name) nil t))
   (nl-canvas-host-compile-write directory))
 
+(defun nl-canvas-host-compile--directories ()
+  "Where the loaded libraries of these packages are."
+  (let (dirs)
+    (dolist (feature features)
+      (when (string-match-p "\\`\\(nl-\\|nelisp-gpu\\)" (symbol-name feature))
+        (let ((file (locate-library (symbol-name feature))))
+          (when file
+            (cl-pushnew (file-name-directory file) dirs :test #'equal)))))
+    dirs))
+
 (defun nl-canvas-host-compile--spawn ()
   "Start a child which fills the cache, unless one runs."
   (when (and nl-js-background-compile nl-js--spawn (nl-js--private-directory))
@@ -125,14 +152,7 @@ has `byte-compile', but not all that `byte-compile-file' needs."
                             (concat invocation-directory invocation-name)))
                (compiler (locate-library "bytecomp"))
                (dirs (delete-dups
-                      (append (mapcar #'file-name-directory
-                                      (append sources
-                                              (mapcar #'locate-library
-                                                      '("nl-canvas-host-compile" "nl-js"
-                                                        "nl-jsregexp"))))
-                              (and (featurep 'nl-canvas-gpu)
-                                   (list (file-name-directory
-                                          (locate-library "nelisp-gpu-server"))))
+                      (append (nl-canvas-host-compile--directories)
                               (and compiler (string-match-p "nelisp" program)
                                    (list (file-name-directory compiler)))))))
           (unless (file-directory-p dir)
