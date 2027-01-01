@@ -14,8 +14,9 @@ needs only =nl-canvas=; no JavaScript package.  A canvas made by
    "box" canvas
    (lambda (c _time-ms)
      (setq x (% (1+ x) 300))
-     (nl-canvas-clear c)
-     (nl-canvas-fill-rect c x 100 20 20 "#c00")
+     (nl-canvas-clear-rect c 0 0 320 240)
+     (nl-canvas-set-fill-style c "#c00")
+     (nl-canvas-fill-rect c x 100 20 20)
      t)))
 #+end_src
 
