@@ -478,7 +478,7 @@ Return nil when Lisp has to do it."
            (setq nl-canvas-native-text--temp
                  (nl-canvas-native--grow nl-canvas-native-text--temp
                                          (+ 16 (* 16 (aref data 5)))))
-           (let ((base (/ (cl-position 'm0 nl-canvas-native-text--slots) 1)))
+           (let ((base (cl-position 'm0 nl-canvas-native-text--slots)))
              (dotimes (i 6)
                (nl-ndarray-packed--poke params (+ base i) (float (aref m i)))))
            (nl-canvas-native-text--put params recs (+ addr (aref data 2)))
