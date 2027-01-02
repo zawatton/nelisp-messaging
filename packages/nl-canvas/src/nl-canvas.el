@@ -320,6 +320,60 @@ A point outside the canvas is (0 0 0 0)."
 
 ;;; Paths
 
+;; A subpath keeps its cubic curves unevaluated: an element of its data, newest
+;; first, is a point (X . Y) or a curve [X1 Y1 X2 Y2 X3 Y3 X0 Y0 N] which stands
+;; for N points.  `nl-canvas--sub-points' evaluates them.
+
+(defmacro nl-canvas--small-p (v)
+  "Non-nil when V, a variable, is a number `nl-canvas--finite-p' accepts."
+  `(and (numberp ,v) (< ,v 1e12) (> ,v -1e12)))
+
+(defmacro nl-canvas--device-of (m x y)
+  "The device point of the user point X, Y, both variables, by the matrix M."
+  `(cons (+ (* (aref ,m 0) ,x) (* (aref ,m 2) ,y) (aref ,m 4))
+         (+ (* (aref ,m 1) ,x) (* (aref ,m 3) ,y) (aref ,m 5))))
+
+(defun nl-canvas--flatten (data)
+  "Return DATA with its curves replaced by their points; newest first."
+  (let ((result nil))
+    (dolist (e data)
+      (if (consp e)
+          (push e result)
+        (let ((x1 (aref e 0)) (y1 (aref e 1)) (x2 (aref e 2)) (y2 (aref e 3))
+              (x3 (aref e 4)) (y3 (aref e 5)) (x0 (aref e 6)) (y0 (aref e 7))
+              (n (aref e 8))
+              (i 0))
+          ;; RESULT is oldest first here, from the newest element on.
+          (setq i n)
+          (while (> i 0)
+            (let* ((s (/ (float i) n))
+                   (r (- 1.0 s))
+                   (a (* r r r))
+                   (b (* 3 r r s))
+                   (c (* 3 r s s))
+                   (d (* s s s)))
+              (push (cons (+ (* a x0) (* b x1) (* c x2) (* d x3))
+                          (+ (* a y0) (* b y1) (* c y2) (* d y3)))
+                    result))
+            (setq i (1- i))))))
+    (nreverse result)))
+
+(defun nl-canvas--sub-points (sub)
+  "Return the points of SUB, newest first, as (X . Y); evaluate its curves."
+  (let ((data (nl-canvas--sub-data sub)))
+    (when (nl-canvas--sub-curved sub)
+      (setq data (nl-canvas--flatten data))
+      (setf (nl-canvas--sub-data sub) data
+            (nl-canvas--sub-curved sub) nil))
+    data))
+
+(defun nl-canvas--curve-end (e)
+  "The last point of the curve E, with the arithmetic of the others."
+  (let ((x1 (aref e 0)) (y1 (aref e 1)) (x2 (aref e 2)) (y2 (aref e 3))
+        (x3 (aref e 4)) (y3 (aref e 5)) (x0 (aref e 6)) (y0 (aref e 7)))
+    (cons (+ (* 0.0 x0) (* 0.0 x1) (* 0.0 x2) (* 1.0 x3))
+          (+ (* 0.0 y0) (* 0.0 y1) (* 0.0 y2) (* 1.0 y3)))))
+
 (defun nl-canvas-begin-path (canvas)
   (setf (nl-canvas--canvas-path canvas) nil))
 
@@ -330,63 +384,73 @@ A point outside the canvas is (0 0 0 0)."
           (+ (* (aref m 1) x) (* (aref m 3) y) (aref m 5)))))
 
 (defun nl-canvas--start (canvas point)
-  (push (nl-canvas--sub-make :points (list point) :count 1)
+  (push (nl-canvas--sub-make :data (list point) :count 1)
         (nl-canvas--canvas-path canvas)))
 
 (defun nl-canvas--point (canvas point)
   "Append the device POINT to the current subpath, starting one if needed."
   (let ((sub (car (nl-canvas--canvas-path canvas))))
     (cond ((null sub) (nl-canvas--start canvas point))
-          (t (let ((n (or (nl-canvas--sub-count sub)
-                          (length (nl-canvas--sub-points sub)))))
+          (t (let* ((data (nl-canvas--sub-data sub))
+                    (n (or (nl-canvas--sub-count sub) (length data))))
                (when (> n 200000)
                  (nl-canvas--error 'limit "path too long"))
-               (setf (nl-canvas--sub-count sub) (1+ n))
-               (push point (nl-canvas--sub-points sub)))))))
+               (setf (nl-canvas--sub-count sub) (1+ n)
+                     (nl-canvas--sub-data sub) (cons point data)))))))
 
 (defun nl-canvas-move-to (canvas x y)
-  (when (nl-canvas--finite-p x y)
-    (nl-canvas--start canvas (nl-canvas--device canvas x y))))
+  (when (if (and (nl-canvas--small-p x) (nl-canvas--small-p y)) t
+          (nl-canvas--finite-p x y))
+    (let* ((m (nl-canvas--state-matrix (nl-canvas--canvas-state canvas)))
+           (point (nl-canvas--device-of m x y)))
+      (nl-canvas--start canvas point))))
 
 (defun nl-canvas-line-to (canvas x y)
-  (when (nl-canvas--finite-p x y)
-    (nl-canvas--point canvas (nl-canvas--device canvas x y))))
+  (when (if (and (nl-canvas--small-p x) (nl-canvas--small-p y)) t
+          (nl-canvas--finite-p x y))
+    (let* ((m (nl-canvas--state-matrix (nl-canvas--canvas-state canvas)))
+           (point (nl-canvas--device-of m x y))
+           (sub (car (nl-canvas--canvas-path canvas))))
+      (if (null sub)
+          (nl-canvas--start canvas point)
+        (let* ((data (nl-canvas--sub-data sub))
+               (n (or (nl-canvas--sub-count sub) (length data))))
+          (when (> n 200000)
+            (nl-canvas--error 'limit "path too long"))
+          (setf (nl-canvas--sub-count sub) (1+ n)
+                (nl-canvas--sub-data sub) (cons point data)))))))
 
 (defun nl-canvas-close-path (canvas)
-  (let ((sub (car (nl-canvas--canvas-path canvas))))
-    (when (and sub (cdr (nl-canvas--sub-points sub)))
+  (let* ((sub (car (nl-canvas--canvas-path canvas)))
+         (data (and sub (nl-canvas--sub-data sub))))
+    ;; The oldest element is always a point, and a curve stands for one at least.
+    (when (cdr data)
       (setf (nl-canvas--sub-closed sub) t)
-      (nl-canvas--start canvas (car (last (nl-canvas--sub-points sub)))))))
+      (nl-canvas--start canvas (car (last data))))))
 
 (defun nl-canvas--cubic (canvas c1 c2 end)
   "Append a cubic curve with the device points C1, C2 and END."
   (unless (nl-canvas--canvas-path canvas)
     (nl-canvas--start canvas c1))
   (let* ((sub (car (nl-canvas--canvas-path canvas)))
-         (points (nl-canvas--sub-points sub))
-         (count (or (nl-canvas--sub-count sub) (length points)))
-         (start (car points))
-         (x0 (car start)) (y0 (cdr start))
-         (x1 (car c1)) (y1 (cdr c1))
-         (x2 (car c2)) (y2 (cdr c2))
-         (x3 (car end)) (y3 (cdr end))
-         (bend (max (abs (+ x0 (* -2 x1) x2)) (abs (+ y0 (* -2 y1) y2))
-                    (abs (+ x1 (* -2 x2) x3)) (abs (+ y1 (* -2 y2) y3))))
-         (n (max 1 (min 500 (ceiling (sqrt (* 5.0 bend)))))))
-    (when (> (+ count n) 200001)
-      (nl-canvas--error 'limit "path too long"))
-    (dotimes (i n)
-      (let* ((s (/ (float (1+ i)) n))
-             (r (- 1.0 s))
-             (a (* r r r))
-             (b (* 3 r r s))
-             (c (* 3 r s s))
-             (d (* s s s)))
-        (push (cons (+ (* a x0) (* b x1) (* c x2) (* d x3))
-                    (+ (* a y0) (* b y1) (* c y2) (* d y3)))
-              points)))
-    (setf (nl-canvas--sub-points sub) points
-          (nl-canvas--sub-count sub) (+ count n))))
+         (data (nl-canvas--sub-data sub))
+         (count (or (nl-canvas--sub-count sub) (length data)))
+         (start (car data)))
+    (unless (consp start)
+      (setq start (nl-canvas--curve-end start)))
+    (let* ((x0 (car start)) (y0 (cdr start))
+           (x1 (car c1)) (y1 (cdr c1))
+           (x2 (car c2)) (y2 (cdr c2))
+           (x3 (car end)) (y3 (cdr end))
+           (bend (max (abs (+ x0 (* -2 x1) x2)) (abs (+ y0 (* -2 y1) y2))
+                      (abs (+ x1 (* -2 x2) x3)) (abs (+ y1 (* -2 y2) y3))))
+           (n (max 1 (min 500 (ceiling (sqrt (* 5.0 bend)))))))
+      (when (> (+ count n) 200001)
+        (nl-canvas--error 'limit "path too long"))
+      (setf (nl-canvas--sub-data sub)
+            (cons (vector x1 y1 x2 y2 x3 y3 x0 y0 n) data)
+            (nl-canvas--sub-count sub) (+ count n)
+            (nl-canvas--sub-curved sub) t))))
 
 (defun nl-canvas-bezier-curve-to (canvas c1x c1y c2x c2y x y)
   (when (nl-canvas--finite-p c1x c1y c2x c2y x y)
@@ -395,12 +459,18 @@ A point outside the canvas is (0 0 0 0)."
                       (nl-canvas--device canvas x y))))
 
 (defun nl-canvas-quadratic-curve-to (canvas cx cy x y)
-  (when (nl-canvas--finite-p cx cy x y)
-    (let ((q (nl-canvas--device canvas cx cy))
-          (end (nl-canvas--device canvas x y)))
+  (when (if (and (nl-canvas--small-p cx) (nl-canvas--small-p cy)
+                 (nl-canvas--small-p x) (nl-canvas--small-p y))
+            t
+          (nl-canvas--finite-p cx cy x y))
+    (let* ((m (nl-canvas--state-matrix (nl-canvas--canvas-state canvas)))
+           (q (nl-canvas--device-of m cx cy))
+           (end (nl-canvas--device-of m x y)))
       (unless (nl-canvas--canvas-path canvas)
         (nl-canvas--start canvas q))
-      (let ((start (car (nl-canvas--sub-points (car (nl-canvas--canvas-path canvas))))))
+      (let ((start (car (nl-canvas--sub-data (car (nl-canvas--canvas-path canvas))))))
+        (unless (consp start)
+          (setq start (nl-canvas--curve-end start)))
         (nl-canvas--cubic
          canvas
          (cons (+ (car start) (* (/ 2.0 3) (- (car q) (car start))))
@@ -420,37 +490,44 @@ A point outside the canvas is (0 0 0 0)."
           tau
         (mod (- end start) tau)))))
 
-(defun nl-canvas--elliptic-point (canvas x y rx ry cr sr u v)
-  "Return the device point of U, V on the unit circle of an ellipse.
+(defun nl-canvas--elliptic-point (m x y rx ry cr sr u v)
+  "The device point by M of U, V on the unit circle of an ellipse.
 CR and SR are the cosine and sine of its rotation."
-  (nl-canvas--device canvas (+ x (- (* cr rx u) (* sr ry v)))
-                     (+ y (* sr rx u) (* cr ry v))))
+  (let ((px (+ x (- (* cr rx u) (* sr ry v))))
+        (py (+ y (* sr rx u) (* cr ry v))))
+    (nl-canvas--device-of m px py)))
 
 (defun nl-canvas--elliptic (canvas x y rx ry rotation start sweep)
   "Append an elliptic arc as cubic curves, starting with a line to its start."
-  (let* ((cr (cos rotation))
+  (let* ((m (nl-canvas--state-matrix (nl-canvas--canvas-state canvas)))
+         (cr (cos rotation))
          (sr (sin rotation))
          (n (max 1 (ceiling (/ (abs sweep) (/ nl-canvas--pi 2) 1.0001))))
          (step (/ sweep (float n)))
          (k (/ (* 4 (/ (sin (/ step 4.0)) (cos (/ step 4.0)))) 3))
          (a start) (ca (cos a)) (sa (sin a)))
     (nl-canvas--point canvas (nl-canvas--elliptic-point
-                              canvas x y rx ry cr sr ca sa))
+                              m x y rx ry cr sr ca sa))
     (unless (= sweep 0)
       (dotimes (_ n)
         (let* ((b (+ a step))
                (cb (cos b)) (sb (sin b)))
           (nl-canvas--cubic canvas
                             (nl-canvas--elliptic-point
-                             canvas x y rx ry cr sr (- ca (* k sa)) (+ sa (* k ca)))
+                             m x y rx ry cr sr (- ca (* k sa)) (+ sa (* k ca)))
                             (nl-canvas--elliptic-point
-                             canvas x y rx ry cr sr (+ cb (* k sb)) (- sb (* k cb)))
+                             m x y rx ry cr sr (+ cb (* k sb)) (- sb (* k cb)))
                             (nl-canvas--elliptic-point
-                             canvas x y rx ry cr sr cb sb))
+                             m x y rx ry cr sr cb sb))
           (setq a b ca cb sa sb))))))
 
 (defun nl-canvas-ellipse (canvas x y rx ry rotation start end &optional ccw)
-  (when (nl-canvas--finite-p x y rx ry rotation start end)
+  (when (if (and (nl-canvas--small-p x) (nl-canvas--small-p y)
+                 (nl-canvas--small-p rx) (nl-canvas--small-p ry)
+                 (nl-canvas--small-p rotation)
+                 (nl-canvas--small-p start) (nl-canvas--small-p end))
+            t
+          (nl-canvas--finite-p x y rx ry rotation start end))
     (when (or (< rx 0) (< ry 0))
       (nl-canvas--error 'bad-argument "negative radius"))
     (nl-canvas--elliptic canvas x y rx ry rotation start
@@ -460,12 +537,20 @@ CR and SR are the cosine and sine of its rotation."
   (nl-canvas-ellipse canvas x y radius radius 0 start end ccw))
 
 (defun nl-canvas-rect (canvas x y width height)
-  (when (nl-canvas--finite-p x y width height)
-    (nl-canvas--start canvas (nl-canvas--device canvas x y))
-    (nl-canvas--point canvas (nl-canvas--device canvas (+ x width) y))
-    (nl-canvas--point canvas (nl-canvas--device canvas (+ x width) (+ y height)))
-    (nl-canvas--point canvas (nl-canvas--device canvas x (+ y height)))
-    (nl-canvas-close-path canvas)))
+  (when (if (and (nl-canvas--small-p x) (nl-canvas--small-p y)
+                 (nl-canvas--small-p width) (nl-canvas--small-p height))
+            t
+          (nl-canvas--finite-p x y width height))
+    (let* ((m (nl-canvas--state-matrix (nl-canvas--canvas-state canvas)))
+           (right (+ x width))
+           (bottom (+ y height))
+           (p0 (nl-canvas--device-of m x y))
+           (p1 (nl-canvas--device-of m right y))
+           (p2 (nl-canvas--device-of m right bottom))
+           (p3 (nl-canvas--device-of m x bottom)))
+      (push (nl-canvas--sub-make :data (list p3 p2 p1 p0) :count 4 :closed t)
+            (nl-canvas--canvas-path canvas))
+      (nl-canvas--start canvas p0))))
 
 (defun nl-canvas-round-rect (canvas x y width height &optional radii)
   "Append a rectangle with rounded corners.
@@ -937,14 +1022,25 @@ It is `nl-canvas--solid-row' for one coverage and no clip mask."
 (defun nl-canvas--rule (rule)
   (eq (nl-canvas--keyword (or rule 'nonzero) '(nonzero evenodd)) 'evenodd))
 
+(defvar nl-canvas--path-fill-function nil
+  "Nil, or a function (CANVAS SUBPATHS EVENODD STYLE) for back ends which fill
+subpaths with their curves; non-nil when it has done it.")
+
 (defun nl-canvas-fill (canvas &optional path rule)
   "Fill PATH, else the current path, with the fill style.
 RULE is `nonzero' or `evenodd'; it may be given in place of PATH."
   (if (nl-canvas-path2d-p path)
       (nl-canvas--with-path canvas path (lambda () (nl-canvas-fill canvas rule)))
-    (nl-canvas--paint canvas (nl-canvas--path-polygons canvas)
-                      (nl-canvas--rule (or path rule))
-                      (nl-canvas--state-fill-style (nl-canvas--st canvas)))))
+    (let* ((st (nl-canvas--st canvas))
+           (evenodd (nl-canvas--rule (or path rule))))
+      (unless (and nl-canvas--path-fill-function
+                   (nl-canvas--canvas-backend canvas)
+                   (not (nl-canvas--state-effects st))
+                   (funcall nl-canvas--path-fill-function canvas
+                            (nl-canvas--canvas-path canvas) evenodd
+                            (nl-canvas--state-fill-style st)))
+        (nl-canvas--paint canvas (nl-canvas--path-polygons canvas) evenodd
+                          (nl-canvas--state-fill-style st))))))
 
 (defun nl-canvas-clip (canvas &optional path rule)
   "Restrict later drawing to the inside of PATH, else the current path.
@@ -1565,7 +1661,7 @@ FONTS the fonts stay as they were."
                             points))))
                 (setq px x3 py y3)
                 (push (cons px py) points)))))
-        (push (nl-canvas--sub-make :points points :closed t) result)))
+        (push (nl-canvas--sub-make :data points :closed t) result)))
     result))
 
 (defun nl-canvas--text-subpaths (canvas text x y max-width)
@@ -1852,6 +1948,11 @@ CanvasRenderingContext2D."
     nl-canvas--paint nl-canvas--painter nl-canvas--clip nl-canvas--clip-raster nl-canvas--clip-rect nl-canvas--emit-spans nl-canvas--upright-rect nl-canvas--within nl-canvas--clip-bounds nl-canvas--polygon nl-canvas--path-polygons
     nl-canvas--piece nl-canvas--arc-points nl-canvas--join nl-canvas--stroke-line
     nl-canvas--dedupe nl-canvas--dashes nl-canvas--stroke-polygons nl-canvas--point
+    nl-canvas--start nl-canvas--flatten nl-canvas--sub-points nl-canvas--curve-end
+    nl-canvas--elliptic nl-canvas--elliptic-point nl-canvas--sweep
+    nl-canvas-move-to nl-canvas-line-to nl-canvas-close-path nl-canvas-rect
+    nl-canvas-quadratic-curve-to nl-canvas-bezier-curve-to nl-canvas-ellipse
+    nl-canvas-arc nl-canvas--finite-p
     nl-canvas--device nl-canvas--cubic nl-canvas--fill-pixels nl-canvas--glyph-subpaths
     nl-canvas--layout nl-canvas--text-polygons nl-canvas--cached-text-polygons
     nl-canvas-font-glyph nl-canvas-font-advance nl-canvas--cmap4

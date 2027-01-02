@@ -51,7 +51,7 @@ Only when the cache has nothing by then, which is so at the first use.")
     "nl-canvas-data" "nl-canvas-style" "nl-canvas-composite" "nl-canvas-effects"
     "nl-canvas-image" "nl-canvas-gpu" "nl-canvas-native" "nl-canvas-native-sample"
     "nl-canvas-native-blend" "nl-canvas-native-data" "nl-canvas-native-text"
-    "nl-canvas-native-png" "nl-canvas-text" "nl-canvas-window"
+    "nl-canvas-native-png" "nl-canvas-native-path" "nl-canvas-text" "nl-canvas-window"
     "nl-canvas-chart" "nelisp-gpu-server"
     ;; What draws each frame of a 3D scene.
     "nl-webgl-core" "nl-webgl-buffer" "nl-webgl-program" "nl-webgl-texture"

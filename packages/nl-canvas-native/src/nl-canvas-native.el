@@ -2260,7 +2260,7 @@ has no repetitions."
                  (nl-canvas-native--ready-p 'edges)
                  (nl-canvas-native--ready-p 'stroke)
                  (progn
-                   (nl-canvas-native--outlines subpaths st m inv)
+                   (nl-canvas-native-path--outlines subpaths st m inv)
                    (cond
                     ((nl-canvas--pattern-p style)
                      (nl-canvas-native--pattern canvas state 'outlines nil style))
@@ -2714,4 +2714,6 @@ Where machine code is not available it is an ordinary canvas."
 ;; The `text' hook; it uses what is defined here.
 (require 'nl-canvas-native-text)
 (require 'nl-canvas-native-png)        ; after `provide': it needs this file
+;; Curves, round joins and caps, dashes.
+(require 'nl-canvas-native-path)
 ;;; nl-canvas-native.el ends here

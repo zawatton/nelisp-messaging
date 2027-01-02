@@ -211,9 +211,11 @@ On NeLisp this is much faster than `copy-sequence' of a record."
   (nl-canvas--state-copy-1 state))
 
 ;; A subpath: points newest first, in device coordinates, as (X . Y).
+;; `data' may hold curves too when `curved'; see `nl-canvas--sub-points'.
 (cl-defstruct (nl-canvas--sub (:constructor nl-canvas--sub-make) (:copier nil))
-  points (closed nil)
-  (count nil))                          ; length of `points', or nil
+  data (closed nil)
+  (count nil)                           ; number of points, or nil
+  (curved nil))
 
 (cl-defstruct (nl-canvas--gradient (:constructor nl-canvas--gradient-make) (:copier nil))
   kind coords stops lut)
