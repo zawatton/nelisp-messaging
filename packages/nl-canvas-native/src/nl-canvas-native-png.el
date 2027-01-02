@@ -430,9 +430,7 @@ Clobbers rax, rcx, rdx and r15."
 (defun nl-canvas-native--png-unfilter-program ()
   "rdi rows, rsi height, rdx stride, rcx bytes per pixel.
 Return -1, or the first filter type which is not known."
-  (let ((abs (lambda (reg from)
-               `((mov ,reg ,from) (neg ,reg) (cmovl ,reg ,from)))))
-    `((push rbx) (push rbp) (push r12) (push r13) (push r14) (push r15)
+  '((push rbx) (push rbp) (push r12) (push r13) (push r14) (push r15)
       (mov rbx rcx) (mov r12 rdx) (mov r9 rdi) (xor32 r8 r8)
       :row
       (cmp r8 rsi) (jge :done)
@@ -503,8 +501,7 @@ Return -1, or the first filter type which is not known."
       :done
       (movabs rax -1)
       :exit
-      (pop r15) (pop r14) (pop r13) (pop r12) (pop rbp) (pop rbx) (ret))
-    ))
+      (pop r15) (pop r14) (pop r13) (pop r12) (pop rbp) (pop rbx) (ret)))
 
 ;;;; Pixels
 
