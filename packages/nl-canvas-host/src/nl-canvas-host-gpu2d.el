@@ -5,7 +5,7 @@
 ;; Where nl-canvas-native is installed and can be used (`nl-canvas-host-native'),
 ;; machine code draws every 2D canvas first.  After `nl-canvas-host-gpu-max-reads'
 ;; copies of the picture back to Lisp it goes to Lisp for good.  Not to the GPU:
-;; what machine code leaves to Lisp (patterns, conic gradients, cubic pictures,
+;; what machine code leaves to Lisp (patterns, conic gradients, `multiply',
 ;; reads), nl-canvas-gpu does too, and it is slower than Lisp for shadows.
 ;; Measured on NeLisp at 800x600, machine code is as fast as the GPU or up to
 ;; eight times faster for all that both can draw.

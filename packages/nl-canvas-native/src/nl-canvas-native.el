@@ -664,13 +664,302 @@ else `linear' or `radial' gradient, or a `smooth' or `nearest' picture."
     (mov32 (m r8) rax) (add r8 4) (add rsi 16) (sub rcx 1) (jnz :four)
     (xor32 rax rax) (ret)))
 
+;;;; Compositing, blur and shadows
+
+;; Their parameters are 8-byte integers from the start of the parameter block;
+;; (nl-canvas-native--at N) is parameter N.
+
+(defun nl-canvas-native--at (i)
+  (list 'm 'rbp nil 1 (* 8 i)))
+
+(defun nl-canvas-native--mix (d r wd wr tag zero done)
+  "Finish mixing two pixels: D and R are registers, WD and WR their weights.
+rcx holds the sum of the weights.  The result goes to r8.  Jumps to DONE.
+A sum below 128 gives 0 at ZERO.  Clobbers rax and rdx; parameter 12."
+  (append
+   `((cmp rcx 128) (jl ,zero)
+     (mov rax rcx) (shr rax 1) (mov ,(nl-canvas-native--at 12) rax))
+   (cl-loop
+    for shift in '(0 8 16)
+    for ok = (intern (format ":%s%d" tag shift))
+    append
+    `((mov rax ,r) ,@(and (> shift 0) `((shr rax ,shift))) (and rax 255)
+      (imul rax ,wr)
+      (mov rdx ,d) ,@(and (> shift 0) `((shr rdx ,shift))) (and rdx 255)
+      (imul rdx ,wd) (add rax rdx) (add rax ,(nl-canvas-native--at 12))
+      (xor32 rdx rdx) (div rcx)
+      (cmp rax 255) (jle ,ok) (movabs rax 255) ,ok
+      ,@(and (> shift 0) `((shl rax ,shift))) (or r8 rax)))
+   `((jmp ,done))))
+
+(defun nl-canvas-native--factor (register kind other)
+  "Put the Porter-Duff factor KIND into REGISTER; OTHER holds the other alpha."
+  (pcase kind
+    ('one `((movabs ,register 255)))
+    ('zero `((xor32 ,register ,register)))
+    ('other `((mov ,register ,other)))
+    (_ `((movabs ,register 255) (sub ,register ,other)))))
+
+;; Parameters: 0 first pixel of the row, 1 stride in bytes, 2 columns, 3 rows,
+;; 4 source row, 5 mask row or 0, 6 mask stride, 7 source column of the first
+;; pixel plus the columns, 8 source row index, 9 source height - 1,
+;; 10 source width - 1, 11 source stride in bytes; 12 and 13 are used.
+(defun nl-canvas-native--porter-program (mode)
+  "Combine a rectangle with the source by the Porter-Duff MODE."
+  (let* ((factors (cdr (assq mode nl-canvas--porter-duff)))
+         (fa (car factors))
+         (fb (cadr factors))
+         (over (eq mode 'source-over))
+         (round nl-canvas-native--rounding)
+         (p #'nl-canvas-native--at))
+    `((push rbp) (push rbx) (push r12) (push r13)
+      (mov rbp rdi)
+      :row
+      (mov rsi ,(funcall p 0)) (mov rbx ,(funcall p 2)) (mov r13 ,(funcall p 5))
+      (mov rax ,(funcall p 8)) (cmp rax ,(funcall p 9)) (ja :outside)
+      (mov rax ,(funcall p 7)) (jmp :column)
+      :outside (movabs rax #x10000000000)
+      :column (mov ,(funcall p 13) rax)
+      :pixel
+      (movabs r10 255)
+      (test r13 r13) (jz :full)
+      (mov32 r10 (m r13)) (add r13 1) (and r10 255) (jz :next)
+      :full
+      (mov rax ,(funcall p 13)) (sub rax rbx)
+      (cmp rax ,(funcall p 10)) (ja :empty)
+      (mov rdx ,(funcall p 4)) (mov32 r9 (m rdx rax 4)) (jmp :got)
+      :empty (xor32 r9 r9)
+      :got
+      ,@(unless (memq mode nl-canvas--clearing-modes)
+          '((mov rax r9) (shr rax 24) (jz :next)))
+      (mov32 rdi (m rsi))
+      ,@(when over
+          `((cmp r10 255) (jnz :general)
+            (mov r8 r9)
+            (mov rax r9) (shr rax 24) (cmp rax 255) (jz :store)
+            (mov rdx rdi) (shr rdx 24) (jz :store)
+            (cmp rdx 255) (jnz :general)
+            ;; An opaque destination: rax is the source alpha.
+            (mov r11 rax) (movabs r12 255) (sub r12 rax)
+            (movabs r8 #xff000000)
+            ,@(cl-loop
+               for shift in '(0 8 16) append
+               `((mov rax r9) ,@(and (> shift 0) `((shr rax ,shift)))
+                 (and rax 255) (imul rax r11)
+                 (mov rdx rdi) ,@(and (> shift 0) `((shr rdx ,shift)))
+                 (and rdx 255) (imul rdx r12) (add rax rdx) (add rax ,round)
+                 ,@(nl-canvas-native--div255)
+                 ,@(and (> shift 0) `((shl rax ,shift))) (or r8 rax)))
+            (jmp :store)
+            :general))
+      (mov rax r9) (shr rax 24)                 ; sa
+      (mov rdx rdi) (shr rdx 24)                ; da
+      ,@(nl-canvas-native--factor 'r11 fa 'rdx) (imul r11 rax)
+      ,@(nl-canvas-native--factor 'r12 fb 'rax) (imul r12 rdx)
+      (mov rcx r11) (add rcx r12)
+      (cmp rcx 128) (jl :nothing)
+      (cmp rcx 65025) (jl :small)
+      (movabs rcx 65025) (movabs r8 #xff000000) (jmp :channels)
+      :small
+      (mov rax rcx) (add rax ,round)
+      ,@(nl-canvas-native--div255)
+      (shl rax 24) (mov r8 rax)
+      :channels
+      ,@(nl-canvas-native--mix 'rdi 'r9 'r12 'r11 'p :nothing :mix)
+      :nothing (xor32 r8 r8)
+      :mix
+      (cmp r10 255) (jz :store)
+      ;; The way r10/255 from rdi to r8.
+      (movabs r11 255) (sub r11 r10)
+      (mov rax rdi) (shr rax 24) (imul r11 rax)
+      (mov r12 r8) (shr r12 24) (imul r12 r10)
+      (mov rcx r11) (add rcx r12)
+      (mov r9 r8) (xor32 r8 r8)
+      (cmp rcx 128) (jl :store)
+      (mov rax rcx) (add rax ,round)
+      ,@(nl-canvas-native--div255)
+      (shl rax 24) (mov r8 rax)
+      ,@(nl-canvas-native--mix 'rdi 'r9 'r11 'r12 'l :store :store)
+      :store (mov32 (m rsi) r8)
+      :next
+      (add rsi 4) (sub rbx 1) (jnz :pixel)
+      (mov rax ,(funcall p 0)) (add rax ,(funcall p 1)) (mov ,(funcall p 0) rax)
+      (mov rax ,(funcall p 5)) (test rax rax) (jz :nomask)
+      (add rax ,(funcall p 6)) (mov ,(funcall p 5) rax)
+      :nomask
+      (mov rax ,(funcall p 4)) (add rax ,(funcall p 11)) (mov ,(funcall p 4) rax)
+      (mov rax ,(funcall p 8)) (add rax 1) (mov ,(funcall p 8) rax)
+      (mov rax ,(funcall p 3)) (sub rax 1) (mov ,(funcall p 3) rax)
+      (jnz :row)
+      (pop r13) (pop r12) (pop rbx) (pop rbp)
+      (xor32 rax rax) (ret))))
+
+;; Parameters: pixels, the planes of red, green, blue and alpha, count.
+(defun nl-canvas-native--planes-program ()
+  "Split pixels into premultiplied planes, scaled by 255."
+  `((mov rsi (m rdi)) (mov r8 (m rdi nil 1 8)) (mov r9 (m rdi nil 1 16))
+    (mov r10 (m rdi nil 1 24)) (mov r11 (m rdi nil 1 32))
+    (mov rcx (m rdi nil 1 40))
+    :pixel
+    (mov32 rax (m rsi)) (mov rdi rax) (shr rdi 24)
+    ,@(cl-loop
+       for shift in '(16 8 0)
+       for plane in '(r8 r9 r10)
+       append `((mov rdx rax) ,@(and (> shift 0) `((shr rdx ,shift)))
+                (and rdx 255) (imul rdx rdi)
+                (mov32 (m ,plane) rdx) (add ,plane 4)))
+    (mov rdx rdi) (shl rdx 8) (sub rdx rdi)
+    (mov32 (m r11) rdx) (add r11 4) (add rsi 4) (sub rcx 1) (jnz :pixel)
+    (xor32 rax rax) (ret)))
+
+;; Parameters as for `planes'.
+(defun nl-canvas-native--unplanes-program ()
+  "Put the premultiplied planes together into pixels."
+  `((push rbx) (push r12) (push r13)
+    (mov rsi (m rdi)) (mov r8 (m rdi nil 1 8)) (mov r9 (m rdi nil 1 16))
+    (mov r10 (m rdi nil 1 24)) (mov r11 (m rdi nil 1 32))
+    (mov rbx (m rdi nil 1 40))
+    :pixel
+    (mov32 rcx (m r11)) (mov rax rcx) (add rax ,nl-canvas-native--rounding)
+    (movabs rdi 255) (xor32 rdx rdx) (div rdi)
+    (xor32 r12 r12) (test rax rax) (jz :store)
+    (cmp rax 255) (jle :alpha) (movabs rax 255)
+    :alpha
+    (shl rax 24) (mov r12 rax)
+    (mov r13 rcx) (shr r13 1)
+    ,@(cl-loop
+       for shift in '(16 8 0)
+       for plane in '(r8 r9 r10)
+       for ok = (intern (format ":c%d" shift))
+       append `((mov32 rax (m ,plane)) (mov rdx rax) (shl rax 8) (sub rax rdx)
+                (add rax r13) (xor32 rdx rdx) (div rcx)
+                (cmp rax 255) (jle ,ok) (movabs rax 255) ,ok
+                ,@(and (> shift 0) `((shl rax ,shift))) (or r12 rax)))
+    :store
+    (mov32 (m rsi) r12)
+    (add rsi 4) (add r8 4) (add r9 4) (add r10 4) (add r11 4)
+    (sub rbx 1) (jnz :pixel)
+    (pop r13) (pop r12) (pop rbx) (xor32 rax rax) (ret)))
+
+;; Parameters: in, out, values along a line, lines, bytes between values,
+;; bytes between lines, weights (8 bytes each), their number, half of it.
+(defun nl-canvas-native--convolve-program ()
+  "Convolve a plane, as `nl-canvas--convolve' does."
+  (let ((p #'nl-canvas-native--at))
+    `((push rbp) (push rbx) (push r12) (push r13)
+      (mov rbp rdi)
+      (mov r8 ,(funcall p 0)) (mov r9 ,(funcall p 1)) (mov r12 ,(funcall p 3))
+      (mov r13 ,(funcall p 6))
+      :line
+      (xor32 rbx rbx) (mov rdi r9)
+      :value
+      (mov rcx ,(funcall p 8)) (sub rcx rbx) (jns :first) (xor32 rcx rcx)
+      :first
+      (mov r11 ,(funcall p 2)) (add r11 ,(funcall p 8)) (sub r11 rbx)
+      (cmp r11 ,(funcall p 7)) (jle :end) (mov r11 ,(funcall p 7))
+      :end
+      (mov rsi rbx) (add rsi rcx) (sub rsi ,(funcall p 8))
+      (imul rsi ,(funcall p 4)) (add rsi r8)
+      (xor32 r10 r10)
+      :term
+      (cmp rcx r11) (jge :sum)
+      (mov32 rax (m rsi)) (imul rax (m r13 rcx 8)) (add r10 rax)
+      (add rsi ,(funcall p 4)) (add rcx 1) (jmp :term)
+      :sum
+      (mov rax r10) (add rax 32768) (shr rax 16) (mov32 (m rdi) rax)
+      (add rdi ,(funcall p 4)) (add rbx 1) (cmp rbx ,(funcall p 2)) (jl :value)
+      (add r8 ,(funcall p 5)) (add r9 ,(funcall p 5)) (sub r12 1) (jnz :line)
+      (pop r13) (pop r12) (pop rbx) (pop rbp)
+      (xor32 rax rax) (ret))))
+
+;; Parameters: in, out, values along a line, lines, bytes between values,
+;; bytes between lines, left, right, left + right + 1, half of that.
+(defun nl-canvas-native--box-program ()
+  "Average along lines, as `nl-canvas--box-rows' does."
+  (let ((p #'nl-canvas-native--at))
+    `((push rbp) (push rbx) (push r12) (push r13)
+      (mov rbp rdi)
+      (mov r8 ,(funcall p 0)) (mov r9 ,(funcall p 1)) (mov r12 ,(funcall p 3))
+      :line
+      (xor32 r10 r10) (mov rsi r8)
+      (mov rcx ,(funcall p 2)) (cmp rcx ,(funcall p 7)) (jle :prime)
+      (mov rcx ,(funcall p 7))
+      :prime
+      (test rcx rcx) (jz :primed)
+      (mov32 rax (m rsi)) (add r10 rax) (add rsi ,(funcall p 4)) (sub rcx 1)
+      (jmp :prime)
+      :primed
+      (mov r11 ,(funcall p 7)) (imul r11 ,(funcall p 4)) (add r11 r8)
+      (mov rax ,(funcall p 6)) (add rax 1) (imul rax ,(funcall p 4))
+      (mov r13 r8) (sub r13 rax)
+      (mov rdi r9) (xor32 rbx rbx)
+      :value
+      (mov rax rbx) (add rax ,(funcall p 7)) (cmp rax ,(funcall p 2))
+      (jge :noadd)
+      (mov32 rax (m r11)) (add r10 rax)
+      :noadd
+      (cmp rbx ,(funcall p 6)) (jle :nosub)
+      (mov32 rax (m r13)) (sub r10 rax)
+      :nosub
+      (mov rax r10) (add rax ,(funcall p 9)) (xor32 rdx rdx)
+      (mov rcx ,(funcall p 8)) (div rcx) (mov32 (m rdi) rax)
+      (add r11 ,(funcall p 4)) (add r13 ,(funcall p 4)) (add rdi ,(funcall p 4))
+      (add rbx 1) (cmp rbx ,(funcall p 2)) (jl :value)
+      (add r8 ,(funcall p 5)) (add r9 ,(funcall p 5)) (sub r12 1) (jnz :line)
+      (pop r13) (pop r12) (pop rbx) (pop rbp)
+      (xor32 rax rax) (ret))))
+
+;; Parameters: pixels, the plane where the first one goes, width, height,
+;; bytes of a plane row, alpha of the colour, the weights of the four places.
+(defun nl-canvas-native--spread-program ()
+  "Add the alpha of pixels, times a colour's, to four places of a plane."
+  (let ((p #'nl-canvas-native--at))
+    `((push rbp) (push rbx) (push r12) (push r13)
+      (mov rbp rdi)
+      (mov rsi ,(funcall p 0)) (mov r8 ,(funcall p 1)) (mov r12 ,(funcall p 3))
+      (mov r10 ,(funcall p 4))
+      :row
+      (mov r9 r8) (mov rbx ,(funcall p 2))
+      :pixel
+      (mov32 rax (m rsi)) (shr rax 24) (jz :next)
+      (imul rax ,(funcall p 5)) (mov rdi rax)
+      ,@(cl-loop
+         for weight in '(6 7 8 9)
+         for place in '((m r9) (m r9 nil 1 4) (m r9 r10) (m r9 r10 1 4))
+         append `((mov rax rdi) (imul rax ,(funcall p weight)) (shr rax 16)
+                  (mov32 rdx ,place) (add rax rdx) (mov32 ,place rax)))
+      :next
+      (add rsi 4) (add r9 4) (sub rbx 1) (jnz :pixel)
+      (add r8 r10) (sub r12 1) (jnz :row)
+      (pop r13) (pop r12) (pop rbx) (pop rbp)
+      (xor32 rax rax) (ret))))
+
+;; Parameters: plane, pixels which are zero, count, colour #xRRGGBB.
+(defun nl-canvas-native--tint-program ()
+  "Give a colour to a plane of alpha values scaled by 255."
+  `((mov rsi (m rdi)) (mov r8 (m rdi nil 1 8)) (mov rcx (m rdi nil 1 16))
+    (mov r9 (m rdi nil 1 24)) (movabs r10 255)
+    :pixel
+    (mov32 rax (m rsi)) (add rax ,nl-canvas-native--rounding)
+    (xor32 rdx rdx) (div r10)
+    (test rax rax) (jz :next)
+    (cmp rax 255) (jle :put) (mov rax r10)
+    :put
+    (shl rax 24) (or rax r9) (mov32 (m r8) rax)
+    :next
+    (add rsi 4) (add r8 4) (sub rcx 1) (jnz :pixel)
+    (xor32 rax rax) (ret)))
+
 (defvar nl-canvas-native--code nil "Alist of kernel name and address.")
 
 (defun nl-canvas-native--kernel (name)
-  (or (cdr (assq name nl-canvas-native--code))
+  "The address of the kernel NAME, a symbol or (SYMBOL ARGUMENT...)."
+  (or (cdr (assoc name nl-canvas-native--code))
       (let ((p (nl-ndarray-packed--load
                 (nl-ndarray-packed--assemble
-                 (funcall (intern (format "nl-canvas-native--%s-program" name)))))))
+                 (apply (intern (format "nl-canvas-native--%s-program"
+                                        (if (consp name) (car name) name)))
+                        (if (consp name) (cdr name) nil))))))
         (push (cons name p) nl-canvas-native--code)
         p)))
 
@@ -733,6 +1022,38 @@ The table has the state of the canvas as its only key.")
       (setq nl-canvas-native--columns
             (cons (nl-canvas-native--map (* 16 n)) n))))
   nl-canvas-native--columns)
+
+(defconst nl-canvas-native--free-limit (* 32 1024 1024)
+  "Most bytes of released mappings which are kept.")
+
+(defvar nl-canvas-native--free nil
+  "Mappings of released canvases, newest first: (ADDRESS . BYTES).
+Layers are made and freed many times a frame, and a new mapping costs the
+page faults of filling it.")
+
+(defun nl-canvas-native--free (addr bytes)
+  "Keep the mapping at ADDR for another canvas, or unmap it."
+  (if (> bytes nl-canvas-native--free-limit)
+      (nl-canvas-native--unmap addr bytes)
+    (push (cons addr bytes) nl-canvas-native--free)
+    (let ((total 0)
+          (tail nl-canvas-native--free)
+          (last nil))
+      (while (and tail (<= (+ total (cdar tail)) nl-canvas-native--free-limit))
+        (setq total (+ total (cdar tail))
+              last tail
+              tail (cdr tail)))
+      (dolist (entry tail)
+        (nl-canvas-native--unmap (car entry) (cdr entry)))
+      (setcdr last nil))))
+
+(defun nl-canvas-native--take (bytes used)
+  "Return a released mapping of BYTES with its first USED bytes zero, or nil."
+  (let ((entry (rassq bytes nl-canvas-native--free)))
+    (when entry
+      (setq nl-canvas-native--free (delq entry nl-canvas-native--free))
+      (nl-canvas-native--fill-rect (car entry) (/ used 4) 0 0 (/ used 4) 1 0)
+      (car entry))))
 
 (defun nl-canvas-native-reclaim ()
   "Unmap the canvases which nothing refers to any more."
@@ -1381,8 +1702,169 @@ Return nil when machine code is not available or the numbers are too large."
       (setf (nl-canvas-native--state-refused state) (not drawn))
       drawn)))
 
-(defun nl-canvas-native--composite (_canvas _layer _lx _ly _mode) nil)
-(defun nl-canvas-native--blur (_layer _sigma) nil)
+(defun nl-canvas-native--source-of (layer)
+  "Return the address of a mapping holding the picture of LAYER."
+  (let ((backend (nl-canvas--canvas-backend layer)))
+    (if (and backend
+             (eq (nl-canvas--backend-sync backend) #'nl-canvas-native--sync))
+        (let* ((state (nl-canvas--backend-data backend))
+               (addr (nl-canvas-native--upload layer state)))
+          (when (eq (nl-canvas-native--state-where state) 'lisp)
+            (setf (nl-canvas-native--state-where state) 'both))
+          addr)
+      (let* ((pixels (nl-canvas--peek layer))
+             (n (length pixels))
+             (addr (nl-canvas-native--scratch (* 4 n)))
+             (i 0) (o 0))
+        (while (< i n)
+          (ptr-write-u32 addr o (nl-canvas-native--argb (aref pixels i)))
+          (setq i (1+ i) o (+ o 4)))
+        addr))))
+
+(defun nl-canvas-native--composite (canvas layer lx ly mode)
+  "Combine LAYER with CANVAS as `nl-canvas--composite-cpu' does.
+Return nil for the modes and arguments which Lisp has to handle."
+  (when (and (assq mode nl-canvas--porter-duff)
+             (not (eq canvas layer))
+             (integerp lx) (integerp ly)
+             (nl-canvas-native--ready-p (list 'porter mode)))
+    (nl-canvas-native--with-state canvas state
+      (let* ((st (nl-canvas--st canvas))
+             (width (nl-canvas--canvas-width canvas))
+             (height (nl-canvas--canvas-height canvas))
+             (mask (nl-canvas--state-mask st))
+             (bounds (nl-canvas--clip-bounds canvas))
+             (lw (nl-canvas--canvas-width layer))
+             (lh (nl-canvas--canvas-height layer))
+             (left (max 0 (aref bounds 0)))
+             (top (max 0 (aref bounds 1)))
+             (right (min width (aref bounds 2)))
+             (bottom (min height (aref bounds 3))))
+        (unless (memq mode nl-canvas--clearing-modes)
+          (setq left (max left lx) right (min right (+ lx lw))
+                top (max top ly) bottom (min bottom (+ ly lh))))
+        (when (and (< left right) (< top bottom))
+          (let* ((from (nl-canvas-native--source-of layer))
+                 (to (nl-canvas-native--upload canvas state))
+                 (copy (and mask (nl-canvas-native--mask mask)))
+                 ;; A layer far away gives numbers too large for the kernel.
+                 (apart (or (>= lx right) (<= (+ lx lw) left)
+                            (>= ly bottom) (<= (+ ly lh) top)))
+                 (sx (if apart 0 (- left lx)))
+                 (sy (if apart (ash 1 40) (- top ly)))
+                 (params (nl-canvas-native--params)))
+            (setf (nl-canvas-native--state-where state) 'native)
+            (nl-canvas-native--set
+             params (+ to (* 4 (+ (* top width) left))) (* 4 width)
+             (- right left) (- bottom top)
+             (+ from (if apart 0 (* 4 lw sy)))
+             (if copy (+ copy (* top width) left) 0) width
+             (+ sx (- right left)) sy (1- lh) (1- lw) (* 4 lw))
+            (nl-canvas-native--call (list 'porter mode) params))))
+      t)))
+
+(defun nl-canvas-native--blur-ready-p ()
+  (cl-every #'nl-canvas-native--ready-p
+            '(planes convolve box unplanes spread tint fill)))
+
+(defun nl-canvas-native--pass (kernel &rest values)
+  (let ((params (nl-canvas-native--params)))
+    (apply #'nl-canvas-native--set params values)
+    (nl-canvas-native--call kernel params)))
+
+(defun nl-canvas-native--blur-plane (plane other weights w h sigma)
+  "Blur the W by H plane at PLANE as `nl-canvas--blur-plane' does.
+OTHER is the address of a second plane, WEIGHTS that of room for a kernel."
+  (when (> sigma 0.03)
+    (if (< sigma 2.0)
+        (let* ((r (ceiling (* 3.0 sigma)))
+               (values nil)
+               (total 0.0))
+          (dotimes (i (1+ (* 2 r)))
+            (let ((v (exp (/ (- (expt (- i r) 2)) (* 2.0 sigma sigma)))))
+              (push v values)
+              (setq total (+ total v))))
+          (apply #'nl-canvas-native--set weights
+                 (mapcar (lambda (v) (round (* 65536 (/ v total)))) values))
+          (let ((n (1+ (* 2 r))))
+            (nl-canvas-native--pass 'convolve plane other w h 4 (* 4 w)
+                                    weights n (/ n 2))
+            (nl-canvas-native--pass 'convolve other plane h w (* 4 w) 4
+                                    weights n (/ n 2))))
+      (let* ((d (floor (+ (* sigma 1.8799712059732503) 0.5)))
+             (r (/ d 2))
+             (sizes (if (= (% d 2) 1)
+                        (list (cons r r) (cons r r) (cons r r))
+                      (list (cons r (1- r)) (cons (1- r) r) (cons r r))))
+             (from plane)
+             (to other))
+        (dolist (rows '(t nil))
+          (dolist (size sizes)
+            (let ((n (+ (car size) (cdr size) 1)))
+              (nl-canvas-native--pass
+               'box from to (if rows w h) (if rows h w)
+               (if rows 4 (* 4 w)) (if rows (* 4 w) 4)
+               (car size) (cdr size) n (ash n -1)))
+            (let ((next from))
+              (setq from to
+                    to next))))))))
+
+(defun nl-canvas-native--blur (layer sigma)
+  "Blur LAYER as `nl-canvas--blur-layer-cpu' does, or return nil for Lisp."
+  (when (and (< sigma 1e6) (nl-canvas-native--blur-ready-p))
+    (nl-canvas-native--with-state layer state
+      (let* ((w (nl-canvas--canvas-width layer))
+             (h (nl-canvas--canvas-height layer))
+             (n (* w h))
+             (pixels (nl-canvas-native--upload layer state))
+             ;; Four planes, one more for the passes, and the weights.
+             (base (nl-canvas-native--scratch (+ (* 20 n) 256)))
+             (planes (mapcar (lambda (k) (+ base (* 4 n k))) '(0 1 2 3)))
+             (other (+ base (* 16 n)))
+             (weights (+ base (* 20 n))))
+        (setf (nl-canvas-native--state-where state) 'native)
+        (apply #'nl-canvas-native--pass 'planes pixels (append planes (list n)))
+        (dolist (plane planes)
+          (nl-canvas-native--blur-plane plane other weights w h sigma))
+        (apply #'nl-canvas-native--pass 'unplanes pixels
+               (append planes (list n)))
+        t))))
+
+(defun nl-canvas-native--shadow (layer color dx dy sigma)
+  "Make the shadow of LAYER as `nl-canvas--shadow-layer-cpu' does.
+Return nil when Lisp has to do it."
+  (when (and (< sigma 1e6) (< (abs dx) 1e12) (< (abs dy) 1e12)
+             (nl-canvas-native--blur-ready-p))
+    (nl-canvas-native--with-state layer state
+      (let* ((w (nl-canvas--canvas-width layer))
+             (h (nl-canvas--canvas-height layer))
+             (margin (nl-canvas--blur-margin sigma))
+             (ix (floor dx))
+             (iy (floor dy))
+             (tx (round (* 256 (- dx ix))))
+             (ty (round (* 256 (- dy iy))))
+             (sw (+ w (* 2 margin) 1))
+             (sh (+ h (* 2 margin) 1))
+             (out (progn (nl-canvas--check-size sw sh)
+                         (nl-canvas-native--create sw sh 0)))
+             (to (nl-canvas--backend-data (nl-canvas--canvas-backend out)))
+             (source (nl-canvas-native--source-of layer))
+             (n (* sw sh))
+             (plane (nl-canvas-native--scratch (+ (* 8 n) 256)))
+             (other (+ plane (* 4 n)))
+             (weights (+ plane (* 8 n))))
+        (nl-canvas-native--pass 'fill plane (* 4 n) n 1 0)
+        (nl-canvas-native--pass
+         'spread source (+ plane (* 4 (+ (* margin sw) margin))) w h (* 4 sw)
+         (logand color 255)
+         (* (- 256 tx) (- 256 ty)) (* tx (- 256 ty))
+         (* (- 256 tx) ty) (* tx ty))
+        (nl-canvas-native--blur-plane plane other weights sw sh sigma)
+        (setf (nl-canvas-native--state-where to) 'native)
+        (nl-canvas-native--pass 'tint plane (nl-canvas-native--addr to) n
+                                (logand (ash color -8) #xffffff))
+        (list out (- ix margin) (- iy margin))))))
+
 (defun nl-canvas-native--image-data (_canvas _sx _sy _width _height) nil)
 
 (defun nl-canvas-native--bytes (canvas)
@@ -1423,7 +1905,7 @@ Calling it again, or on an ordinary canvas, does nothing."
       (setf (nl-canvas-native--state-addr state) nil)
       (setq nl-canvas-native--registry
             (cl-delete addr nl-canvas-native--registry :key #'cadr))
-      (nl-canvas-native--unmap addr (nl-canvas-native--state-bytes state)))))
+      (nl-canvas-native--free addr (nl-canvas-native--state-bytes state)))))
 
 ;;;; Public functions
 
@@ -1456,15 +1938,17 @@ It needs nl-ndarray 0.2.3 or later; older assemblers lack instructions."
   (let* ((width (nl-canvas--canvas-width canvas))
          (height (nl-canvas--canvas-height canvas))
          (bytes (* 4096 (/ (+ (* 4 width height) 4095) 4096))))
-    (when (> (setq nl-canvas-native--since-reclaim
-                   (+ nl-canvas-native--since-reclaim bytes))
-             nl-canvas-native-reclaim-bytes)
-      (nl-canvas-native-reclaim))
-    (let ((state (nl-canvas-native--state-make
-                  :addr (nl-canvas-native--map bytes) :bytes bytes
-                  :where where :limit limit :leave leave
-                  :width width :height height))
-          (table (make-hash-table :test 'eq :weakness 'key)))
+    (let* ((addr (or (nl-canvas-native--take bytes (* 4 width height))
+                     (progn
+                       (when (> (setq nl-canvas-native--since-reclaim
+                                      (+ nl-canvas-native--since-reclaim bytes))
+                                nl-canvas-native-reclaim-bytes)
+                         (nl-canvas-native-reclaim))
+                       (nl-canvas-native--map bytes))))
+           (state (nl-canvas-native--state-make
+                   :addr addr :bytes bytes :where where :limit limit
+                   :leave leave :width width :height height))
+           (table (make-hash-table :test 'eq :weakness 'key)))
       (puthash state t table)
       (push (cons table (cons (nl-canvas-native--state-addr state) bytes))
             nl-canvas-native--registry)
@@ -1477,6 +1961,7 @@ It needs nl-ndarray 0.2.3 or later; older assemblers lack instructions."
              :picture #'nl-canvas-native--picture
              :composite #'nl-canvas-native--composite
              :blur #'nl-canvas-native--blur
+             :shadow #'nl-canvas-native--shadow
              :layer #'nl-canvas-native--layer
              :release #'nl-canvas-native-release
              :image-data #'nl-canvas-native--image-data

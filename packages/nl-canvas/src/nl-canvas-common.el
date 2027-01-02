@@ -69,7 +69,8 @@
   image-data    ; (canvas sx sy width height)
   bytes         ; (canvas): (BYTES . OPAQUE), straight ARGB32 it has ready, or nil
   over          ; (canvas background): opaque bytes over #xRRGGBB, or nil
-  data)
+  data
+  shadow)       ; (layer color dx dy sigma): (SHADOW X Y), or nil
 
 ;;;; Frames
 

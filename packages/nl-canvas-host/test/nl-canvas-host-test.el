@@ -726,7 +726,7 @@ requestAnimationFrame(frame);
       (nl-canvas-host-close host))))
 
 (ert-deftest nl-canvas-host-leaving-machine-code ()
-  "Conic gradients and shadows move a page from machine code to Lisp."
+  "Conic gradients and blend modes move a page from machine code to Lisp."
   (unless (and (require 'nl-canvas-native nil t) (nl-canvas-native-available-p))
     (ert-skip "no machine code"))
   (when (getenv "NL_GPU_LISP") (add-to-list 'load-path (getenv "NL_GPU_LISP")))
@@ -737,8 +737,12 @@ requestAnimationFrame(frame);
     (pcase-dolist (`(,draw ,to)
                    `(("a.fillStyle = g; a.fillRect(0, 5 * n, 150, 4);"
                       reads-often)
-                     ("a.shadowBlur = 3; a.shadowColor = 'black'; a.fillRect(9, 9, 20, 20); a.shadowColor = 'transparent';"
+                     ("a.globalCompositeOperation = 'multiply'; a.fillRect(9, 9, 20, 20); a.globalCompositeOperation = 'source-over';"
                       reads-often)
+                     ("a.shadowBlur = 3; a.shadowColor = 'black'; a.fillRect(9, 9, 20, 20); a.shadowColor = 'transparent';"
+                      native)
+                     ("a.globalCompositeOperation = 'lighter'; a.fillRect(9, 9, 20, 20); a.globalCompositeOperation = 'source-over';"
+                      native)
                      ("a.fillStyle = l; a.fillRect(0, 5 * n, 150, 4); a.drawImage(s, n, 9, 33.5, 20);"
                       native)
                      ("" native)))

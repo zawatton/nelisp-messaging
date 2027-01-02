@@ -29,11 +29,14 @@ CPU) =nl-canvas-native-create= returns a canvas without the back end.
 - =nl-canvas-draw-image= of another native canvas, unscaled on whole pixels
   (this is how the chart copies its fixed layer).
 - The frame bytes for a window, over its background.
+- The eleven Porter-Duff compositing modes, through clip masks too.
+- Shadows and the =blur()= filter, with the pixels of the Lisp code.
 
 - =nl-canvas-native-coverage=: how much of each pixel a shape covers, used by
   nl-canvas-gpu for the shapes which it does not leave to the GPU.
 
-Anything else (patterns, conic gradients, effects, reading pixels) is done by nl-canvas in Lisp.  So are
+Anything else (patterns, conic gradients, the blend modes such as =multiply=, the
+filters other than =blur()=, reading pixels) is done by nl-canvas in Lisp.  So are
 a picture drawn onto itself, one enlarged with the smoothing quality =high=,
 and numbers of extreme size (a gradient line shorter than 0.000001, say).  The whole
 picture is then copied back to Lisp, and to the mapping again by the next
@@ -52,7 +55,9 @@ pages.  =(nl-canvas-native-detach CANVAS &optional DISCARD)= ends it at once.
 
 * Memory
 
-=nl-canvas-native-release= frees the mapping.  Canvases which are only dropped
+=nl-canvas-native-release= frees the canvas.  Its mapping is kept for the next one
+of the same size, at most 32 MB of them, because layers are made many times a
+frame.  Canvases which are only dropped
 are found through weak hash tables after a garbage collection, once
 =nl-canvas-native-reclaim-bytes= have been mapped since the last look.
 

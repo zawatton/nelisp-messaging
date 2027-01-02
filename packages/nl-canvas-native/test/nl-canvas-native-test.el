@@ -227,6 +227,243 @@
     (should-not (nl-canvas-native-coverage '([0 0 9 0 9 9]) nil -1 0 9 9))
     (should-not (nl-canvas-native-coverage '([0 0 9 0 9 9]) nil 0 0 0 9))))
 
+;;;; Compositing, blur and shadows
+
+(defconst nl-canvas-native-test--modes
+  '(source-over source-in source-out source-atop destination-over
+    destination-in destination-out destination-atop xor copy lighter))
+
+(defun nl-canvas-native-test--pick (next list)
+  (nth (funcall next (length list)) list))
+
+(defun nl-canvas-native-test--noise (canvas next)
+  "Put pixels chosen by NEXT into CANVAS, with many alphas of 0 and 255."
+  (let ((pixels (nl-canvas--pixels canvas)))
+    (dotimes (i (length pixels))
+      (aset pixels i
+            (logior (ash (funcall next 256) 24) (ash (funcall next 256) 16)
+                    (ash (funcall next 256) 8)
+                    (pcase (funcall next 6)
+                      (0 0) (1 255) (2 1) (_ (funcall next 256))))))))
+
+(defun nl-canvas-native-test--twins (w h next native)
+  "Return a W by H canvas of noise, a native one when NATIVE is non-nil."
+  (let ((c (if native (nl-canvas-native-create w h) (nl-canvas-create w h))))
+    (nl-canvas-native-test--noise c next)
+    c))
+
+(defun nl-canvas-native-test--offset (next size)
+  (if (= (funcall next 12) 0)
+      (nl-canvas-native-test--pick next '(1000000000 -1000000000))
+    (- (funcall next (* 3 size)) (* 3 (/ size 2)))))
+
+(defun nl-canvas-native-test--composite (seed native)
+  "Composite noise on noise by every mode; return the pixels."
+  (let* ((next (nl-canvas-native-test--random seed))
+         (w (1+ (funcall next 20))) (h (1+ (funcall next 14)))
+         (c (nl-canvas-native-test--twins w h next native))
+         (out nil))
+    (when (= (% seed 2) 0)
+      (nl-canvas-begin-path c)
+      (nl-canvas-arc c (funcall next w) (funcall next h) (1+ (funcall next w)) 0 7)
+      (nl-canvas-clip c))
+    (dolist (mode nl-canvas-native-test--modes)
+      (let* ((layer (nl-canvas-native-test--twins
+                     (1+ (funcall next 24)) (1+ (funcall next 18)) next
+                     (and (= (funcall next 2) 0) native)))
+             (x (nl-canvas-native-test--offset next w))
+             (y (nl-canvas-native-test--offset next h)))
+        (nl-canvas--composite c layer x y mode)
+        (push (nl-canvas-native-test--pixels c) out)
+        (nl-canvas-native-release layer)))
+    (nl-canvas-native-release c)
+    out))
+
+(defconst nl-canvas-native-test--sigmas '(0 0.01 0.5 1.9 2 5 20))
+
+(defun nl-canvas-native-test--planes (seed native)
+  "Blur a layer of noise and make its shadow; return the pixels."
+  (let* ((next (nl-canvas-native-test--random seed))
+         (w (if (= (% seed 5) 0) 1 (1+ (funcall next 30))))
+         (h (if (= (% seed 5) 1) 1 (1+ (funcall next 20))))
+         (sigma (nth (% seed 7) nl-canvas-native-test--sigmas))
+         (layer (nl-canvas-native-test--twins w h next native))
+         (offset (lambda () (/ (- (funcall next 4000) 2000) 256.0)))
+         (dx (funcall offset)) (dy (funcall offset))
+         (color (logior (ash (funcall next #x1000000) 8)
+                        (nl-canvas-native-test--pick next '(0 1 128 255 255))))
+         (shadow (nl-canvas--shadow-layer layer color dx dy sigma))
+         (first (nl-canvas-native-test--pixels (car shadow))))
+    (nl-canvas--blur-layer layer sigma)
+    (prog1 (list first (cdr shadow) (nl-canvas-native-test--pixels layer))
+      (nl-canvas-native-release (car shadow))
+      (nl-canvas-native-release layer))))
+
+(defun nl-canvas-native-test--effects (c next)
+  "Draw on the canvas C with modes, shadows and blur chosen by NEXT."
+  (let ((picture (nl-canvas-create-like c 12 9))
+        (gradient (nl-canvas-create-linear-gradient 0 0 50 30)))
+    (nl-canvas-add-color-stop gradient 0 "rgba(200,0,40,0.8)")
+    (nl-canvas-add-color-stop gradient 1 "#06c")
+    (nl-canvas-set-fill-style picture "rgba(10,200,40,0.5)")
+    (nl-canvas-fill-rect picture 0 0 9 9)
+    (nl-canvas-set-fill-style picture "#c00")
+    (nl-canvas-fill-rect picture 2.5 3 9 4)
+    (nl-canvas-set-fill-style c "rgba(30,60,90,0.7)")
+    (nl-canvas-fill-rect c 5 3 40 25)
+    (dotimes (_ 4)
+      (nl-canvas-save c)
+      (nl-canvas-set-global-composite-operation
+       c (symbol-name (nl-canvas-native-test--pick
+                       next nl-canvas-native-test--modes)))
+      (nl-canvas-set-global-alpha
+       c (nl-canvas-native-test--pick next '(1.0 1.0 0.5 0.03)))
+      (nl-canvas-set-fill-style
+       c (nl-canvas-native-test--pick
+          next (list "#3060c0" "rgba(200,30,40,0.5)" gradient "#fff")))
+      (when (= (funcall next 4) 0)
+        (nl-canvas-begin-path c)
+        (nl-canvas-arc c 25 18 (+ 5 (funcall next 25)) 0 7)
+        (nl-canvas-clip c))
+      (when (= (funcall next 5) 0)
+        (nl-canvas-begin-path c)
+        (nl-canvas-rect c 5.5 7 (+ 5 (funcall next 40)) (+ 5 (funcall next 25)))
+        (nl-canvas-clip c))
+      (when (< (funcall next 4) 3)
+        (nl-canvas-set-shadow-color
+         c (nl-canvas-native-test--pick
+            next '("#000" "rgba(0,0,0,0.5)" "rgba(250,100,0,0.9)"
+                   "rgba(0,0,0,0)")))
+        (nl-canvas-set-shadow-blur
+         c (* 2 (nl-canvas-native-test--pick
+                 next '(0 0.01 0.5 1.9 2 2 5 20))))
+        (nl-canvas-set-shadow-offset-x
+         c (nl-canvas-native-test--pick next '(0 3 -4.5 7.3 -0.25 60)))
+        (nl-canvas-set-shadow-offset-y
+         c (nl-canvas-native-test--pick next '(0 2 -3.75 5.1 0.5 -40))))
+      (when (= (funcall next 4) 0)
+        (nl-canvas-set-filter
+         c (nl-canvas-native-test--pick
+            next '("blur(0.5px)" "blur(1.9px)" "blur(3px)" "blur(9px)"))))
+      (pcase (funcall next 4)
+        (0 (nl-canvas-draw-image c picture (- (funcall next 60) 8)
+                                 (- (funcall next 40) 6)))
+        (1 (nl-canvas-begin-path c)
+           (nl-canvas-arc c (- (funcall next 90) 20) (- (funcall next 60) 15)
+                          (1+ (funcall next 14)) 0 7)
+           (nl-canvas-fill c))
+        (_ (nl-canvas-fill-rect c (- (funcall next 90) 20.5)
+                                (- (funcall next 60) 15)
+                                (funcall next 30) (funcall next 20))))
+      (nl-canvas-restore c))
+    (nl-canvas--release-like picture)))
+
+(defun nl-canvas-native-test--effects-same (seed)
+  "Non-nil when scene SEED is the same on both, without downloads."
+  (let* ((background (if (= (% seed 3) 0) nil "#fff"))
+         (a (nl-canvas-create 53 37 background))
+         (b (nl-canvas-native-create 53 37 background))
+         (before nil))
+    (nl-canvas-native-test--effects a (nl-canvas-native-test--random seed))
+    (setq before nl-canvas-native-downloads)
+    (nl-canvas-native-test--effects b (nl-canvas-native-test--random seed))
+    (prog1 (and (or (not (nl-canvas-native-p b))
+                    (= before nl-canvas-native-downloads))
+                (equal (nl-canvas-native-test--pixels a)
+                       (nl-canvas-native-test--pixels b)))
+      (nl-canvas-native-release b))))
+
+(defun nl-canvas-native-test--wrong (kind count &optional from)
+  "The seeds below COUNT, from FROM, for which KIND differs from Lisp."
+  (cl-loop
+   for i below (- count (or from 0))
+   for seed = (+ i (or from 0))
+   unless (pcase kind
+            ('scenes (nl-canvas-native-test--effects-same seed))
+            ('composite (equal (nl-canvas-native-test--composite seed nil)
+                               (nl-canvas-native-test--composite seed t)))
+            ('planes (equal (nl-canvas-native-test--planes seed nil)
+                            (nl-canvas-native-test--planes seed t))))
+   collect seed))
+
+(ert-deftest nl-canvas-native-composite-modes ()
+  (should-not (nl-canvas-native-test--wrong 'composite
+                                            nl-canvas-native-test--seeds)))
+
+(ert-deftest nl-canvas-native-blur-and-shadow-layers ()
+  (should-not (nl-canvas-native-test--wrong 'planes
+                                            nl-canvas-native-test--seeds)))
+
+(ert-deftest nl-canvas-native-effect-scenes ()
+  (should-not (nl-canvas-native-test--wrong 'scenes
+                                            nl-canvas-native-test--seeds)))
+
+(ert-deftest nl-canvas-native-effects-constant-is-seen ()
+  (skip-unless (nl-canvas-native-available-p))
+  (unwind-protect
+      (progn
+        (setq nl-canvas-native--code nil)
+        (let ((nl-canvas-native--rounding 0))
+          (should (nl-canvas-native-test--wrong 'composite 4))
+          (should (nl-canvas-native-test--wrong 'planes 8))))
+    (setq nl-canvas-native--code nil))
+  (should-not (nl-canvas-native-test--wrong 'planes 8)))
+
+(defun nl-canvas-native-test--resident ()
+  "The resident pages of this process, or 0."
+  (condition-case nil
+      (with-temp-buffer
+        (insert-file-contents "/proc/self/statm")
+        (string-to-number (nth 1 (split-string (buffer-string)))))
+    (error 0)))
+
+(ert-deftest nl-canvas-native-many-shadows ()
+  (skip-unless (nl-canvas-native-available-p))
+  (let* ((c (nl-canvas-native-create 120 90 "#fff"))
+         (draw (lambda (n)
+                 (dotimes (i n)
+                   (nl-canvas-fill-rect c (% i 80) (% i 50)
+                                        (+ 10 (% i 3)) 12)))))
+    (nl-canvas-set-shadow-color c "rgba(0,0,0,0.5)")
+    (nl-canvas-set-shadow-blur c 6)
+    (funcall draw 10)
+    (let ((entries (length nl-canvas-native--registry))
+          (pages (nl-canvas-native-test--resident))
+          (downloads nl-canvas-native-downloads))
+      (funcall draw 300)
+      (should (<= (length nl-canvas-native--registry) entries))
+      (should (= downloads nl-canvas-native-downloads))
+      (garbage-collect)
+      (when (> pages 0)
+        (let ((after (nl-canvas-native-test--resident)))
+          (message "resident pages before and after: %d %d" pages after)
+          ;; The Lisp heap and the kept mappings may grow, not the mappings
+          ;; of all the shadows.
+          (should (< (- after pages) 16384)))))
+    (nl-canvas-native-release c)))
+
+(ert-deftest nl-canvas-native-released-mappings ()
+  "A reused mapping starts transparent, and few bytes of them are kept."
+  (skip-unless (nl-canvas-native-available-p))
+  (let ((c (nl-canvas-native-create 33 21 "#fff")))
+    (nl-canvas-native-release c)
+    (should-error (nl-canvas-native-test--pixels c))
+    (let ((new (nl-canvas-native-create 30 20))
+          (want (nl-canvas-create 30 20)))
+      (dolist (x (list new want))
+        (nl-canvas-set-fill-style x "rgba(1,2,3,0.5)")
+        (nl-canvas-fill-rect x 2 2 5 5))
+      (should (equal (nl-canvas-native-test--pixels new)
+                     (nl-canvas-native-test--pixels want)))
+      (nl-canvas-native-release new)))
+  (dotimes (_ 12)
+    (nl-canvas-native-release (nl-canvas-native-create 1024 1024)))
+  (let ((held (mapcar (lambda (_) (nl-canvas-native-create 1024 1024))
+                      '(1 2 3 4 5 6 7 8 9 10 11 12))))
+    (mapc #'nl-canvas-native-release held))
+  (should (<= (cl-loop for e in nl-canvas-native--free sum (cdr e))
+              nl-canvas-native--free-limit)))
+
 ;; Mixed drawing, which Lisp and machine code do in turn.
 (defun nl-canvas-native-test--mixed (c)
   (let (out (g (nl-canvas-create-linear-gradient 0 0 40 0)))
