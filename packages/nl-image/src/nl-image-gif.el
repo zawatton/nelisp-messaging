@@ -249,6 +249,8 @@ Return the number of values written."
 
 (defun nl-image-gif-frames (data first)
   "Return the frames of the GIF DATA, only one when FIRST is non-nil."
+  (or
+   (nl-image-gif-native-frames data first)
   (let ((width nil) (height nil) (canvas nil)
         (frames nil) (count 0))
     (nl-image-gif--walk
@@ -279,7 +281,9 @@ Return the number of values written."
        (not first)))
     (unless frames
       (nl-image--error 'bad-data "no image"))
-    (nreverse frames)))
+    (nreverse frames))))
 
 (provide 'nl-image-gif)
+;; Machine code for the frames; it needs the definitions above.
+(require 'nl-image-gif-native)
 ;;; nl-image-gif.el ends here
