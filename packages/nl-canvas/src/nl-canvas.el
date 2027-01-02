@@ -967,10 +967,13 @@ RULE may be given in place of PATH."
     (if found
         (setf (nl-canvas--state-mask st) (nth 2 found)
               (nl-canvas--state-bounds st) (nth 3 found))
-      (let ((rect (nl-canvas--upright-rect polygons)))
-        (if rect
-            (nl-canvas--clip-rect st old rect bounds width height)
-          (nl-canvas--clip-raster st old polygons evenodd bounds width height)))
+      (let* ((rect (nl-canvas--upright-rect polygons))
+             (b (nl-canvas--canvas-backend canvas))
+             (clip (and b (nl-canvas--backend-clip b))))
+        (unless (and clip (funcall clip canvas st old polygons evenodd bounds rect))
+          (if rect
+              (nl-canvas--clip-rect st old rect bounds width height)
+            (nl-canvas--clip-raster st old polygons evenodd bounds width height))))
       (push (list old key (nl-canvas--state-mask st) (nl-canvas--state-bounds st))
             nl-canvas--clips)
       (when (nthcdr nl-canvas--clips-kept nl-canvas--clips)

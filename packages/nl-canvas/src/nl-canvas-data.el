@@ -40,7 +40,9 @@ Outside the canvas they are transparent."
   (when (< width 0) (setq sx (+ sx width) width (- width)))
   (when (< height 0) (setq sy (+ sy height) height (- height)))
   (let ((b (nl-canvas--canvas-backend canvas)))
-    (or (and b (funcall (nl-canvas--backend-image-data b) canvas sx sy width height))
+    (or (and b (nl-canvas--backend-read-data b)
+             (funcall (nl-canvas--backend-read-data b) canvas sx sy width height))
+        (and b (funcall (nl-canvas--backend-image-data b) canvas sx sy width height))
         (nl-canvas--get-image-data canvas sx sy width height))))
 
 (defun nl-canvas--get-image-data (canvas sx sy width height)
@@ -91,7 +93,11 @@ With the four DIRTY arguments only that rectangle of IMAGE is copied."
              (right (min width (+ x0 rw) (- w dx)))
              (y (max 0 y0 (- dy)))
              (bottom (min height (+ y0 rh) (- h dy)))
-             (pixels (progn
+             (pixels (if (let* ((b (nl-canvas--canvas-backend canvas))
+                                (write (and b (nl-canvas--backend-write-data b))))
+                           (and write (funcall write canvas data width
+                                               left y right bottom dx dy)))
+                         (setq bottom y) ; done: no rows are left
                        ;; Replacing everything needs no reading back.
                        (when (and (nl-canvas--canvas-backend canvas)
                                   (= (- right left) w) (= (- bottom y) h))

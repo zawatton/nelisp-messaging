@@ -71,7 +71,10 @@
   over          ; (canvas background): opaque bytes over #xRRGGBB, or nil
   data
   shadow        ; (layer color dx dy sigma): (SHADOW X Y), or nil
-  stroke)       ; (canvas subpaths style): non-nil when drawn
+  stroke        ; (canvas subpaths style): non-nil when drawn
+  read-data     ; (canvas sx sy width height): image data, or nil
+  write-data    ; (canvas data width left top right bottom dx dy): non-nil
+  clip)         ; (canvas state old-mask polygons evenodd bounds rect)
 
 ;;;; Frames
 
