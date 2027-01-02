@@ -18,7 +18,7 @@
 (require 'nl-canvas-native)
 
 (defconst nl-canvas-native-path-test--seeds
-  (string-to-number (or (getenv "NL_CANVAS_PATH_SEEDS") "14")))
+  (string-to-number (or (getenv "NL_CANVAS_PATH_SEEDS") "30")))
 
 (defconst nl-canvas-native-path-test--first
   (string-to-number (or (getenv "NL_CANVAS_PATH_FIRST") "0")))
@@ -39,7 +39,7 @@
   (let ((v (lambda ()
              (+ (- (funcall next 110) 10) (/ (funcall next 64) 64.0)))))
     (dotimes (_ (1+ (funcall next 7)))
-      (pcase (funcall next 11)
+      (pcase (funcall next 12)
         (0 (nl-canvas-move-to c (funcall v) (funcall v)))
         (1 (nl-canvas-line-to c (funcall v) (funcall v)))
         (2 (nl-canvas-bezier-curve-to c (funcall v) (funcall v) (funcall v)
@@ -62,7 +62,15 @@
              (1 (nl-canvas-scale c 1.25 0.75))
              (2 (nl-canvas-translate c 3.5 -2))
              (_ (nl-canvas-reset-transform c))))
-        (_ (nl-canvas-rect c (funcall v) (funcall v) (funcall v) (funcall v)))))))
+        (10 (nl-canvas-rect c (funcall v) (funcall v) (funcall v) (funcall v)))
+        ;; Text outlines: subpaths whose points are not counted.
+        (_ (setf (nl-canvas--canvas-path c)
+                 (append (nl-canvas--glyph-subpaths
+                          (nl-canvas--state-matrix (nl-canvas--st c))
+                          '(([2 2] [20 3] [30 10 22 25] [15 35 8 30 2 2])
+                            ([8 8] [8 14] [14 14] [14 8]))
+                          1.0 (funcall v) (funcall v))
+                         (nl-canvas--canvas-path c))))))))
 
 (defun nl-canvas-native-path-test--style (c next)
   (let ((style (pcase (funcall next 6)
@@ -249,8 +257,10 @@
         (3 (setcdr (last data) (list (cons 0.5 0.25))))))))
 
 (ert-deftest nl-canvas-native-path-damaged-input ()
+  ;; The machine code is called directly: Lisp takes for ever to draw some of
+  ;; what it hands back.
   (skip-unless (nl-canvas-native-available-p))
-  (dotimes (seed (* 3 nl-canvas-native-path-test--seeds))
+  (dotimes (seed (* 5 nl-canvas-native-path-test--seeds))
     (let ((c (nl-canvas-native-create 90 60))
           (next (nl-canvas-native-path-test--random (+ seed 1000))))
       (unwind-protect
@@ -259,8 +269,15 @@
             (nl-canvas-native-path-test--style c next)
             (ignore-errors (nl-canvas-native-path-test--segments c next))
             (nl-canvas-native-path-test--damage c next)
-            (ignore-errors (nl-canvas-fill c))
-            (ignore-errors (nl-canvas-stroke c)))
+            (let* ((st (nl-canvas--st c))
+                   (m (nl-canvas--state-matrix st))
+                   (inv (nl-canvas--invert m))
+                   (path (nl-canvas--canvas-path c)))
+              (ignore-errors
+                (nl-canvas-native-path--fill c path nil #x3060c0ff))
+              (ignore-errors
+                (when (and inv (nl-canvas-native-path--strokes path st m inv))
+                  (nl-canvas-native--paint c 'outlines nil #x3060c0ff)))))
         (nl-canvas-native-release c))))
   ;; Nothing was broken: a picture is still drawn as it should be.
   (should-not (nl-canvas-native-path-test--differing 0 4)))

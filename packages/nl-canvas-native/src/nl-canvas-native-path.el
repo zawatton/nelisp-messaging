@@ -487,6 +487,7 @@ DATA does not have COUNT points."
         (curve (nl-canvas-native--kernel 'path-curve))
         (k 0)                           ; points done, from the newest
         (ok t))
+    (nl-canvas-native-path--putf params three nl-canvas-native-path--three)
     (while (and ok data)
       (let ((e (car data))
             (rest (cdr data)))
@@ -519,8 +520,6 @@ DATA does not have COUNT points."
               (ptr-call-typed put 15 (float (aref e 2)) (float (aref e 3))
                               (float (aref e 4)) (float (aref e 5))
                               params (/ (nl-canvas-native-path--at x2) 8))
-              (nl-canvas-native-path--putf params three
-                                           nl-canvas-native-path--three)
               (nl-canvas-native-path--put params n n)
               ;; The point 1 is the oldest.
               (if newest-first
@@ -628,11 +627,12 @@ Return nil when a subpath is not as expected."
             nl-canvas-native--outline-points
             (nl-canvas-native-path--get params npoints)))))
 
-(defun nl-canvas-native-path--round (src count raw nidx idx first last dots two
-                                         inv m hw scale)
+(defun nl-canvas-native-path--round (src count raw nidx idx centres dots two
+                                         hw scale k)
   "Append the round joins and caps of one polyline.
 SRC holds its COUNT points, device points when RAW, and IDX the NIDX triples of
-the joins.  DOTS asks for the cap at FIRST, TWO also for the one at LAST."
+the joins.  DOTS asks for the cap at the user point at CENTRES, TWO also for
+the one 24 * (TWO) bytes further.  K is the square root of HW times SCALE."
   (let* ((params (nl-canvas-native-path--block))
          (geo (nl-canvas-native-path--buffer 5 (+ (* 48 nidx) 32)))
          (records (nl-canvas-native-path--buffer
@@ -640,86 +640,105 @@ the joins.  DOTS asks for the cap at FIRST, TWO also for the one at LAST."
                         (* 8 (+ 16384 402)))))
          (angles (+ records (* 32 nl-canvas-native-path--records)))
          (put (nl-ndarray-packed--kernel 'put4))
-         (k (sqrt (* hw scale)))
          (nrec 0)
          (used 0)                       ; words of angles
          (slots 0)                      ; words of outlines
          (pi nl-canvas--pi)
          (j (1- nidx)))
-    (nl-canvas-native-path--put params src src)
-    (nl-canvas-native-path--put params idx idx)
-    (nl-canvas-native-path--put params count count)
-    (nl-canvas-native-path--put params raw (if raw 1 0))
-    (nl-canvas-native-path--put params nrec nidx)
-    (nl-canvas-native-path--put params out geo)
-    (nl-canvas-native-path--put params first first)
-    (nl-canvas-native-path--put params last last)
-    (when raw
-      (nl-canvas-native-path--putm params (/ (nl-canvas-native-path--at i0) 8)
-                                   inv))
-    (nl-canvas-native-path--putm params (/ (nl-canvas-native-path--at m0) 8) m)
-    (nl-canvas-native-path--putf params hw hw)
-    (nl-canvas-native--call 'path-join params)
-    (unless (= (nl-canvas-native-path--get params status) 0)
-      (error "nl-canvas-native: join out of bounds"))
+    (when (> nidx 0)
+      (nl-canvas-native-path--put params src src)
+      (nl-canvas-native-path--put params idx idx)
+      (nl-canvas-native-path--put params count count)
+      (nl-canvas-native-path--put params raw (if raw 1 0))
+      (nl-canvas-native-path--put params nrec nidx)
+      (nl-canvas-native-path--put params out geo)
+      (nl-canvas-native-path--put params first 0)
+      (nl-canvas-native-path--put params last 0)
+      (nl-canvas-native--call 'path-join params)
+      (unless (= (nl-canvas-native-path--get params status) 0)
+        (error "nl-canvas-native: join out of bounds")))
     (when dots
       (let* ((n (max 2 (min 200 (ceiling (* (abs (* 2 pi)) k 0.9)))))
              (table (nl-canvas-native-path--circle n))
-             (caps (+ geo (* 48 nidx))))
-        (dolist (at (if two (list (+ caps 16) caps) (list caps)))
+             (at (if two (+ centres two) centres)))
+        (while at
           (let ((r (+ records (* 32 nrec))))
             (ptr-write-u64 r 0 at)
             (ptr-write-u64 r 8 0)
             (ptr-write-u64 r 16 n)
             (ptr-write-u64 r 24 table))
           (setq nrec (1+ nrec)
-                slots (+ slots 1 (* 2 (1+ n)))))))
+                slots (+ slots 1 (* 2 (1+ n)))
+                at (and (> at centres) centres)))))
     (while (>= j 0)
       (let ((cross (nl-ndarray-packed--peek geo (+ (* 6 j) 4)))
             (dot (nl-ndarray-packed--peek geo (+ (* 6 j) 5))))
         (unless (and (> dot 0) (< (* (abs cross) hw scale) 0.2))
-          (let* ((from (nl-canvas--atan2
-                        (nl-ndarray-packed--peek geo (+ (* 6 j) 3))
-                        (nl-ndarray-packed--peek geo (+ (* 6 j) 2))))
-                 (sweep (if (< (abs cross) 1e-9)
-                            (* (if (> cross 0) -1.0 1.0) -1 pi)
-                          (nl-canvas--atan2 cross dot)))
-                 (n (max 2 (min 200 (ceiling (* (abs sweep) k 0.9)))))
-                 (table (+ angles (* 8 used)))
-                 (r (+ records (* 32 nrec)))
-                 (i 0))
-            (while (< i n)
-              (let ((a (+ from (* sweep (/ (float i) n))))
-                    (b (+ from (* sweep (/ (float (1+ i)) n)))))
-                (ptr-call-typed put 15 (cos a) (sin a) (cos b) (sin b)
-                                table (* 2 i))
-                (setq i (+ i 2))))
-            (when (= i n)
-              (let ((a (+ from (* sweep (/ (float i) n)))))
-                (nl-ndarray-packed--poke table (* 2 i) (cos a))
-                (nl-ndarray-packed--poke table (1+ (* 2 i)) (sin a))))
-            (ptr-write-u64 r 0 (+ geo (* 48 j)))
-            (ptr-write-u64 r 8 1)
-            (ptr-write-u64 r 16 n)
-            (ptr-write-u64 r 24 table)
-            (setq nrec (1+ nrec)
-                  used (+ used (* 2 (1+ n)))
-                  slots (+ slots 1 (* 2 (+ n 2)))))))
+            (let* ((from (nl-canvas--atan2
+                          (nl-ndarray-packed--peek geo (+ (* 6 j) 3))
+                          (nl-ndarray-packed--peek geo (+ (* 6 j) 2))))
+                   (sweep (if (< (abs cross) 1e-9)
+                              (* (if (> cross 0) -1.0 1.0) -1 pi)
+                            (nl-canvas--atan2 cross dot)))
+                   (n (max 2 (min 200 (ceiling (* (abs sweep) k 0.9)))))
+                   (table (+ angles (* 8 used)))
+                   (r (+ records (* 32 nrec)))
+                   (i 0))
+              (while (< i n)
+                (let ((a (+ from (* sweep (/ (float i) n))))
+                      (b (+ from (* sweep (/ (float (1+ i)) n)))))
+                  (ptr-call-typed put 15 (cos a) (sin a) (cos b) (sin b)
+                                  table (* 2 i))
+                  (setq i (+ i 2))))
+              (when (= i n)
+                (let ((a (+ from (* sweep (/ (float i) n)))))
+                  (nl-ndarray-packed--poke table (* 2 i) (cos a))
+                  (nl-ndarray-packed--poke table (1+ (* 2 i)) (sin a))))
+              (ptr-write-u64 r 0 (+ geo (* 48 j)))
+              (ptr-write-u64 r 8 1)
+              (ptr-write-u64 r 16 n)
+              (ptr-write-u64 r 24 table)
+              (setq nrec (1+ nrec)
+                    used (+ used (* 2 (1+ n)))
+                    slots (+ slots 1 (* 2 (+ n 2)))))))
       (setq j (1- j))
       (when (or (>= nrec nl-canvas-native-path--records) (>= used 16384))
         (nl-canvas-native-path--arcs records nrec slots)
         (setq nrec 0 used 0 slots 0)))
     (nl-canvas-native-path--arcs records nrec slots)))
 
-(defun nl-canvas-native-path--line (data count src closed raw st inv m scale)
-  "Add the pieces of one polyline of COUNT points to the outlines.
-The points are the elements DATA of a subpath, or when DATA is nil those at
-SRC.  RAW says they are device points.  Return nil when DATA is not as
-expected."
+(defun nl-canvas-native-path--setup (st inv m scale)
+  "Write what all polylines of one stroke share.
+Return (PARAMS ROUND CAPS HALF-WIDTH SCALE ROOT)."
   (let* ((params (nl-canvas-native--line-params))
+         (path (nl-canvas-native-path--block))
          (hw (/ (nl-canvas--state-line-width st) 2.0))
          (cap (nl-canvas--state-line-cap st))
          (join (nl-canvas--state-line-join st))
+         (round (or (eq cap 'round) (eq join 'round))))
+    (nl-canvas-native-path--putm
+     params (/ (nl-canvas-native--at-slot i0) 8) inv)
+    (nl-canvas-native-path--putm params (/ (nl-canvas-native--at-slot m0) 8) m)
+    (nl-canvas-native--putf params hw hw)
+    (nl-canvas-native--putf params scaling scale)
+    (nl-canvas-native--putf params miter (nl-canvas--state-miter-limit st))
+    (nl-canvas-native--put params square (if (eq cap 'square) 1 0))
+    (nl-canvas-native--put params join (cond ((eq join 'round) 2)
+                                             ((eq join 'miter) 0)
+                                             (t 1)))
+    (when round
+      (nl-canvas-native-path--putm path (/ (nl-canvas-native-path--at i0) 8) inv)
+      (nl-canvas-native-path--putm path (/ (nl-canvas-native-path--at m0) 8) m)
+      (nl-canvas-native-path--putf path hw hw))
+    (list params round (eq cap 'round) hw scale
+          (and round (sqrt (* hw scale))))))
+
+(defun nl-canvas-native-path--line (data count src closed raw job)
+  "Add the pieces of one polyline of COUNT points to the outlines.
+The points are the elements DATA of a subpath, or when DATA is nil those at
+SRC.  RAW says they are device points.  JOB is what `nl-canvas-native-path--setup'
+returned.  Return nil when DATA is not as expected."
+  (let* ((params (car job))
          (work (car (setq nl-canvas-native--work
                           (nl-canvas-native--grow nl-canvas-native--work
                                                   (* 64 (1+ count))))))
@@ -729,27 +748,17 @@ expected."
             ok (nl-canvas-native-path--write data count work nil)))
     (when ok
       (nl-canvas-native--outline-room (+ (* 18 count) 8))
-      (nl-canvas-native--put params src src)
-      (nl-canvas-native--put params ubuf (+ work (* 16 count)))
-      (nl-canvas-native--put params idx (+ work (* 40 count)))
-      (nl-canvas-native--put params n count)
-      (nl-canvas-native--put params closed (if closed 1 0))
-      (nl-canvas-native--put params raw (if raw 1 0))
-      (when raw
-        (nl-canvas-native-path--putm
-         params (/ (nl-canvas-native--at-slot i0) 8) inv))
-      (nl-canvas-native-path--putm
-       params (/ (nl-canvas-native--at-slot m0) 8) m)
-      (nl-canvas-native--putf params hw hw)
-      (nl-canvas-native--putf params scaling scale)
-      (nl-canvas-native--putf params miter (nl-canvas--state-miter-limit st))
-      (nl-canvas-native--put params square (if (eq cap 'square) 1 0))
-      (nl-canvas-native--put params join (cond ((eq join 'round) 2)
-                                               ((eq join 'miter) 0)
-                                               (t 1)))
       (let* ((base (car nl-canvas-native--outline))
-             (out (+ base (* 8 nl-canvas-native--outline-used))))
-        (nl-canvas-native--put params out out)
+             (ubuf (+ work (* 16 count)))
+             (idx (+ work (* 40 count))))
+        (nl-canvas-native--put params src src)
+        (nl-canvas-native--put params ubuf ubuf)
+        (nl-canvas-native--put params idx idx)
+        (nl-canvas-native--put params n count)
+        (nl-canvas-native--put params closed (if closed 1 0))
+        (nl-canvas-native--put params raw (if raw 1 0))
+        (nl-canvas-native--put params out
+                               (+ base (* 8 nl-canvas-native--outline-used)))
         (nl-canvas-native--put params npieces nl-canvas-native--outline-polys)
         (nl-canvas-native--put params npoints nl-canvas-native--outline-points)
         (nl-canvas-native--call 'stroke params)
@@ -758,21 +767,20 @@ expected."
               nl-canvas-native--outline-polys
               (nl-canvas-native--get params npieces)
               nl-canvas-native--outline-points
-              (nl-canvas-native--get params npoints)))
-      (let* ((nidx (nl-canvas-native--get params nidx))
-             (kept (nl-canvas-native--get params kept))
-             (dots (and (eq cap 'round)
-                        (or (< kept 2)
-                            (= (nl-canvas-native--get params closed) 0)))))
-        (when (or dots (> nidx 0))
-          (nl-canvas-native-path--round
-           src count raw nidx (+ work (* 40 count))
-           (nl-canvas-native--get params rawfirst)
-           (nl-canvas-native--get params rawlast)
-           dots (> kept 1) inv m hw scale))))
+              (nl-canvas-native--get params npoints))
+        (when (nth 1 job)               ; round joins or caps
+          (let* ((nidx (nl-canvas-native--get params nidx))
+                 (kept (nl-canvas-native--get params kept))
+                 (dots (and (nth 2 job)
+                            (or (< kept 2)
+                                (= (nl-canvas-native--get params closed) 0)))))
+            (when (or dots (> nidx 0))
+              (nl-canvas-native-path--round
+               src count raw nidx idx ubuf dots (and (> kept 1) (* 24 (1- kept)))
+               (nth 3 job) (nth 4 job) (nth 5 job)))))))
     ok))
 
-(defun nl-canvas-native-path--dashed (data count closed st inv m scale dash)
+(defun nl-canvas-native-path--dashed (data count closed inv job dash)
   "Add the pieces of one dashed subpath to the outlines.
 DASH is (PATTERN INDEX LEFT TOTAL).  Return `whole' when less than two points
 remain of it, and nil when Lisp has to do it."
@@ -826,7 +834,7 @@ remain of it, and nil when Lisp has to do it."
                       (let ((start (ptr-read-u64 dir (* 16 k)))
                             (points (ptr-read-u64 dir (+ (* 16 k) 8))))
                         (nl-canvas-native-path--line
-                         nil points (+ out (* 16 start)) nil nil st inv m scale))
+                         nil points (+ out (* 16 start)) nil nil job))
                       (setq k (1- k))))
                   t)))))))))
 
@@ -844,9 +852,12 @@ remain of it, and nil when Lisp has to do it."
 
 (defun nl-canvas-native-path--strokes (subpaths st m inv)
   "As `nl-canvas-native--outlines'; return nil when that has to do it."
-  (let ((scale (sqrt (max (+ (expt (aref m 0) 2) (expt (aref m 1) 2))
-                          (+ (expt (aref m 2) 2) (expt (aref m 3) 2)))))
-        (dash nil)
+  (let ((dash nil)
+        (job (nl-canvas-native-path--setup st inv m
+                                           (sqrt (max (+ (expt (aref m 0) 2)
+                                                         (expt (aref m 1) 2))
+                                                      (+ (expt (aref m 2) 2)
+                                                         (expt (aref m 3) 2))))))
         (ok t))
     (nl-canvas-native--outline-reset)
     (while (and ok subpaths)
@@ -859,12 +870,12 @@ remain of it, and nil when Lisp has to do it."
               (progn
                 (unless dash (setq dash (nl-canvas-native-path--dash st)))
                 (setq ok (nl-canvas-native-path--dashed
-                          data count closed st inv m scale dash))
+                          data count closed inv job dash))
                 (when (eq ok 'whole)
                   (setq ok (nl-canvas-native-path--line
-                            data count nil closed t st inv m scale))))
+                            data count nil closed t job))))
             (setq ok (nl-canvas-native-path--line
-                      data count nil closed t st inv m scale)))))
+                      data count nil closed t job)))))
       (setq subpaths (cdr subpaths)))
     ok))
 
@@ -880,7 +891,8 @@ remain of it, and nil when Lisp has to do it."
 (dolist (f '(nl-canvas-native-path--write nl-canvas-native-path--polygons
              nl-canvas-native-path--fill nl-canvas-native-path--circle
              nl-canvas-native-path--arcs nl-canvas-native-path--round
-             nl-canvas-native-path--line nl-canvas-native-path--dashed
+             nl-canvas-native-path--setup nl-canvas-native-path--line
+             nl-canvas-native-path--dashed
              nl-canvas-native-path--dash nl-canvas-native-path--strokes
              nl-canvas-native-path--outlines))
   (add-to-list 'nl-canvas--hot-functions f t))
