@@ -22,14 +22,36 @@
 
 (cl-defstruct (nl-canvas--font (:constructor nl-canvas--font-make) (:copier nil))
   file tables units ascent descent glyphs metrics hmetrics cmap cmap-format
-  loca-long cff cache)
+  loca-long cff cache
+  ;; Character to glyph and glyph to advance, as looked up before.
+  gids advances
+  ;; How often CACHE was emptied: what was made from the outlines is old then.
+  (epoch 0))
+
+(defconst nl-canvas-lookup-cache-limit 8192
+  "Number of glyph numbers or advances kept for a font before emptying.")
+
+(defconst nl-canvas-file-cache-limit (* 8 1024 1024)
+  "Bytes of font files kept in memory before all are dropped.")
+
+(defvar nl-canvas--file-cache (make-hash-table :test 'equal)
+  "Ranges read from font files: (FILE BEG . N) to (STAMP . BYTES).")
+
+(defvar nl-canvas--file-cache-bytes 0
+  "Total length of the strings in `nl-canvas--file-cache'.")
+
+(defvar nl-canvas--file-cache-age 2.0
+  "A file changed fewer seconds ago is read every time.
+Times may have whole seconds only, so a second change could look like none.")
 
 (defvar nl-canvas--fonts (make-hash-table :test 'equal)
   "Open fonts by (FILE . INDEX).")
 
 (defun nl-canvas-clear-font-cache ()
   "Forget all opened fonts and their glyph outlines."
-  (clrhash nl-canvas--fonts))
+  (clrhash nl-canvas--fonts)
+  (clrhash nl-canvas--file-cache)
+  (setq nl-canvas--file-cache-bytes 0))
 
 ;;; Reading numbers
 
@@ -40,11 +62,37 @@
 (defsubst nl-canvas--u24 (s i) (+ (* (aref s i) 65536) (nl-canvas--u16 s (1+ i))))
 (defsubst nl-canvas--u32b (s i) (+ (* (nl-canvas--u16 s i) 65536) (nl-canvas--u16 s (+ i 2))))
 
+(defun nl-canvas--read-range (file beg n)
+  "The N bytes of FILE at BEG, from memory while the file stays as it is.
+The result is shared and must not be changed."
+  (let* ((a (file-attributes file))
+         ;; Modification and change time, size and inode.
+         (stamp (and a (list (nth 5 a) (nth 6 a) (nth 7 a) (nth 10 a))))
+         (key (cons file (cons beg n)))
+         (hit (gethash key nl-canvas--file-cache)))
+    (if (and hit (equal (car hit) stamp))
+        (cdr hit)
+      (when hit
+        (remhash key nl-canvas--file-cache)
+        (setq nl-canvas--file-cache-bytes
+              (- nl-canvas--file-cache-bytes (length (cdr hit)))))
+      (let ((s (nl-canvas--read-file file beg (+ beg n))))
+        (when (and stamp (= (length s) n)
+                   (<= n (/ nl-canvas-file-cache-limit 2))
+                   (> (- (float-time) (float-time (nth 5 a)))
+                      nl-canvas--file-cache-age))
+          (when (> (+ nl-canvas--file-cache-bytes n) nl-canvas-file-cache-limit)
+            (clrhash nl-canvas--file-cache)
+            (setq nl-canvas--file-cache-bytes 0))
+          (puthash key (cons stamp s) nl-canvas--file-cache)
+          (setq nl-canvas--file-cache-bytes (+ nl-canvas--file-cache-bytes n)))
+        s))))
+
 (defun nl-canvas--font-read (file beg n)
   "Return N bytes of FILE at BEG; signal an error if fewer are there."
   (when (or (< beg 0) (< n 0) (> n (* 32 1024 1024)))
     (nl-canvas--error 'font "bad font offset"))
-  (let ((s (if (= n 0) "" (nl-canvas--read-file file beg (+ beg n)))))
+  (let ((s (if (= n 0) "" (nl-canvas--read-range file beg n))))
     (unless (= (length s) n)
       (nl-canvas--error 'font "font file %s ends early" file))
     s))
@@ -149,12 +197,20 @@
 
 (defun nl-canvas-font-glyph (font char)
   "Return the glyph number of CHAR in FONT, or 0 when it has none."
-  (condition-case nil
-      (let ((gid (if (= (nl-canvas--font-cmap-format font) 12)
-                     (nl-canvas--cmap12 (nl-canvas--font-cmap font) char)
-                   (nl-canvas--cmap4 (nl-canvas--font-cmap font) char))))
-        (if (< gid (nl-canvas--font-glyphs font)) gid 0))
-    (args-out-of-range (nl-canvas--error 'font "malformed cmap"))))
+  (let ((kept (nl-canvas--font-gids font)))
+    (unless kept
+      (setq kept (make-hash-table :test 'eql))
+      (setf (nl-canvas--font-gids font) kept))
+    (or (gethash char kept)
+        (condition-case nil
+            (let ((gid (if (= (nl-canvas--font-cmap-format font) 12)
+                           (nl-canvas--cmap12 (nl-canvas--font-cmap font) char)
+                         (nl-canvas--cmap4 (nl-canvas--font-cmap font) char))))
+              (unless (< gid (nl-canvas--font-glyphs font)) (setq gid 0))
+              (when (>= (hash-table-count kept) nl-canvas-lookup-cache-limit)
+                (clrhash kept))
+              (puthash char gid kept))
+          (args-out-of-range (nl-canvas--error 'font "malformed cmap"))))))
 
 (defun nl-canvas--cmap12 (s char)
   (let ((lo 0)
@@ -196,11 +252,19 @@
 
 (defun nl-canvas-font-advance (font gid)
   "Return the advance width of glyph GID of FONT in font units."
-  (let ((i (* 4 (max 0 (min gid (1- (nl-canvas--font-metrics font))))))
-        (hmtx (nl-canvas--font-hmetrics font)))
-    (if (and hmtx (<= (+ i 2) (length hmtx)))
-        (nl-canvas--u16 hmtx i)
-      (/ (nl-canvas--font-units font) 2))))
+  (let ((kept (nl-canvas--font-advances font)))
+    (unless kept
+      (setq kept (make-hash-table :test 'eql))
+      (setf (nl-canvas--font-advances font) kept))
+    (or (gethash gid kept)
+        (let ((i (* 4 (max 0 (min gid (1- (nl-canvas--font-metrics font))))))
+              (hmtx (nl-canvas--font-hmetrics font)))
+          (when (>= (hash-table-count kept) nl-canvas-lookup-cache-limit)
+            (clrhash kept))
+          (puthash gid (if (and hmtx (<= (+ i 2) (length hmtx)))
+                           (nl-canvas--u16 hmtx i)
+                         (/ (nl-canvas--font-units font) 2))
+                   kept)))))
 
 ;;; Outlines
 
@@ -218,7 +282,8 @@
                  (nl-canvas-error (signal (car err) (cdr err)))
                  (error (nl-canvas--error 'font "malformed glyph %d: %S" gid err)))))
           (when (>= (hash-table-count cache) nl-canvas-glyph-cache-limit)
-            (clrhash cache))
+            (clrhash cache)
+            (setf (nl-canvas--font-epoch font) (1+ (nl-canvas--font-epoch font))))
           (puthash gid (list outline) cache)
           outline))))
 

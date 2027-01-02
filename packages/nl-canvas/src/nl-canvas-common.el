@@ -76,6 +76,7 @@
   read-data     ; (canvas sx sy width height): image data, or nil
   write-data    ; (canvas data width left top right bottom dx dy): non-nil
   clip)         ; (canvas state old-mask polygons evenodd bounds rect)
+  text)         ; (canvas run matrix style): non-nil when drawn
 
 ;;;; Frames
 

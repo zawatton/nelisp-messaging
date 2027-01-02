@@ -1633,9 +1633,11 @@ FONTS the fonts stay as they were."
 
 (defun nl-canvas-fill-text (canvas text x y &optional max-width)
   "Draw TEXT at X, Y with the fill style."
-  (nl-canvas--paint canvas
-                    (nl-canvas--cached-text-polygons canvas text x y max-width)
-                    nil (nl-canvas--state-fill-style (nl-canvas--st canvas))))
+  (unless (nl-canvas--text-by-backend canvas text x y max-width
+                                      (nl-canvas--state-fill-style (nl-canvas--st canvas)))
+    (nl-canvas--paint canvas
+                      (nl-canvas--cached-text-polygons canvas text x y max-width)
+                      nil (nl-canvas--state-fill-style (nl-canvas--st canvas)))))
 
 (defun nl-canvas-stroke-text (canvas text x y &optional max-width)
   "Draw the outline of TEXT at X, Y with the stroke style."
