@@ -29,6 +29,9 @@
 (declare-function nl-ndarray-packed--map "nl-ndarray-packed")
 (declare-function syscall-direct "ext:nelisp")
 (declare-function ptr-call "ext:nelisp")
+(declare-function ptr-call-typed "ext:nelisp")
+(declare-function ptr-read-u64 "ext:nelisp")
+(declare-function nl-ndarray-packed--kernel "nl-ndarray-packed")
 (declare-function ptr-read-bytes "ext:nelisp")
 (declare-function ptr-read-u32 "ext:nelisp")
 (declare-function ptr-write-u32 "ext:nelisp")
@@ -1532,64 +1535,741 @@ A mask is never changed once made, so the last copies are kept."
                                         polygons evenodd color sa
                                         &optional mask kind extra)
   "Paint POLYGONS in COLOR, #xRRGGBB, with the alpha SA inside a rectangle.
+POLYGONS is a list of vectors, or `outlines' for those already in memory.
 SURFACE is called when there is something to paint and returns the address of
 the pixel 0, 0 of a picture WIDTH pixels wide.  MASK is its clip mask or nil.
 KIND is the kernel, `paint' by default; for another one SA is the global alpha
 and EXTRA, called with the parameter block, writes what it needs.
 Return nil when the numbers are too large for the machine code."
-  (let ((ylo 1e30) (yhi -1e30))
+  (cond
+   ((not (and (> sa 0) (< top bottom) (< left right))) t)
+   ((not (nl-canvas-native--ready-p 'edges)) nil)
+   (t
+    (unless (eq polygons 'outlines)
+      (nl-canvas-native--outline-reset)
+      (nl-canvas-native--outline-add polygons))
+    (let ((sorted (nl-canvas-native--edges top bottom)))
+      (cond
+       ((not sorted) nil)
+       ((= (nth 2 sorted) 0) t)
+       (t
+        (let* ((top (nth 0 sorted))
+               (bottom (nth 1 sorted))
+               (edges (nth 2 sorted))
+               (counts (nth 3 sorted))
+               (first (nth 4 sorted))
+               (active (+ first (* 40 edges)))
+               (addr (funcall surface))
+               (columns (nl-canvas-native--column-memory right))
+               (params (nl-canvas-native--params)))
+          ;; In the order of `nl-canvas-native--slots'.
+          (nl-canvas-native--set
+           params addr width left top right bottom (if evenodd 1 0)
+           color sa counts first active (+ active (* 8 edges))
+           (car columns) (+ (car columns) (* 8 (cdr columns)))
+           0 0 0 0 0 0 0 0 0
+           (logior #xff000000 color) (* left 256) (* right 256)
+           (if mask (nl-canvas-native--mask mask) 0))
+          (when extra (funcall extra params))
+          (nl-canvas-native--call (or kind 'paint) params)
+          t)))))))
+
+;;;; Edge lists and outlines of strokes
+
+;; Outlines are kept in memory, polygon after polygon: a count of points, then
+;; that many pairs of doubles.  The `edges' kernel turns them into the input of
+;; the paint kernel; the `stroke' kernel writes the pieces of a polyline in this
+;; form.  Both do the double operations of nl-canvas in the same order.
+
+(eval-and-compile
+(defconst nl-canvas-native--line-slots
+  '(zero half one six scale magic two52 absm big lim51 huge nhuge eps tiny two
+    limit02 negone
+    ;; The edges kernel.
+    input npolys top bottom counts records temp status edges first end tmp s1
+    ;; The stroke kernel.
+    src n closed raw i0 i1 i2 i3 i4 i5 m0 m1 m2 m3 m4 m5 hw scaling square
+    join miter ubuf idx out npieces npoints nidx kept rawfirst rawlast
+    u0 u1 u2 u3 u4 u5 u6 u7 pm cont k segs jend px py qx qy ax ay bx by
+    cross dot sh)))
+
+(defmacro nl-canvas-native--at-slot (name)
+  "The byte offset of the parameter NAME, a symbol, of the line kernels."
+  (let ((i (cl-position name nl-canvas-native--line-slots)))
+    (unless i (error "nl-canvas-native: no parameter %S" name))
+    (* 8 i)))
+
+(defmacro nl-canvas-native--put (params name value)
+  "Write the integer VALUE as the parameter NAME."
+  `(ptr-write-u64 ,params (nl-canvas-native--at-slot ,name) ,value))
+
+(defmacro nl-canvas-native--putf (params name value)
+  "Write the number VALUE as the double parameter NAME."
+  `(nl-ndarray-packed--poke ,params (/ (nl-canvas-native--at-slot ,name) 8)
+                            (float ,value)))
+
+(defmacro nl-canvas-native--get (params name)
+  `(ptr-read-u64 ,params (nl-canvas-native--at-slot ,name)))
+
+(defvar nl-canvas-native--line-params nil
+  "Address of the parameters of the `edges' and `stroke' kernels.")
+
+(defvar nl-canvas-native--line-half 0.5
+  "Half a sample, as the edges kernel has it; a test breaks it.")
+
+(defvar nl-canvas-native--outline nil "(ADDRESS . BYTES) for outlines.")
+(defvar nl-canvas-native--outline-used 0 "Slots of 8 bytes used in it.")
+(defvar nl-canvas-native--outline-polys 0)
+(defvar nl-canvas-native--outline-points 0)
+(defvar nl-canvas-native--work nil "(ADDRESS . BYTES) for one polyline.")
+
+(defun nl-canvas-native--q (name)
+  "The memory operand of the parameter NAME of the line kernels."
+  (let ((i (cl-position name nl-canvas-native--line-slots)))
+    (unless i (error "nl-canvas-native: no parameter %S" name))
+    (list 'm 'rbp nil 1 (* 8 i))))
+
+(defun nl-canvas-native--ld (x name)
+  (list 'vmovsd (list 'x x) (nl-canvas-native--q name)))
+
+(defun nl-canvas-native--st (name x)
+  (list 'vmovsd (nl-canvas-native--q name) (list 'x x)))
+
+(defun nl-canvas-native--x (op d a b)
+  "The instruction OP on the registers D, A and B."
+  (list op (list 'x d) (list 'x a) (list 'x b)))
+
+(defun nl-canvas-native--par (op d a name)
+  "Apply OP to register A and the parameter NAME into D; clobbers xmm7."
+  (list (nl-canvas-native--ld 7 name) (nl-canvas-native--x op d a 7)))
+
+(defun nl-canvas-native--when (a b predicate)
+  "Set the flags: not zero when register A PREDICATE register B.
+PREDICATE is that of vcmppd.  Clobbers rax and xmm7."
+  `((vcmppd (x 7) (x ,a) (x ,b) ,predicate)
+    ,(nl-canvas-native--st 'tmp 7)
+    (mov rax ,(nl-canvas-native--q 'tmp))
+    (test rax rax)))
+
+(defun nl-canvas-native--integer (x)
+  "Put into rax register X, rounded half to even, below 2^51 in size.
+Clobbers rdx and xmm7."
+  `(,@(nl-canvas-native--par 'vaddpd 7 x 'magic)
+    ,(nl-canvas-native--st 'tmp 7)
+    (mov rax ,(nl-canvas-native--q 'tmp))
+    (movabs rdx #x4338000000000000) (sub rax rdx)))
+
+(defun nl-canvas-native--round-to (x down)
+  "Put into rax the ceiling of register X, its floor when DOWN.
+Clobbers rdx, xmm5, xmm6 and xmm7."
+  `(,@(nl-canvas-native--par 'vaddpd 5 x 'magic)
+    ,@(nl-canvas-native--par 'vsubpd 5 5 'magic)
+    (vcmppd (x 6) (x ,(if down x 5)) (x ,(if down 5 x)) 1)
+    ,@(nl-canvas-native--par 'vandpd 6 6 'one)
+    (,(if down 'vsubpd 'vaddpd) (x 5) (x 5) (x 6))
+    ,@(nl-canvas-native--integer 5)))
+
+(defun nl-canvas-native--edges-program ()
+  "The edges of outlines by pixel row, as `nl-canvas--add-edges' makes them.
+The rows are counted first, and the records of a row are written in the
+order of its bucket: the last edge first."
+  (cl-flet ((q (name) (nl-canvas-native--q name))
+            (ld (x name) (nl-canvas-native--ld x name))
+            (par (o d a name) (nl-canvas-native--par o d a name))
+            (op (o d a b) (nl-canvas-native--x o d a b))
+            (if-true (a b pr) (nl-canvas-native--when a b pr)))
+    `((push rbp) (push rbx) (push r12) (push r13)
+      (mov rbp rdi)
+      (xor32 rax rax) (mov ,(q 'status) rax) (mov ,(q 'edges) rax)
+      ;; Every coordinate must be ordinary; the range of the y.
+      ,(ld 1 'huge) ,(ld 2 'nhuge) ,(ld 3 'absm) ,(ld 4 'big)
+      (mov r12 ,(q 'input)) (mov r13 ,(q 'npolys))
+      :p0 (test r13 r13) (jz :p0done)
+      (mov rbx (m r12)) (add r12 8) (add rbx rbx) (xor32 rcx rcx)
+      :c0 (cmp rcx rbx) (jge :c0done)
+      (vmovsd (x 0) (m r12 rcx 8))
+      ,(op 'vandpd 5 0 3)
+      ,@(if-true 5 4 2) (jz :large)
+      (mov rax rcx) (and rax 1) (jz :c0next)
+      ,(op 'vminpd 1 1 0) ,(op 'vmaxpd 2 2 0)
+      :c0next (add rcx 1) (jmp :c0)
+      :c0done (shl rbx 3) (add r12 rbx) (sub r13 1) (jmp :p0)
+      :p0done
+      ,@(if-true 1 2 1) (jz :end)
+      ,@(nl-canvas-native--round-to 1 t)
+      (cmp rax ,(q 'top)) (jle :top-ok) (mov ,(q 'top) rax) :top-ok
+      ,@(nl-canvas-native--round-to 2 nil)
+      (cmp rax ,(q 'bottom)) (jge :bottom-ok) (mov ,(q 'bottom) rax) :bottom-ok
+      (mov rax ,(q 'top)) (cmp rax ,(q 'bottom)) (jge :end)
+      (movabs rax 6) (imul rax ,(q 'top)) (mov ,(q 'first) rax)
+      (movabs rax 6) (imul rax ,(q 'bottom)) (mov ,(q 'end) rax)
+      (mov rbx ,(q 'bottom)) (sub rbx ,(q 'top))
+      (mov rdi ,(q 'counts)) (xor32 rax rax) (xor32 rcx rcx)
+      :clear (mov (m rdi rcx 8) rax) (add rcx 1) (cmp rcx rbx) (jl :clear)
+      ;; The edges, unsorted, six words each.
+      (mov r12 ,(q 'input)) (mov r13 ,(q 'npolys)) (mov rsi ,(q 'temp))
+      :p1 (test r13 r13) (jz :p1done)
+      (mov rbx (m r12)) (add r12 8) (xor32 rcx rcx)
+      :e (cmp rcx rbx) (jge :edone)
+      (mov r8 rcx) (shl r8 4) (add r8 r12)
+      (mov r9 rcx) (add r9 1) (cmp r9 rbx) (jl :wrapped) (xor32 r9 r9)
+      :wrapped (shl r9 4) (add r9 r12)
+      (movabs r10 1)
+      (vmovsd (x 1) (m r8 nil 1 8)) (vmovsd (x 3) (m r9 nil 1 8))
+      ,@(if-true 1 3 0) (jnz :enext)
+      ,@(if-true 3 1 1) (jz :ordered)
+      (mov rax r8) (mov r8 r9) (mov r9 rax) (movabs r10 -1)
+      :ordered
+      (vmovsd (x 0) (m r8)) (vmovsd (x 1) (m r8 nil 1 8))
+      (vmovsd (x 2) (m r9)) (vmovsd (x 3) (m r9 nil 1 8))
+      ,@(par 'vmulpd 4 1 'six) ,@(par 'vsubpd 4 4 'half)
+      ,@(nl-canvas-native--round-to 4 nil)
+      (cmp rax ,(q 'first)) (jge :s0) (mov rax ,(q 'first)) :s0 (mov r11 rax)
+      ,@(par 'vmulpd 4 3 'six) ,@(par 'vsubpd 4 4 'half)
+      ,@(nl-canvas-native--round-to 4 nil)
+      (cmp rax ,(q 'end)) (jle :s1) (mov rax ,(q 'end)) :s1 (mov ,(q 's1) rax)
+      (cmp r11 rax) (jge :enext)
+      ,(op 'vsubpd 4 2 0) ,(op 'vsubpd 5 3 1) ,(op 'vdivpd 4 4 5)
+      (mov rax r11) (movabs rdx #x4330000000000000) (or rax rdx)
+      (mov ,(q 'tmp) rax) ,(ld 5 'tmp) ,@(par 'vsubpd 5 5 'two52)
+      ,@(par 'vaddpd 5 5 'half) ,@(par 'vdivpd 5 5 'six)
+      ,(op 'vsubpd 5 5 1) ,(op 'vmulpd 5 5 4) ,(op 'vaddpd 5 0 5)
+      ,@(par 'vmulpd 5 5 'scale)
+      ,(ld 6 'absm) ,(op 'vandpd 6 6 5) ,(ld 3 'lim51)
+      ,@(if-true 6 3 1) (jz :large)
+      ,@(nl-canvas-native--integer 5)
+      (movabs rdx ,(ash 1 50)) (cmp rax rdx) (jge :large)
+      (neg rdx) (cmp rax rdx) (jle :large)
+      (mov (m rsi nil 1 24) rax)
+      ,@(par 'vdivpd 4 4 'six) ,@(par 'vmulpd 4 4 'scale)
+      ,(ld 6 'absm) ,(op 'vandpd 6 6 4) ,(ld 3 'lim51)
+      ,@(if-true 6 3 1) (jz :large)
+      ,@(nl-canvas-native--integer 4)
+      (movabs rdx ,(ash 1 40)) (cmp rax rdx) (jge :large)
+      (neg rdx) (cmp rax rdx) (jle :large)
+      (mov (m rsi nil 1 32) rax)
+      (mov rax r11) (xor32 rdx rdx) (movabs rdi 6) (div rdi)
+      (sub rax ,(q 'top))
+      (mov (m rsi) rax)
+      (mov rdi ,(q 'counts)) (mov rdx (m rdi rax 8)) (add rdx 1)
+      (mov (m rdi rax 8) rdx)
+      (mov (m rsi nil 1 8) r11)
+      (mov rax ,(q 's1)) (mov (m rsi nil 1 16) rax)
+      (mov (m rsi nil 1 40) r10)
+      (add rsi 48)
+      (mov rax ,(q 'edges)) (add rax 1) (mov ,(q 'edges) rax)
+      :enext (add rcx 1) (jmp :e)
+      :edone (shl rbx 4) (add r12 rbx) (sub r13 1) (jmp :p1)
+      :p1done
+      ;; Where each row ends, then each record to its place from there down.
+      (mov rbx ,(q 'bottom)) (sub rbx ,(q 'top))
+      (mov rdi ,(q 'counts)) (xor32 rax rax) (xor32 rcx rcx)
+      :sum (add rax (m rdi rcx 8)) (mov (m rdi rcx 8) rax)
+      (add rcx 1) (cmp rcx rbx) (jl :sum)
+      (mov rsi ,(q 'temp)) (mov r8 ,(q 'edges))
+      :s (test r8 r8) (jz :sdone)
+      (mov rax (m rsi)) (mov rdx (m rdi rax 8)) (sub rdx 1)
+      (mov (m rdi rax 8) rdx)
+      (movabs rax 40) (imul rdx rax) (add rdx ,(q 'records))
+      (mov rax (m rsi nil 1 8)) (mov (m rdx) rax)
+      (mov rax (m rsi nil 1 16)) (mov (m rdx nil 1 8) rax)
+      (mov rax (m rsi nil 1 24)) (mov (m rdx nil 1 16) rax)
+      (mov rax (m rsi nil 1 32)) (mov (m rdx nil 1 24) rax)
+      (mov rax (m rsi nil 1 40)) (mov (m rdx nil 1 32) rax)
+      (add rsi 48) (sub r8 1) (jmp :s)
+      :sdone
+      ;; The places are the starts now; back to counts.
+      (xor32 rcx rcx) (sub rbx 1)
+      :back (cmp rcx rbx) (jge :last)
+      (mov rax (m rdi rcx 8 8)) (sub rax (m rdi rcx 8)) (mov (m rdi rcx 8) rax)
+      (add rcx 1) (jmp :back)
+      :last
+      (mov rax ,(q 'edges)) (sub rax (m rdi rbx 8)) (mov (m rdi rbx 8) rax)
+      (jmp :end)
+      :large (movabs rax 1) (mov ,(q 'status) rax)
+      :end
+      (pop r13) (pop r12) (pop rbx) (pop rbp)
+      (xor32 rax rax) (ret))))
+
+(defun nl-canvas-native--entry (register index)
+  "Put into REGISTER the address of the point INDEX; r12 holds the points.
+INDEX is a register; a point is its two doubles and its place in the path.
+Clobbers rax."
+  `((movabs rax 24) (imul rax ,index) (add rax r12) (mov ,register rax)))
+
+(defun nl-canvas-native--stroke-program ()
+  "The pieces of one polyline, as `nl-canvas--stroke-line' makes them.
+With `raw', the points are device points which are transformed back and
+freed of repetitions first, as `nl-canvas--stroke-polygons' does.  For
+round joins only the places of the points of each join are written."
+  (cl-flet ((q (name) (nl-canvas-native--q name))
+            (ld (x name) (nl-canvas-native--ld x name))
+            (st (name x) (nl-canvas-native--st name x))
+            (par (o d a name) (nl-canvas-native--par o d a name))
+            (op (o d a b) (nl-canvas-native--x o d a b))
+            (if-true (a b pr) (nl-canvas-native--when a b pr))
+            (entry (r i) (nl-canvas-native--entry r i)))
+    (cl-flet ((close-p (other skip)
+                ;; Jump to SKIP unless xmm2, xmm4 are within 1e-7 of OTHER.
+                `(,(ld 3 'absm) ,(ld 5 'eps)
+                  (vmovsd (x 0) (m ,other)) ,(op 'vsubpd 0 2 0)
+                  ,(op 'vandpd 0 0 3) ,@(if-true 0 5 1) (jz ,skip)
+                  (vmovsd (x 0) (m ,other nil 1 8)) ,(op 'vsubpd 0 4 0)
+                  ,(op 'vandpd 0 0 3) ,@(if-true 0 5 1) (jz ,skip))))
+      `((push rbp) (push rbx) (push r12) (push r13)
+        (mov rbp rdi)
+        (xor32 rax rax) (mov ,(q 'nidx) rax)
+        (mov r12 ,(q 'ubuf)) (xor32 r13 r13)
+        (xor32 rcx rcx)
+        :d (cmp rcx ,(q 'n)) (jge :ddone)
+        (mov rsi rcx) (shl rsi 4) (add rsi ,(q 'src))
+        (vmovsd (x 0) (m rsi)) (vmovsd (x 1) (m rsi nil 1 8))
+        (mov rax ,(q 'raw)) (test rax rax) (jz :ready)
+        ,@(par 'vmulpd 2 0 'i0) ,@(par 'vmulpd 3 1 'i2)
+        ,(op 'vaddpd 2 2 3) ,@(par 'vaddpd 2 2 'i4)
+        ,@(par 'vmulpd 4 0 'i1) ,@(par 'vmulpd 3 1 'i3)
+        ,(op 'vaddpd 4 4 3) ,@(par 'vaddpd 4 4 'i5)
+        (test r13 r13) (jz :keep)
+        (mov r9 r13) (sub r9 1) ,@(entry 'r8 'r9)
+        ,@(close-p 'r8 :keep)
+        (jmp :dnext)
+        :ready (vorpd (x 2) (x 0) (x 0)) (vorpd (x 4) (x 1) (x 1))
+        :keep
+        ,@(entry 'r8 'r13)
+        (vmovsd (m r8) (x 2)) (vmovsd (m r8 nil 1 8) (x 4))
+        (mov (m r8 nil 1 16) rcx)
+        (add r13 1)
+        :dnext (add rcx 1) (jmp :d)
+        :ddone
+        (mov rax ,(q 'closed)) (test rax rax) (jz :counted)
+        (mov rax ,(q 'raw)) (test rax rax) (jz :counted)
+        (cmp r13 1) (jle :counted)
+        (mov r9 r13) (sub r9 1) ,@(entry 'r8 'r9)
+        (vmovsd (x 2) (m r8)) (vmovsd (x 4) (m r8 nil 1 8))
+        ,@(close-p 'r12 :counted)
+        (sub r13 1)
+        :counted
+        (mov ,(q 'kept) r13)
+        (mov rax (m r12 nil 1 16)) (mov ,(q 'rawfirst) rax)
+        (mov r9 r13) (sub r9 1) ,@(entry 'r8 'r9)
+        (mov rax (m r8 nil 1 16)) (mov ,(q 'rawlast) rax)
+        (cmp r13 2) (jge :many)
+        (xor32 rax rax) (mov ,(q 'closed) rax)
+        (jmp :done)
+        :many
+        (mov rax r13) (mov rcx ,(q 'closed)) (test rcx rcx) (jnz :segs)
+        (sub rax 1)
+        :segs (mov ,(q 'segs) rax) (xor32 rax rax) (mov ,(q 'k) rax)
+        :seg
+        (mov rcx ,(q 'k)) (cmp rcx ,(q 'segs)) (jge :joins)
+        ,@(entry 'rsi 'rcx)
+        (add rcx 1) (cmp rcx r13) (jl :q) (xor32 rcx rcx)
+        :q ,@(entry 'rdi 'rcx)
+        (vmovsd (x 0) (m rsi)) (vmovsd (x 1) (m rsi nil 1 8))
+        (vmovsd (x 2) (m rdi)) (vmovsd (x 3) (m rdi nil 1 8))
+        ,(op 'vsubpd 2 2 0) ,(op 'vsubpd 3 3 1)
+        ,(op 'vmulpd 4 2 2) ,(op 'vmulpd 5 3 3) ,(op 'vaddpd 4 4 5)
+        (vsqrtpd (x 4) (x 4))
+        ,(op 'vdivpd 2 2 4) ,(op 'vdivpd 3 3 4) ; ux, uy
+        ,@(par 'vmulpd 5 3 'negone) ,@(par 'vmulpd 5 5 'hw) ; nx
+        ,@(par 'vmulpd 6 2 'hw)                           ; ny
+        ,@(par 'vmulpd 2 2 'hw) ,@(par 'vmulpd 3 3 'hw)
+        (vmovsd (x 4) (m rdi)) (vmovsd (x 7) (m rdi nil 1 8))
+        ,(st 'qx 4) ,(st 'qy 7)
+        (mov rax ,(q 'square)) (test rax rax) (jz :capped)
+        (mov rax ,(q 'closed)) (test rax rax) (jnz :capped)
+        (mov rax ,(q 'k)) (test rax rax) (jnz :not-first)
+        ,(op 'vsubpd 0 0 2) ,(op 'vsubpd 1 1 3)
+        :not-first
+        (mov rax ,(q 'k)) (add rax 1) (cmp rax ,(q 'segs)) (jnz :capped)
+        ,@(par 'vaddpd 4 2 'qx) ,(st 'qx 4)
+        ,@(par 'vaddpd 4 3 'qy) ,(st 'qy 4)
+        :capped
+        ,(ld 2 'qx) ,(ld 3 'qy)
+        ,(op 'vaddpd 4 0 5) ,(st 'u0 4) ,(op 'vaddpd 4 1 6) ,(st 'u1 4)
+        ,(op 'vaddpd 4 2 5) ,(st 'u2 4) ,(op 'vaddpd 4 3 6) ,(st 'u3 4)
+        ,(op 'vsubpd 4 2 5) ,(st 'u4 4) ,(op 'vsubpd 4 3 6) ,(st 'u5 4)
+        ,(op 'vsubpd 4 0 5) ,(st 'u6 4) ,(op 'vsubpd 4 1 6) ,(st 'u7 4)
+        (movabs rax 4) (mov ,(q 'pm) rax)
+        (xor32 rax rax) (mov ,(q 'cont) rax)
+        (jmp :piece)
+        :seg-next
+        (mov rax ,(q 'k)) (add rax 1) (mov ,(q 'k) rax) (jmp :seg)
+        :joins
+        (mov rax r13) (mov rcx ,(q 'closed)) (test rcx rcx) (jnz :all)
+        (sub rax 1) (movabs rcx 1) (jmp :jset)
+        :all (xor32 rcx rcx)
+        :jset (mov ,(q 'jend) rax) (mov ,(q 'k) rcx)
+        :join
+        (mov rcx ,(q 'k)) (cmp rcx ,(q 'jend)) (jge :done)
+        ,@(entry 'rsi 'rcx)                   ; p
+        (mov r9 rcx) (test r9 r9) (jnz :p0) (mov r9 r13)
+        :p0 (sub r9 1) ,@(entry 'r8 'r9)      ; p0
+        (add rcx 1) (cmp rcx r13) (jl :p1) (xor32 rcx rcx)
+        :p1 ,@(entry 'rdi 'rcx)               ; p1
+        (vmovsd (x 0) (m rsi)) (vmovsd (x 1) (m rsi nil 1 8))
+        ,(st 'px 0) ,(st 'py 1)
+        (vmovsd (x 2) (m r8)) (vmovsd (x 3) (m r8 nil 1 8))
+        ,(op 'vsubpd 2 0 2) ,(op 'vsubpd 3 1 3) ; ax, ay
+        (vmovsd (x 4) (m rdi)) (vmovsd (x 5) (m rdi nil 1 8))
+        ,(op 'vsubpd 4 4 0) ,(op 'vsubpd 5 5 1) ; bx, by
+        ,(op 'vmulpd 0 2 2) ,(op 'vmulpd 1 3 3) ,(op 'vaddpd 0 0 1)
+        (vsqrtpd (x 0) (x 0))
+        ,(op 'vdivpd 2 2 0) ,(op 'vdivpd 3 3 0)
+        ,(op 'vmulpd 0 4 4) ,(op 'vmulpd 1 5 5) ,(op 'vaddpd 0 0 1)
+        (vsqrtpd (x 0) (x 0))
+        ,(op 'vdivpd 4 4 0) ,(op 'vdivpd 5 5 0)
+        ,(st 'ax 2) ,(st 'ay 3) ,(st 'bx 4) ,(st 'by 5)
+        ,(op 'vmulpd 0 2 5) ,(op 'vmulpd 1 3 4) ,(op 'vsubpd 0 0 1)
+        ,(st 'cross 0)
+        ,(op 'vmulpd 1 2 4) ,(op 'vmulpd 6 3 5) ,(op 'vaddpd 1 1 6)
+        ,(st 'dot 1)
+        ,(ld 6 'zero) ,@(if-true 6 1 1) (jz :turning)
+        ,(ld 6 'absm) ,(op 'vandpd 6 6 0)
+        ,@(par 'vmulpd 6 6 'hw) ,@(par 'vmulpd 6 6 'scaling)
+        ,(ld 5 'limit02) ,@(if-true 6 5 1) (jnz :join-next)
+        :turning
+        (mov rax ,(q 'join)) (cmp rax 2) (jnz :flat)
+        (movabs rax 24) (imul rax ,(q 'nidx)) (add rax ,(q 'idx)) (mov rdx rax)
+        (mov rax (m r8 nil 1 16)) (mov (m rdx) rax)
+        (mov rax (m rsi nil 1 16)) (mov (m rdx nil 1 8) rax)
+        (mov rax (m rdi nil 1 16)) (mov (m rdx nil 1 16) rax)
+        (mov rax ,(q 'nidx)) (add rax 1) (mov ,(q 'nidx) rax)
+        (jmp :join-next)
+        :flat
+        ,(ld 6 'absm) ,(op 'vandpd 6 6 0) ,(ld 5 'tiny)
+        ,@(if-true 6 5 1) (jnz :join-next)
+        ;; sh = side * hw
+        ,(ld 6 'zero) ,(ld 5 'one) ,@(if-true 6 0 1) (jz :side)
+        ,(ld 5 'negone)
+        :side
+        ,@(par 'vmulpd 5 5 'hw)
+        ,(ld 0 'px) ,(ld 1 'py)
+        ,@(par 'vmulpd 2 3 'negone) ,(op 'vmulpd 2 5 2) ,(op 'vaddpd 2 0 2)
+        ,(ld 3 'ax) ,(op 'vmulpd 3 5 3) ,(op 'vaddpd 3 1 3)
+        ,(ld 4 'by) ,@(par 'vmulpd 4 4 'negone)
+        ,(op 'vmulpd 4 5 4) ,(op 'vaddpd 4 0 4)
+        ,(ld 6 'bx) ,(op 'vmulpd 6 5 6) ,(op 'vaddpd 6 1 6)
+        ;; o1 in xmm2, xmm3; o2 in xmm4, xmm6.
+        ,(st 'u0 0) ,(st 'u1 1) ,(st 'u2 2) ,(st 'u3 3)
+        (mov rax ,(q 'join)) (test rax rax) (jnz :bevel)
+        ,@(par 'vaddpd 5 0 'zero)
+        ,(ld 5 'dot) ,@(par 'vaddpd 5 5 'one)
+        ,(st 'sh 5)
+        ,(ld 7 'tiny) (vcmppd (x 7) (x 7) (x 5) 1)
+        ,(st 'tmp 7) (mov rax ,(q 'tmp)) (test rax rax) (jz :bevel)
+        ,(ld 7 'two) (vdivpd (x 5) (x 7) (x 5)) (vsqrtpd (x 5) (x 5))
+        ,(ld 7 'miter) (vcmppd (x 7) (x 5) (x 7) 2)
+        ,(st 'tmp 7) (mov rax ,(q 'tmp)) (test rax rax) (jz :bevel)
+        ,(op 'vsubpd 2 2 0) ,(op 'vsubpd 5 4 0) ,(op 'vaddpd 2 2 5)
+        ,@(par 'vdivpd 2 2 'sh) ,(op 'vaddpd 2 0 2)
+        ,(op 'vsubpd 3 3 1) ,(op 'vsubpd 5 6 1) ,(op 'vaddpd 3 3 5)
+        ,@(par 'vdivpd 3 3 'sh) ,(op 'vaddpd 3 1 3)
+        ,(st 'u4 2) ,(st 'u5 3) ,(st 'u6 4) ,(st 'u7 6)
+        (movabs rax 4) (jmp :shaped)
+        :bevel
+        ,(st 'u4 4) ,(st 'u5 6) (movabs rax 3)
+        :shaped
+        (mov ,(q 'pm) rax) (movabs rax 1) (mov ,(q 'cont) rax)
+        (jmp :piece)
+        :join-next
+        (mov rax ,(q 'k)) (add rax 1) (mov ,(q 'k) rax) (jmp :join)
+        ;; One piece of `pm' points, as `nl-canvas--piece' makes it.
+        :piece
+        (mov rdi ,(q 'out)) (mov rax ,(q 'pm)) (mov (m rdi) rax) (add rdi 8)
+        (mov rsi rbp) (mov r8 rdi) (xor32 rcx rcx)
+        :map
+        (vmovsd (x 0) (m rsi nil 1 ,(nth 4 (q 'u0))))
+        (vmovsd (x 1) (m rsi nil 1 ,(nth 4 (q 'u1))))
+        ,@(par 'vmulpd 2 0 'm0) ,@(par 'vmulpd 3 1 'm2)
+        ,(op 'vaddpd 2 2 3) ,@(par 'vaddpd 2 2 'm4)
+        ,@(par 'vmulpd 4 0 'm1) ,@(par 'vmulpd 3 1 'm3)
+        ,(op 'vaddpd 4 4 3) ,@(par 'vaddpd 4 4 'm5)
+        (vmovsd (m r8) (x 2)) (vmovsd (m r8 nil 1 8) (x 4))
+        (add rsi 16) (add r8 16) (add rcx 1) (cmp rcx ,(q 'pm)) (jl :map)
+        ,(ld 0 'zero) (xor32 rcx rcx)
+        :area
+        (mov r8 rcx) (shl r8 4) (add r8 rdi)
+        (mov r9 rcx) (add r9 1) (cmp r9 ,(q 'pm)) (jl :next) (xor32 r9 r9)
+        :next (shl r9 4) (add r9 rdi)
+        (vmovsd (x 1) (m r8)) (vmovsd (x 2) (m r9 nil 1 8))
+        ,(op 'vmulpd 1 1 2)
+        (vmovsd (x 3) (m r9)) (vmovsd (x 4) (m r8 nil 1 8))
+        ,(op 'vmulpd 3 3 4)
+        ,(op 'vsubpd 1 1 3) ,(op 'vaddpd 0 0 1)
+        (add rcx 1) (cmp rcx ,(q 'pm)) (jl :area)
+        ,(ld 1 'zero) ,@(if-true 0 1 1) (jz :turned)
+        (mov r8 rdi) (mov r9 ,(q 'pm)) (sub r9 1) (shl r9 4) (add r9 rdi)
+        :swap (cmp r8 r9) (jge :turned)
+        (mov rax (m r8)) (mov rdx (m r9)) (mov (m r8) rdx) (mov (m r9) rax)
+        (mov rax (m r8 nil 1 8)) (mov rdx (m r9 nil 1 8))
+        (mov (m r8 nil 1 8) rdx) (mov (m r9 nil 1 8) rax)
+        (add r8 16) (sub r9 16) (jmp :swap)
+        :turned
+        (mov rax ,(q 'pm)) (shl rax 4) (add rax rdi) (mov ,(q 'out) rax)
+        (mov rax ,(q 'npieces)) (add rax 1) (mov ,(q 'npieces) rax)
+        (mov rax ,(q 'npoints)) (add rax ,(q 'pm)) (mov ,(q 'npoints) rax)
+        (mov rax ,(q 'cont)) (test rax rax) (jz :seg-next)
+        (jmp :join-next)
+        :done
+        (pop r13) (pop r12) (pop rbx) (pop rbp)
+        (xor32 rax rax) (ret)))))
+
+(defun nl-canvas-native--line-params ()
+  "Return the parameters of the line kernels, with their constants."
+  (or nl-canvas-native--line-params
+      (let ((params (nl-canvas-native--map 4096)))
+        (cl-loop
+         for (name value)
+         on (list 'zero 0.0 'half nl-canvas-native--line-half 'one 1.0
+                  'six (float nl-canvas--samples) 'scale 65536.0
+                  'magic 6755399441055744.0 'two52 4503599627370496.0
+                  'big 1e9 'lim51 2251799813685248.0 'huge 1e30 'nhuge -1e30
+                  'eps 1e-7 'tiny 1e-9 'two 2.0 'limit02 0.2 'negone -1.0)
+         by #'cddr
+         do (nl-ndarray-packed--poke
+             params (cl-position name nl-canvas-native--line-slots) value))
+        ;; All bits but the sign; too large for one integer of Lisp.
+        (let ((at (* 8 (cl-position 'absm nl-canvas-native--line-slots))))
+          (ptr-write-u32 params at #xffffffff)
+          (ptr-write-u32 params (+ at 4) #x7fffffff))
+        (setq nl-canvas-native--line-params params))))
+
+(defun nl-canvas-native--grow (old bytes)
+  "Return OLD, (ADDRESS . BYTES) or nil, with at least BYTES; keep its data."
+  (if (and old (>= (cdr old) bytes))
+      old
+    (let ((size (* 65536 (/ (+ bytes (if old (cdr old) 0) 65535) 65536))))
+      (if (null old)
+          (cons (nl-canvas-native--map size) size)
+        ;; mremap, moving when it must.
+        (let ((addr (syscall-direct 25 (car old) (cdr old) size 1 0 0)))
+          (unless (> addr 0)
+            (error "nl-canvas-native: no memory for %d bytes" size))
+          (cons addr size))))))
+
+(defun nl-canvas-native--outline-room (slots)
+  "Make room for SLOTS more words of outlines."
+  (setq nl-canvas-native--outline
+        (nl-canvas-native--grow
+         nl-canvas-native--outline
+         (* 8 (+ nl-canvas-native--outline-used slots)))))
+
+(defun nl-canvas-native--outline-reset ()
+  (setq nl-canvas-native--outline-used 0
+        nl-canvas-native--outline-polys 0
+        nl-canvas-native--outline-points 0))
+
+(defun nl-canvas-native--outline-add (polygons)
+  "Append POLYGONS, vectors [X0 Y0 X1 Y1 ...], to the outlines."
+  (let ((put (nl-ndarray-packed--kernel 'put4)))
     (dolist (p polygons)
-      (let ((i 1) (n (length p)))
-        (while (< i n)
-          (let ((y (aref p i)))
-            (when (< y ylo) (setq ylo y))
-            (when (> y yhi) (setq yhi y)))
-          (setq i (+ i 2)))))
-    (when (< ylo yhi)
-      (setq top (max top (floor (max ylo -1e9)))
-            bottom (min bottom (ceiling (min yhi 1e9)))))
-    (if (not (and (> sa 0) (< ylo yhi) (< top bottom) (< left right)))
-        t
-      (let ((buckets (make-vector (- bottom top) nil))
-            (edges 0) (ok t))
-        (dolist (p polygons)
-          (nl-canvas--add-edges buckets p top bottom))
-        (dotimes (r (length buckets))
-          (dolist (e (aref buckets r))
-            (setq edges (1+ edges))
-            (unless (and (< (abs (aref e 2)) nl-canvas-native--x-limit)
-                         (< (abs (aref e 3)) nl-canvas-native--dx-limit))
-              (setq ok nil))))
-        (cond
-         ((not ok) nil)
-         ((= edges 0) t)
-         (t
-          (let* ((addr (funcall surface))
-                 (columns (nl-canvas-native--column-memory right))
-                 (rows (length buckets))
-                 (counts (nl-canvas-native--scratch (+ (* 8 rows) (* 56 edges))))
-                 (first (+ counts (* 8 rows)))
-                 (active (+ first (* 40 edges)))
-                 (params (nl-canvas-native--params))
-                 (at first))
-            (dotimes (r rows)
-              (let ((n 0))
-                (dolist (e (aref buckets r))
-                  (nl-canvas-native--set at (aref e 0) (aref e 1) (aref e 2)
-                                         (aref e 3) (aref e 4))
-                  (setq at (+ at 40) n (1+ n)))
-                (ptr-write-u64 counts (* 8 r) n)))
-            ;; In the order of `nl-canvas-native--slots'.
-            (nl-canvas-native--set
-             params addr width left top right bottom (if evenodd 1 0)
-             color sa counts first active (+ active (* 8 edges))
-             (car columns) (+ (car columns) (* 8 (cdr columns)))
-             0 0 0 0 0 0 0 0 0
-             (logior #xff000000 color) (* left 256) (* right 256)
-             (if mask (nl-canvas-native--mask mask) 0))
-            (when extra (funcall extra params))
-            (nl-canvas-native--call (or kind 'paint) params)
-            t)))))))
+      (let ((n (length p)))
+        (nl-canvas-native--outline-room (1+ n))
+        (let ((addr (car nl-canvas-native--outline))
+              (k nl-canvas-native--outline-used)
+              (i 0))
+          (ptr-write-u64 addr (* 8 k) (/ n 2))
+          (setq k (1+ k))
+          (while (<= (+ i 4) n)
+            (ptr-call-typed put 15 (float (aref p i)) (float (aref p (+ i 1)))
+                            (float (aref p (+ i 2))) (float (aref p (+ i 3)))
+                            addr k)
+            (setq i (+ i 4) k (+ k 4)))
+          (when (< i n)
+            (nl-ndarray-packed--poke addr k (float (aref p i)))
+            (nl-ndarray-packed--poke addr (1+ k) (float (aref p (1+ i))))
+            (setq k (+ k 2)))
+          (setq nl-canvas-native--outline-used k
+                nl-canvas-native--outline-polys
+                (1+ nl-canvas-native--outline-polys)
+                nl-canvas-native--outline-points
+                (+ nl-canvas-native--outline-points (/ n 2))))))))
+
+(defun nl-canvas-native--edges (top bottom)
+  "Sort the edges of the outlines into the scratch memory.
+Rows TOP to BOTTOM are kept.  Return (TOP BOTTOM EDGES COUNTS RECORDS) with
+the rows narrowed to the outlines, or nil when Lisp has to draw."
+  (let* ((rows (- bottom top))
+         (points nl-canvas-native--outline-points)
+         (scratch (nl-canvas-native--scratch (+ (* 8 rows) (* 104 points) 64)))
+         (records (+ scratch (* 8 rows)))
+         (params (nl-canvas-native--line-params)))
+    (nl-canvas-native--put params input (if nl-canvas-native--outline
+                                            (car nl-canvas-native--outline)
+                                          0))
+    (nl-canvas-native--put params npolys nl-canvas-native--outline-polys)
+    (nl-canvas-native--put params top top)
+    (nl-canvas-native--put params bottom bottom)
+    (nl-canvas-native--put params counts scratch)
+    (nl-canvas-native--put params records records)
+    (nl-canvas-native--put params temp (+ records (* 56 points)))
+    (nl-canvas-native--call 'edges params)
+    (and (= (nl-canvas-native--get params status) 0)
+         (let ((edges (nl-canvas-native--get params edges)))
+           (if (= edges 0)
+               (list top bottom 0 scratch records)
+             (list (nl-canvas-native--get params top)
+                   (nl-canvas-native--get params bottom)
+                   edges scratch records))))))
+
+;;;; Strokes
+
+(defun nl-canvas-native--user (inv p)
+  "The user point of the device point P by the inverse matrix INV."
+  (cons (+ (* (aref inv 0) (car p)) (* (aref inv 2) (cdr p)) (aref inv 4))
+        (+ (* (aref inv 1) (car p)) (* (aref inv 3) (cdr p)) (aref inv 5))))
+
+(defun nl-canvas-native--line (points count closed inv st m scale)
+  "Add the pieces of one polyline to the outlines.
+POINTS holds COUNT points as (X . Y): a list of device points, newest first,
+when INV, the inverse matrix, is non-nil, else a vector of user points which
+has no repetitions."
+  (let* ((params (nl-canvas-native--line-params))
+         (hw (/ (nl-canvas--state-line-width st) 2.0))
+         (cap (nl-canvas--state-line-cap st))
+         (join (nl-canvas--state-line-join st))
+         (work (setq nl-canvas-native--work
+                     (nl-canvas-native--grow nl-canvas-native--work
+                                             (* 64 (1+ count)))))
+         (src (car work))
+         (put (nl-ndarray-packed--kernel 'put4)))
+    (if inv
+        ;; The newest point comes first and goes last.
+        (let ((tail points) (k count))
+          (while tail
+            (let ((b (car tail)) (a (car (cdr tail))))
+              (if a
+                  (progn
+                    (setq k (- k 2))
+                    (ptr-call-typed put 15 (float (car a)) (float (cdr a))
+                                    (float (car b)) (float (cdr b))
+                                    src (* 2 k)))
+                (setq k (1- k))
+                (nl-ndarray-packed--poke src (* 2 k) (float (car b)))
+                (nl-ndarray-packed--poke src (1+ (* 2 k)) (float (cdr b)))))
+            (setq tail (cdr (cdr tail)))))
+      (dotimes (k count)
+        (let ((p (aref points k)))
+          (nl-ndarray-packed--poke src (* 2 k) (float (car p)))
+          (nl-ndarray-packed--poke src (1+ (* 2 k)) (float (cdr p))))))
+    ;; At most a segment and a join, 9 words each, for every point.
+    (nl-canvas-native--outline-room (+ (* 18 count) 8))
+    (nl-canvas-native--put params src src)
+    (nl-canvas-native--put params ubuf (+ src (* 16 count)))
+    (nl-canvas-native--put params idx (+ src (* 40 count)))
+    (nl-canvas-native--put params n count)
+    (nl-canvas-native--put params closed (if closed 1 0))
+    (nl-canvas-native--put params raw (if inv 1 0))
+    (when inv
+      (let ((base (/ (nl-canvas-native--at-slot i0) 8)))
+        (dotimes (i 6)
+          (nl-ndarray-packed--poke params (+ base i) (float (aref inv i))))))
+    (let ((base (/ (nl-canvas-native--at-slot m0) 8)))
+      (dotimes (i 6)
+        (nl-ndarray-packed--poke params (+ base i) (float (aref m i)))))
+    (nl-canvas-native--putf params hw hw)
+    (nl-canvas-native--putf params scaling scale)
+    (nl-canvas-native--putf params miter (nl-canvas--state-miter-limit st))
+    (nl-canvas-native--put params square (if (eq cap 'square) 1 0))
+    (nl-canvas-native--put params join (cond ((eq join 'round) 2)
+                                              ((eq join 'miter) 0)
+                                              (t 1)))
+    (let* ((base (car nl-canvas-native--outline))
+           (out (+ base (* 8 nl-canvas-native--outline-used))))
+      (nl-canvas-native--put params out out)
+      (nl-canvas-native--put params npieces nl-canvas-native--outline-polys)
+      (nl-canvas-native--put params npoints nl-canvas-native--outline-points)
+      (nl-canvas-native--call 'stroke params)
+      (setq nl-canvas-native--outline-used
+            (/ (- (nl-canvas-native--get params out) base) 8)
+            nl-canvas-native--outline-polys
+            (nl-canvas-native--get params npieces)
+            nl-canvas-native--outline-points
+            (nl-canvas-native--get params npoints)))
+    ;; Round joins and caps need sines: Lisp makes them.
+    (let ((nidx (nl-canvas-native--get params nidx))
+          (kept (nl-canvas-native--get params kept))
+          (dots (and (eq cap 'round)
+                     (or (< (nl-canvas-native--get params kept) 2)
+                         (= (nl-canvas-native--get params closed) 0)))))
+      (when (or dots (> nidx 0))
+        (let* ((all (if inv (vconcat (reverse points)) points))
+               (at (lambda (i)
+                     (if inv
+                         (nl-canvas-native--user inv (aref all i))
+                       (aref all i))))
+               (idx (+ src (* 40 count)))
+               (pieces nil))
+          (dotimes (j nidx)
+            (let ((o (* 24 j)))
+              (setq pieces (nl-canvas--join
+                            (funcall at (ptr-read-u64 idx o))
+                            (funcall at (ptr-read-u64 idx (+ o 8)))
+                            (funcall at (ptr-read-u64 idx (+ o 16)))
+                            st hw m scale pieces))))
+          (when dots
+            (setq pieces (nl-canvas--dot
+                          (funcall at (nl-canvas-native--get params rawfirst))
+                          hw cap m scale pieces))
+            (when (> kept 1)
+              (setq pieces (nl-canvas--dot
+                            (funcall at (nl-canvas-native--get params rawlast))
+                            hw cap m scale pieces))))
+          (nl-canvas-native--outline-add pieces))))))
+
+(defun nl-canvas-native--outlines (subpaths st m inv)
+  "Put the outlines of the stroke of SUBPATHS into memory."
+  (let ((scale (sqrt (max (+ (expt (aref m 0) 2) (expt (aref m 1) 2))
+                          (+ (expt (aref m 2) 2) (expt (aref m 3) 2)))))
+        (dash (nl-canvas--state-dash st)))
+    (nl-canvas-native--outline-reset)
+    (dolist (sub subpaths)
+      (let ((raw (nl-canvas--sub-points sub))
+            (closed (nl-canvas--sub-closed sub))
+            (cut nil))
+        (when (cdr raw)
+          (when dash
+            (let ((points (nl-canvas--dedupe
+                           (mapcar (lambda (p) (nl-canvas-native--user inv p))
+                                   (reverse raw))
+                           closed)))
+              (when (> (length points) 1)
+                (setq cut t)
+                (dolist (piece (nl-canvas--dashes
+                                points closed dash
+                                (nl-canvas--state-dash-offset st)))
+                  (nl-canvas-native--line piece (length piece) nil nil
+                                          st m scale)))))
+          (unless cut
+            (nl-canvas-native--line raw (length raw) closed inv st m scale)))))))
+
+(defun nl-canvas-native--stroke (canvas subpaths style)
+  "Stroke SUBPATHS with STYLE.  Return nil when Lisp has to do it."
+  (nl-canvas-native--with-state canvas state
+    (let* ((st (nl-canvas--st canvas))
+           (m (nl-canvas--state-matrix st))
+           (inv (nl-canvas--invert m))
+           (drawn
+            (and inv
+                 (or (integerp style)
+                     (and (not (nl-canvas--pattern-p style))
+                          (memq (nl-canvas--gradient-kind style)
+                                '(linear radial))))
+                 (nl-canvas-native--ready-p 'edges)
+                 (nl-canvas-native--ready-p 'stroke)
+                 (progn
+                   (nl-canvas-native--outlines subpaths st m inv)
+                   (if (integerp style)
+                       (nl-canvas-native--solid
+                        canvas state 'outlines nil style
+                        (nl-canvas--state-alpha st)
+                        (nl-canvas--clip-bounds canvas)
+                        (nl-canvas--state-mask st))
+                     (nl-canvas-native--gradient canvas state 'outlines nil
+                                                 style))))))
+      (setf (nl-canvas-native--state-refused state) (not drawn))
+      drawn)))
 
 ;;;; Coverage for other back ends
 
@@ -1967,7 +2647,8 @@ It needs nl-ndarray 0.2.3 or later; older assemblers lack instructions."
              :image-data #'nl-canvas-native--image-data
              :bytes #'nl-canvas-native--bytes
              :over #'nl-canvas-native--over
-             :data state))
+             :data state
+             :stroke #'nl-canvas-native--stroke))
       canvas)))
 
 (defun nl-canvas-native--create (width height color)

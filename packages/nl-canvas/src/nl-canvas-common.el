@@ -70,7 +70,8 @@
   bytes         ; (canvas): (BYTES . OPAQUE), straight ARGB32 it has ready, or nil
   over          ; (canvas background): opaque bytes over #xRRGGBB, or nil
   data
-  shadow)       ; (layer color dx dy sigma): (SHADOW X Y), or nil
+  shadow        ; (layer color dx dy sigma): (SHADOW X Y), or nil
+  stroke)       ; (canvas subpaths style): non-nil when drawn
 
 ;;;; Frames
 
@@ -196,7 +197,8 @@ The result is (BYTES PREMULTIPLIED OPAQUE), as in the `frame' slot."
 
 ;; A subpath: points newest first, in device coordinates, as (X . Y).
 (cl-defstruct (nl-canvas--sub (:constructor nl-canvas--sub-make) (:copier nil))
-  points (closed nil))
+  points (closed nil)
+  (count nil))                          ; length of `points', or nil
 
 (cl-defstruct (nl-canvas--gradient (:constructor nl-canvas--gradient-make) (:copier nil))
   kind coords stops lut)

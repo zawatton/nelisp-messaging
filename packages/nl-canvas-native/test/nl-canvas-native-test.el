@@ -758,4 +758,245 @@
                    10 #'nl-canvas-native-test--pictures))))
     (setq nl-canvas-native--code nil)))
 
+;;;; Edge lists and strokes
+
+(defun nl-canvas-native-test--word (addr offset)
+  "The signed integer of 8 bytes at OFFSET of ADDR."
+  (let ((low (ptr-read-u32 addr offset))
+        (high (ptr-read-u32 addr (+ offset 4))))
+    (+ (* (if (>= high #x80000000) (- high #x100000000) high) #x100000000)
+       low)))
+
+(defun nl-canvas-native-test--coordinate (next)
+  (let ((whole (- (funcall next 140) 30)))
+    (float
+     (pcase (funcall next 12)
+       (0 whole)
+       (1 (/ (float (- (funcall next 900) 300)) 6))       ; a sample
+       (2 (/ (+ (- (funcall next 900) 300) 0.5) 6.0))     ; half way
+       (3 (+ whole 0.5))
+       (4 (+ whole (* 1e-9 (- (funcall next 5) 2))))
+       (5 (* whole (if (= (funcall next 4) 0) 1e7 1000.0)))
+       (6 (/ (float (funcall next 9)) 65536 2))
+       (_ (+ whole (/ (funcall next 1000) 997.0)))))))
+
+(defun nl-canvas-native-test--polygons (next)
+  (let (polygons)
+    (dotimes (_ (funcall next 5))
+      (let* ((n (funcall next 7))
+             (v (make-vector (* 2 n) 0.0))
+             (level (nl-canvas-native-test--coordinate next)))
+        (dotimes (i (* 2 n))
+          (aset v i (if (and (= (% i 2) 1) (= (funcall next 5) 0))
+                        level              ; horizontal edges
+                      (nl-canvas-native-test--coordinate next))))
+        (push v polygons)))
+    polygons))
+
+(defun nl-canvas-native-test--lisp-edges (polygons top bottom)
+  "What `nl-canvas-native--edges' must give: rows of records, or `large'."
+  (let ((ylo 1e30) (yhi -1e30) (large nil))
+    (dolist (p polygons)
+      (dotimes (i (length p))
+        (when (> (abs (aref p i)) 1e9) (setq large t))
+        (when (= (% i 2) 1)
+          (setq ylo (min ylo (aref p i)) yhi (max yhi (aref p i))))))
+    (if large
+        'large
+      (when (< ylo yhi)
+        (setq top (max top (floor ylo))
+              bottom (min bottom (ceiling yhi))))
+      (if (not (and (< ylo yhi) (< top bottom)))
+          nil
+        (let ((buckets (make-vector (- bottom top) nil)))
+          (dolist (p polygons)
+            (nl-canvas--add-edges buckets p top bottom))
+          (dotimes (r (length buckets))
+            (dolist (e (aref buckets r))
+              (unless (and (< (abs (aref e 2)) (ash 1 50))
+                           (< (abs (aref e 3)) (ash 1 40)))
+                (setq large t))))
+          (cond (large 'large)
+                ((cl-every #'null (append buckets nil)) nil)
+                (t (list top (append buckets nil)))))))))
+
+(defun nl-canvas-native-test--kernel-edges (polygons top bottom)
+  (nl-canvas-native--outline-reset)
+  (nl-canvas-native--outline-add polygons)
+  (let ((sorted (nl-canvas-native--edges top bottom)))
+    (cond
+     ((not sorted) 'large)
+     ((= (nth 2 sorted) 0) nil)
+     (t (let ((counts (nth 3 sorted))
+              (at (nth 4 sorted))
+              (rows nil))
+          (dotimes (r (- (nth 1 sorted) (nth 0 sorted)))
+            (let (bucket)
+              (dotimes (_ (ptr-read-u32 counts (* 8 r)))
+                (push (vconcat (cl-loop for i below 5
+                                        collect (nl-canvas-native-test--word
+                                                 at (* 8 i))))
+                      bucket)
+                (setq at (+ at 40)))
+              (push (nreverse bucket) rows)))
+          (list (nth 0 sorted) (nreverse rows)))))))
+
+(ert-deftest nl-canvas-native-edges-are-those-of-lisp ()
+  (skip-unless (nl-canvas-native-available-p))
+  (should-not
+   (cl-loop
+    for seed below (* 8 nl-canvas-native-test--seeds)
+    unless (let* ((next (nl-canvas-native-test--random seed))
+                  (polygons (nl-canvas-native-test--polygons next))
+                  (top (funcall next 20))
+                  (bottom (+ top (funcall next 80))))
+             (or (= top bottom)
+                 (equal (nl-canvas-native-test--lisp-edges polygons top bottom)
+                        (nl-canvas-native-test--kernel-edges
+                         polygons top bottom))))
+    collect seed)))
+
+(defun nl-canvas-native-test--outlines ()
+  "The polygons which are in memory."
+  (let ((addr (car nl-canvas-native--outline))
+        (k 0)
+        (polygons nil))
+    (dotimes (_ nl-canvas-native--outline-polys)
+      (let ((v (make-vector (* 2 (ptr-read-u32 addr (* 8 k))) 0.0)))
+        (setq k (1+ k))
+        (dotimes (i (length v))
+          (aset v i (nl-ndarray-packed--peek addr k))
+          (setq k (1+ k)))
+        (push v polygons)))
+    polygons))
+
+(defun nl-canvas-native-test--path (c next)
+  "Set line properties, a transform and a path on C, chosen by NEXT."
+  (nl-canvas-set-line-width c (nth (funcall next 7) '(0.1 0.7 1 2 5 13 60)))
+  (nl-canvas-set-line-cap c (nth (funcall next 3) '("butt" "square" "round")))
+  (nl-canvas-set-line-join c (nth (funcall next 3) '("miter" "bevel" "round")))
+  (nl-canvas-set-miter-limit c (nth (funcall next 4) '(0.5 1.5 10 40)))
+  (nl-canvas-set-line-dash
+   c (if (= (funcall next 4) 0) (vector (1+ (funcall next 9)) (1+ (funcall next 5)))
+       (vector)))
+  (nl-canvas-set-line-dash-offset c (- (funcall next 20) 5))
+  (pcase (funcall next 5)
+    (0 (nl-canvas-rotate c (/ (funcall next 60) 10.0)))
+    (1 (nl-canvas-transform c 1.2 0.3 -0.4 0.9 5 -3))
+    (2 (nl-canvas-scale c (nth (funcall next 3) '(0.1 1.7 -2))
+                        (nth (funcall next 3) '(1 0.3 -5)))))
+  (nl-canvas-begin-path c)
+  (dotimes (_ (1+ (funcall next 3)))
+    (let ((x (- (funcall next 90) 5)) (y (- (funcall next 60) 5)))
+      (nl-canvas-move-to c x y)
+      (dotimes (_ (funcall next 7))
+        (pcase (funcall next 8)
+          (0 nil)                        ; the same point again
+          (1 (setq x (+ x (* 3e-8 (- (funcall next 9) 4)))))
+          (2 (setq x (+ x 10)))
+          (3 (setq x (- x 10)))          ; back on itself
+          (4 (setq x (+ x 20) y (+ y (/ (funcall next 9) 100.0))))
+          (_ (setq x (- (funcall next 90) 5)
+                   y (+ (- (funcall next 60) 5) (/ (funcall next 64) 64.0)))))
+        (nl-canvas-line-to c x y))
+      (pcase (funcall next 4)
+        (0 (nl-canvas-close-path c))
+        (1 (nl-canvas-arc c x y (1+ (funcall next 20)) 0
+                          (/ (funcall next 70) 10.0)))))))
+
+(defun nl-canvas-native-test--set (polygons)
+  (sort (mapcar (lambda (p) (prin1-to-string (append p nil))) polygons)
+        #'string<))
+
+(ert-deftest nl-canvas-native-stroke-pieces-are-those-of-lisp ()
+  (skip-unless (nl-canvas-native-available-p))
+  (should-not
+   (cl-loop
+    for seed below (* 4 nl-canvas-native-test--seeds)
+    unless (let ((c (nl-canvas-create 90 60)))
+             (nl-canvas-native-test--path c (nl-canvas-native-test--random seed))
+             (let* ((st (nl-canvas--st c))
+                    (m (nl-canvas--state-matrix st))
+                    (inv (nl-canvas--invert m))
+                    (lisp (nl-canvas--stroke-polygons
+                           c (nl-canvas--canvas-path c))))
+               (or (not inv)
+                   (progn
+                     (nl-canvas-native--outlines
+                      (nl-canvas--canvas-path c) st m inv)
+                     (equal (nl-canvas-native-test--set lisp)
+                            (nl-canvas-native-test--set
+                             (nl-canvas-native-test--outlines)))))))
+    collect seed)))
+
+(defun nl-canvas-native-test--stroke-scene (c next)
+  (dotimes (_ 4)
+    (nl-canvas-save c)
+    (nl-canvas-native-test--clip c next)
+    (nl-canvas-set-global-alpha c (nth (funcall next 3) '(1.0 0.5 0.03)))
+    (if (= (funcall next 3) 0)
+        (let ((g (if (= (funcall next 2) 0)
+                     (nl-canvas-create-linear-gradient 0 0 90 40)
+                   (nl-canvas-create-radial-gradient 40 30 2 45 30 60))))
+          (nl-canvas-add-color-stop g 0 "#f00")
+          (nl-canvas-add-color-stop g 1 "rgba(0,0,255,0.3)")
+          (nl-canvas-set-stroke-style c g))
+      (nl-canvas-set-stroke-style
+       c (nth (funcall next 3) '("#3060c0" "rgba(200,30,40,0.5)" "#0a0"))))
+    (when (= (funcall next 6) 0)
+      (nl-canvas-set-global-composite-operation
+       c (nth (funcall next 3) '("destination-out" "lighter" "source-atop"))))
+    (when (= (funcall next 6) 0)
+      (nl-canvas-set-shadow-color c "rgba(0,0,0,0.5)")
+      (nl-canvas-set-shadow-blur c (funcall next 5))
+      (nl-canvas-set-shadow-offset-x c 3))
+    (nl-canvas-native-test--path c next)
+    (nl-canvas-stroke c)
+    (nl-canvas-restore c)))
+
+(ert-deftest nl-canvas-native-stroke-scenes ()
+  (let ((downloads nl-canvas-native-downloads))
+    (should-not (nl-canvas-native-test--differing-shades
+                 nl-canvas-native-test--seeds
+                 #'nl-canvas-native-test--stroke-scene))
+    ;; One download for the comparison of each picture.
+    (should (<= (- nl-canvas-native-downloads downloads)
+                nl-canvas-native-test--seeds))))
+
+(ert-deftest nl-canvas-native-many-strokes ()
+  (skip-unless (nl-canvas-native-available-p))
+  (let* ((c (nl-canvas-native-create 120 90 "#fff"))
+         (draw (lambda (n)
+                 (dotimes (i n)
+                   (nl-canvas-set-line-join c (if (= (% i 7) 0) "round" "miter"))
+                   (nl-canvas-begin-path c)
+                   (nl-canvas-move-to c 5 5)
+                   (nl-canvas-line-to c (+ 30 (% i 50)) 60)
+                   (nl-canvas-line-to c 100 (% i 80))
+                   (nl-canvas-stroke c)))))
+    (funcall draw 100)
+    (garbage-collect)
+    (let ((pages (nl-canvas-native-test--resident))
+          (mapped (list nl-canvas-native--outline nl-canvas-native--work
+                        nl-canvas-native--scratch)))
+      (funcall draw 2000)
+      (garbage-collect)
+      (should (equal mapped (list nl-canvas-native--outline
+                                  nl-canvas-native--work
+                                  nl-canvas-native--scratch)))
+      (should (< (- (nl-canvas-native-test--resident) pages) 4096)))
+    (nl-canvas-native-release c)))
+
+(ert-deftest nl-canvas-native-broken-line-constant-is-seen ()
+  (skip-unless (nl-canvas-native-available-p))
+  (unwind-protect
+      (progn
+        (setq nl-canvas-native--line-params nil)
+        (let ((nl-canvas-native--line-half 0.25))
+          (should (nl-canvas-native-test--differing-shades
+                   10 #'nl-canvas-native-test--stroke-scene))))
+    (setq nl-canvas-native--line-params nil))
+  (should-not (nl-canvas-native-test--differing-shades
+               10 #'nl-canvas-native-test--stroke-scene)))
+
 ;;; nl-canvas-native-test.el ends here
