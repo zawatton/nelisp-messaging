@@ -323,6 +323,11 @@ kept within the old mask, and the bounds of the rows emitted are noted."
 
 ;;;; getImageData
 
+(defvar nl-canvas-native-data-reads t
+  "Non-nil reads image data from the mapping, and the canvas stays native.
+Nil copies the picture back to Lisp, which counts towards the limit of an
+attached canvas.")
+
 (defun nl-canvas-native-data--read (canvas sx sy width height)
   "Return the image data of a rectangle of CANVAS, or nil for Lisp to do it.
 WIDTH and HEIGHT are not negative."
@@ -333,7 +338,8 @@ WIDTH and HEIGHT are not negative."
          (h (nl-canvas--canvas-height canvas)))
     (nl-canvas--check-size width height)
     (let ((addr (nl-canvas-native--addr state))
-          (kernel (and (memq type '(string vector))
+          (kernel (and nl-canvas-native-data-reads
+                       (memq type '(string vector))
                        ;; Pixels only in Lisp are read there, with no copy.
                        (not (eq (nl-canvas-native--state-where state) 'lisp))
                        (<= (* 4 w h) (nl-canvas-native--state-bytes state))

@@ -312,6 +312,17 @@
       (nl-canvas-native--unmap src 4096)
       (nl-canvas-native--unmap dst 4096))))
 
+(ert-deftest nl-canvas-native-data-attached-stays-native ()
+  (skip-unless (nl-canvas-native-available-p))
+  (let ((canvas (nl-canvas-create 37 23)))
+    (nl-canvas-native-attach canvas t 1)
+    (nl-canvas-fill-rect canvas 1 1 20 10)
+    (dotimes (_ 6)
+      (nl-canvas-put-image-data
+       canvas (nl-canvas-get-image-data canvas 0 0 37 23) 0 0))
+    (should (nl-canvas-native-p canvas))
+    (nl-canvas-native-release canvas)))
+
 (ert-deftest nl-canvas-native-data-released ()
   (skip-unless (nl-canvas-native-available-p))
   (let ((canvas (car (nl-canvas-native-data-test--pair))))
