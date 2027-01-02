@@ -482,7 +482,8 @@
   "An attached canvas draws the same and goes back after enough reads."
   (let ((want (nl-canvas-native-test--mixed (nl-canvas-create 40 30))))
     (dolist (limit '(nil 1 3))
-      (let ((c (nl-canvas-create 40 30)))
+      (let ((c (nl-canvas-create 40 30))
+            (nl-canvas-native-data-reads nil)) ; reads which copy back
         (when (nl-canvas-native-available-p)
           (should (nl-canvas-native-attach c t limit))
           (should (nl-canvas-native-p c)))

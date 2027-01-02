@@ -2652,6 +2652,9 @@ It needs nl-ndarray 0.2.3 or later; older assemblers lack instructions."
              :layer #'nl-canvas-native--layer
              :release #'nl-canvas-native-release
              :image-data #'nl-canvas-native--image-data
+             :read-data #'nl-canvas-native-data--read
+             :write-data #'nl-canvas-native-data--write
+             :clip #'nl-canvas-native-data--clip
              :bytes #'nl-canvas-native--bytes
              :over #'nl-canvas-native--over
              :data state
@@ -2705,4 +2708,6 @@ Where machine code is not available it is an ordinary canvas."
 (require 'nl-canvas-native-sample)
 ;; The blend modes and filters; it needs what is above.
 (require 'nl-canvas-native-blend)
+;; Image data and clip masks; after `provide', for it requires this file.
+(require 'nl-canvas-native-data)
 ;;; nl-canvas-native.el ends here

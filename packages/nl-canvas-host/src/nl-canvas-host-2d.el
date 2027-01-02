@@ -431,7 +431,9 @@ Throw when VALUE is not an image source or is broken."
                  (nl-canvas-get-image-data (nl-canvas-host-2d--canvas d) x y w h))))
     (nl-canvas-host-objects-image-data
      (nl-canvas-image-data-width image) (nl-canvas-image-data-height image)
-     (nl-canvas-host-objects--clamped (nl-canvas-image-data-data image)))))
+     (nl-canvas-host-objects--clamped
+      (let ((data (nl-canvas-image-data-data image)))
+        (if (stringp data) (vconcat data) data)))))) ; JavaScript writes into it
 
 (defun nl-canvas-host-2d--create-pattern (image repetition)
   "The createPattern method."
