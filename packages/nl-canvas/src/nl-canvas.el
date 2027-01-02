@@ -330,15 +330,19 @@ A point outside the canvas is (0 0 0 0)."
           (+ (* (aref m 1) x) (* (aref m 3) y) (aref m 5)))))
 
 (defun nl-canvas--start (canvas point)
-  (push (nl-canvas--sub-make :points (list point)) (nl-canvas--canvas-path canvas)))
+  (push (nl-canvas--sub-make :points (list point) :count 1)
+        (nl-canvas--canvas-path canvas)))
 
 (defun nl-canvas--point (canvas point)
   "Append the device POINT to the current subpath, starting one if needed."
   (let ((sub (car (nl-canvas--canvas-path canvas))))
     (cond ((null sub) (nl-canvas--start canvas point))
-          (t (when (> (length (nl-canvas--sub-points sub)) 200000)
-               (nl-canvas--error 'limit "path too long"))
-             (push point (nl-canvas--sub-points sub))))))
+          (t (let ((n (or (nl-canvas--sub-count sub)
+                          (length (nl-canvas--sub-points sub)))))
+               (when (> n 200000)
+                 (nl-canvas--error 'limit "path too long"))
+               (setf (nl-canvas--sub-count sub) (1+ n))
+               (push point (nl-canvas--sub-points sub)))))))
 
 (defun nl-canvas-move-to (canvas x y)
   (when (nl-canvas--finite-p x y)
@@ -358,7 +362,10 @@ A point outside the canvas is (0 0 0 0)."
   "Append a cubic curve with the device points C1, C2 and END."
   (unless (nl-canvas--canvas-path canvas)
     (nl-canvas--start canvas c1))
-  (let* ((start (car (nl-canvas--sub-points (car (nl-canvas--canvas-path canvas)))))
+  (let* ((sub (car (nl-canvas--canvas-path canvas)))
+         (points (nl-canvas--sub-points sub))
+         (count (or (nl-canvas--sub-count sub) (length points)))
+         (start (car points))
          (x0 (car start)) (y0 (cdr start))
          (x1 (car c1)) (y1 (cdr c1))
          (x2 (car c2)) (y2 (cdr c2))
@@ -366,6 +373,8 @@ A point outside the canvas is (0 0 0 0)."
          (bend (max (abs (+ x0 (* -2 x1) x2)) (abs (+ y0 (* -2 y1) y2))
                     (abs (+ x1 (* -2 x2) x3)) (abs (+ y1 (* -2 y2) y3))))
          (n (max 1 (min 500 (ceiling (sqrt (* 5.0 bend)))))))
+    (when (> (+ count n) 200001)
+      (nl-canvas--error 'limit "path too long"))
     (dotimes (i n)
       (let* ((s (/ (float (1+ i)) n))
              (r (- 1.0 s))
@@ -373,8 +382,11 @@ A point outside the canvas is (0 0 0 0)."
              (b (* 3 r r s))
              (c (* 3 r s s))
              (d (* s s s)))
-        (nl-canvas--point canvas (cons (+ (* a x0) (* b x1) (* c x2) (* d x3))
-                                       (+ (* a y0) (* b y1) (* c y2) (* d y3))))))))
+        (push (cons (+ (* a x0) (* b x1) (* c x2) (* d x3))
+                    (+ (* a y0) (* b y1) (* c y2) (* d y3)))
+              points)))
+    (setf (nl-canvas--sub-points sub) points
+          (nl-canvas--sub-count sub) (+ count n))))
 
 (defun nl-canvas-bezier-curve-to (canvas c1x c1y c2x c2y x y)
   (when (nl-canvas--finite-p c1x c1y c2x c2y x y)
@@ -408,28 +420,34 @@ A point outside the canvas is (0 0 0 0)."
           tau
         (mod (- end start) tau)))))
 
+(defun nl-canvas--elliptic-point (canvas x y rx ry cr sr u v)
+  "Return the device point of U, V on the unit circle of an ellipse.
+CR and SR are the cosine and sine of its rotation."
+  (nl-canvas--device canvas (+ x (- (* cr rx u) (* sr ry v)))
+                     (+ y (* sr rx u) (* cr ry v))))
+
 (defun nl-canvas--elliptic (canvas x y rx ry rotation start sweep)
   "Append an elliptic arc as cubic curves, starting with a line to its start."
   (let* ((cr (cos rotation))
          (sr (sin rotation))
-         (at (lambda (u v)
-               (nl-canvas--device canvas (+ x (- (* cr rx u) (* sr ry v)))
-                                  (+ y (* sr rx u) (* cr ry v)))))
          (n (max 1 (ceiling (/ (abs sweep) (/ nl-canvas--pi 2) 1.0001))))
          (step (/ sweep (float n)))
          (k (/ (* 4 (/ (sin (/ step 4.0)) (cos (/ step 4.0)))) 3))
-         (a start))
-    (nl-canvas--point canvas (funcall at (cos a) (sin a)))
+         (a start) (ca (cos a)) (sa (sin a)))
+    (nl-canvas--point canvas (nl-canvas--elliptic-point
+                              canvas x y rx ry cr sr ca sa))
     (unless (= sweep 0)
       (dotimes (_ n)
         (let* ((b (+ a step))
-               (ca (cos a)) (sa (sin a))
                (cb (cos b)) (sb (sin b)))
           (nl-canvas--cubic canvas
-                            (funcall at (- ca (* k sa)) (+ sa (* k ca)))
-                            (funcall at (+ cb (* k sb)) (- sb (* k cb)))
-                            (funcall at cb sb))
-          (setq a b))))))
+                            (nl-canvas--elliptic-point
+                             canvas x y rx ry cr sr (- ca (* k sa)) (+ sa (* k ca)))
+                            (nl-canvas--elliptic-point
+                             canvas x y rx ry cr sr (+ cb (* k sb)) (- sb (* k cb)))
+                            (nl-canvas--elliptic-point
+                             canvas x y rx ry cr sr cb sb))
+          (setq a b ca cb sa sb))))))
 
 (defun nl-canvas-ellipse (canvas x y rx ry rotation start end &optional ccw)
   (when (nl-canvas--finite-p x y rx ry rotation start end)
@@ -1406,9 +1424,17 @@ RECT is inside a pixel."
   "Draw the outline of PATH, else the current path, with the stroke style."
   (if path
       (nl-canvas--with-path canvas path (lambda () (nl-canvas-stroke canvas)))
-    (nl-canvas--paint canvas
-                      (nl-canvas--stroke-polygons canvas (nl-canvas--canvas-path canvas))
-                      nil (nl-canvas--state-stroke-style (nl-canvas--st canvas)))))
+    (let* ((st (nl-canvas--st canvas))
+           (b (and (not (nl-canvas--state-effects st))
+                   (nl-canvas--canvas-backend canvas)))
+           (stroke (and b (nl-canvas--backend-stroke b))))
+      (unless (and stroke
+                   (funcall stroke canvas (nl-canvas--canvas-path canvas)
+                            (nl-canvas--state-stroke-style st)))
+        (nl-canvas--paint
+         canvas
+         (nl-canvas--stroke-polygons canvas (nl-canvas--canvas-path canvas))
+         nil (nl-canvas--state-stroke-style st))))))
 
 (defun nl-canvas-stroke-rect (canvas x y width height)
   "Draw the outline of a rectangle; the path is not changed."

@@ -21,6 +21,12 @@ CPU) =nl-canvas-native-create= returns a canvas without the back end.
 
 - Paths and text filled or stroked in one colour, including alpha and clip paths
   of any shape.
+- Outlines of paths (=nl-canvas-stroke=) in a colour or a linear or radial
+  gradient, with no shadow, filter or compositing mode: segments, butt and
+  square caps, miter and bevel joins are made in machine code; round caps and
+  joins and the cutting of dashes are Lisp.
+- The edge lists of every painted path.  Outlines with a coordinate beyond 1e9
+  or extreme slopes are drawn in Lisp.
 - Rectangles on whole pixels.
 - Linear and radial gradients.
 - =nl-canvas-draw-image= scaled, rotated or on fractional places, with
