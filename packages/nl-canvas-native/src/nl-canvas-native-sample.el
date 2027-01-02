@@ -13,6 +13,11 @@
 
 (require 'nl-canvas-native)
 
+(declare-function nl-ndarray-packed--poke "nl-ndarray-packed")
+(declare-function ptr-read-u64 "ext:nelisp")
+(declare-function ptr-write-u32 "ext:nelisp")
+(declare-function ptr-write-u64 "ext:nelisp")
+
 ;;;; Splicing into the paint kernel
 
 (defun nl-canvas-native--temp (i)
@@ -175,7 +180,7 @@ r9 is the wrapped r8, or -1.  SIZE and REPEAT are parameters."
                  (nl-canvas-native--integers
                   params 'src from 'stride sw 'sbottom sh
                   'sleft (if (nl-canvas--pattern-repeat-x pattern) 1 0)
-                  'stop (if (nl-canvas--pattern-repeat-y pattern) 1 0)))))))))))) 
+                  'stop (if (nl-canvas--pattern-repeat-y pattern) 1 0))))))))))))
 
 ;;;; The cubic filter
 
