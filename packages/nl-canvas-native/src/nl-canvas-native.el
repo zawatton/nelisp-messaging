@@ -6,13 +6,13 @@
 
 ;; `nl-canvas-native-create' makes a canvas whose pixels are 32-bit words
 ;; #xAARRGGBB (not premultiplied) in a private memory mapping.  Paths and
-;; rectangles in one colour or a linear or radial gradient, pictures (copied,
-;; scaled or rotated) and the frame string for a window are then done by small
-;; x86-64 routines with the same integer and double arithmetic as nl-canvas.
-;; Everything else (patterns, conic gradients, cubic pictures, effects) is drawn
-;; by nl-canvas in Lisp: the pixels are brought back to the Lisp vector first,
-;; and sent to the mapping again by the next native operation.  Where machine code cannot be used the function returns an
-;; ordinary canvas.
+;; rectangles, gradients, patterns, pictures, compositing, shadows, filters, text,
+;; image data, PNG files and the frame string for a window are then done by
+;; small x86-64 routines with the same integer and double arithmetic as
+;; nl-canvas.  What they refuse, numbers of extreme size, is drawn by nl-canvas in
+;; Lisp: the pixels are brought back to the Lisp vector first, and sent to the
+;; mapping again by the next native operation.  Where machine code cannot be used
+;; the function returns an ordinary canvas.
 ;;
 ;; Release a canvas with `nl-canvas-native-release'.  Canvases which are only
 ;; dropped are reclaimed after a garbage collection, from time to time.

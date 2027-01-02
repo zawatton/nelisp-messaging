@@ -329,5 +329,21 @@
     (nl-canvas-native-release canvas)
     (should-error (nl-canvas-get-image-data canvas 0 0 4 4))))
 
+(ert-deftest nl-canvas-native-data-without-image-library ()
+  "Reads need no copy of the picture where nl-canvas-image is not loaded."
+  (skip-unless (nl-canvas-native-available-p))
+  (let ((c (nl-canvas-native-create 20 10 "#fff"))
+        (value nl-canvas-image-data-type))
+    (unwind-protect
+        (let ((before nl-canvas-native-downloads))
+          (nl-canvas-set-fill-style c "red")
+          (nl-canvas-fill-rect c 1 1 5 5)
+          (makunbound 'nl-canvas-image-data-type)
+          (should (vectorp (nl-canvas-image-data-data
+                            (nl-canvas-get-image-data c 0 0 20 10))))
+          (should (= before nl-canvas-native-downloads)))
+      (setq nl-canvas-image-data-type value)
+      (nl-canvas-native-release c))))
+
 (provide 'nl-canvas-native-data-test)
 ;;; nl-canvas-native-data-test.el ends here

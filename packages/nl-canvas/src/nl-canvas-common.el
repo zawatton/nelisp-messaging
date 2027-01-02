@@ -72,10 +72,10 @@
   data
   shadow        ; (layer color dx dy sigma): (SHADOW X Y), or nil
   stroke        ; (canvas subpaths style): non-nil when drawn
-  filter)       ; (layer name v): non-nil when a colour or shadow filter ran
+  filter        ; (layer name v): non-nil when a colour or shadow filter ran
   read-data     ; (canvas sx sy width height): image data, or nil
   write-data    ; (canvas data width left top right bottom dx dy): non-nil
-  clip)         ; (canvas state old-mask polygons evenodd bounds rect)
+  clip          ; (canvas state old-mask polygons evenodd bounds rect)
   text)         ; (canvas run matrix style): non-nil when drawn
 
 ;;;; Frames

@@ -28,23 +28,24 @@ CPU) =nl-canvas-native-create= returns a canvas without the back end.
 - The edge lists of every painted path.  Outlines with a coordinate beyond 1e9
   or extreme slopes are drawn in Lisp.
 - Rectangles on whole pixels.
-- Linear and radial gradients.
+- Linear, radial and conic gradients, and patterns.
 - =nl-canvas-draw-image= scaled, rotated or on fractional places, with
   smoothing on or off, below half size too.  Pictures which are not native
   canvases are copied into mappings: at most 16 of them and 32 MB.
 - =nl-canvas-draw-image= of another native canvas, unscaled on whole pixels
   (this is how the chart copies its fixed layer).
 - The frame bytes for a window, over its background.
-- The eleven Porter-Duff compositing modes, through clip masks too.
-- Shadows and the =blur()= filter, with the pixels of the Lisp code.
+- All compositing and blend modes, through clip masks too.
+- Shadows and filters, with the pixels of the Lisp code.
+- =nl-canvas-get-image-data=, =nl-canvas-put-image-data= and clip masks.
+- Filled text: the outlines of glyphs are kept in memory once per font.
+- Reading and writing PNG files, with the bytes of the Lisp code.
 
 - =nl-canvas-native-coverage=: how much of each pixel a shape covers, used by
   nl-canvas-gpu for the shapes which it does not leave to the GPU.
 
-Anything else (patterns, conic gradients, the blend modes such as =multiply=, the
-filters other than =blur()=, reading pixels) is done by nl-canvas in Lisp.  So are
-a picture drawn onto itself, one enlarged with the smoothing quality =high=,
-and numbers of extreme size (a gradient line shorter than 0.000001, say).  The whole
+Numbers of extreme size (a gradient line shorter than 0.000001, a conic gradient
+which starts beyond 10000 radians, say) are left to nl-canvas in Lisp.  The whole
 picture is then copied back to Lisp, and to the mapping again by the next
 native operation, which costs far more than a native frame.
 =nl-canvas-native-uploads= and =nl-canvas-native-downloads= count these copies.
@@ -55,7 +56,7 @@ native operation, which costs far more than a native frame.
 draw an ordinary canvas.  BLANK says that it is transparent.  After MAX-READS
 copies back to Lisp the canvas is an ordinary one again by itself, so a program
 that mixes native and other drawing loses little; the function LEAVE is then
-called with CANVAS and =style= (gradients, patterns, pictures were mostly
+called with CANVAS and =style= (gradients, patterns or pictures were mostly
 the reason) or =read=.  nl-canvas-host does this for
 pages.  =(nl-canvas-native-detach CANVAS &optional DISCARD)= ends it at once.
 

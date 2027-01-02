@@ -332,8 +332,10 @@ attached canvas.")
   "Return the image data of a rectangle of CANVAS, or nil for Lisp to do it.
 WIDTH and HEIGHT are not negative."
   (let* ((state (nl-canvas--backend-data (nl-canvas--canvas-backend canvas)))
-         (type (and (boundp 'nl-canvas-image-data-type)
-                    nl-canvas-image-data-type))
+         ;; nl-canvas-image, which defines it, may not be loaded.
+         (type (if (boundp 'nl-canvas-image-data-type)
+                   nl-canvas-image-data-type
+                 'vector))
          (w (nl-canvas--canvas-width canvas))
          (h (nl-canvas--canvas-height canvas)))
     (nl-canvas--check-size width height)

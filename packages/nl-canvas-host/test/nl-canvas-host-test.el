@@ -652,7 +652,7 @@ for (var i = 0; i < 6; i++) console.log(a.getImageData(50, 50, 1, 1).data[0]);
 <canvas id=b width=90 height=60></canvas><script>
 var a = document.getElementById('a').getContext('2d');
 var b = document.getElementById('b').getContext('2d');
-var g = b.createConicGradient(0, 45, 30), n = 0;
+var g = b.createConicGradient(20000, 45, 30), n = 0;
 g.addColorStop(0, 'red'); g.addColorStop(1, 'blue');
 function frame() {
   n++;
@@ -693,7 +693,7 @@ requestAnimationFrame(frame);
 (defconst nl-canvas-host-test--leave-page
   "<canvas id=a width=150 height=120></canvas><script>
 var a = document.getElementById('a').getContext('2d'), n = 0;
-var g = a.createConicGradient(0, 70, 60), l = a.createLinearGradient(0, 0, 150, 0);
+var g = a.createConicGradient(20000, 70, 60), v = a.createConicGradient(1, 70, 60), l = a.createLinearGradient(0, 0, 150, 0);
 g.addColorStop(0, 'red'); g.addColorStop(1, 'blue');
 l.addColorStop(0, 'red'); l.addColorStop(1, 'blue');
 var s = document.createElement('canvas'); s.width = s.height = 9;
@@ -726,7 +726,7 @@ requestAnimationFrame(frame);
       (nl-canvas-host-close host))))
 
 (ert-deftest nl-canvas-host-leaving-machine-code ()
-  "Conic gradients and blend modes move a page from machine code to Lisp."
+  "What machine code can't draw, here a start angle of 20000, moves a page to Lisp."
   (unless (and (require 'nl-canvas-native nil t) (nl-canvas-native-available-p))
     (ert-skip "no machine code"))
   (when (getenv "NL_GPU_LISP") (add-to-list 'load-path (getenv "NL_GPU_LISP")))
@@ -738,7 +738,10 @@ requestAnimationFrame(frame);
                    `(("a.fillStyle = g; a.fillRect(0, 5 * n, 150, 4);"
                       reads-often)
                      ("a.globalCompositeOperation = 'multiply'; a.fillRect(9, 9, 20, 20); a.globalCompositeOperation = 'source-over';"
-                      reads-often)
+                      native)
+                     ("v.addColorStop(0.5, 'green'); a.fillStyle = v; a.fillRect(0, 5 * n, 150, 4);"
+                      native)
+                     ("a.putImageData(a.getImageData(0, 0, 50, 40), n, 60);" native)
                      ("a.shadowBlur = 3; a.shadowColor = 'black'; a.fillRect(9, 9, 20, 20); a.shadowColor = 'transparent';"
                       native)
                      ("a.globalCompositeOperation = 'lighter'; a.fillRect(9, 9, 20, 20); a.globalCompositeOperation = 'source-over';"
