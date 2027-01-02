@@ -1183,7 +1183,8 @@ page faults of filling it.")
                                        (nl-canvas--state-alpha st)
                                        (nl-canvas--clip-bounds canvas)
                                        (nl-canvas--state-mask st)))
-             ((nl-canvas--pattern-p style) nil)
+             ((nl-canvas--pattern-p style)
+              (nl-canvas-native--pattern canvas state polygons evenodd style))
              (t (nl-canvas-native--gradient canvas state polygons evenodd
                                             style)))))
       (setf (nl-canvas-native--state-refused state) (not drawn))
@@ -1272,12 +1273,14 @@ A gradient which changes gets a new vector, so the last copies are kept."
          (lut (nl-canvas--lut gradient))
          (coords (nl-canvas--gradient-coords gradient)))
     (cond
-     ((not (memq kind '(linear radial))) nil)
+     ((not (memq kind '(linear radial conic))) nil)
      ;; Lisp draws nothing then.
      ((not (and inv (nl-canvas--gradient-stops gradient))) t)
      ((not (and (nl-canvas-native--matrix-p inv)
                 (nl-canvas-native--plain-p 1e9 coords)))
       nil)
+     ((eq kind 'conic)
+      (nl-canvas-native--conic canvas state polygons evenodd inv lut coords))
      ((eq kind 'linear)
       (let* ((x0 (nth 0 coords))
              (y0 (nth 1 coords))
@@ -1404,9 +1407,9 @@ COPY holds what the mapping was made from.")
          (right (1- (ceiling (+ sx sw))))
          (bottom (1- (ceiling (+ sy sh))))
          (smooth (nl-canvas--state-smoothing st))
-         (sizes (list (list stride rows))))
+         (sizes (list (list stride rows)))
+         kind)
     (cond
-     ((eq image canvas) nil)
      ((not inv) t)
      (t
       ;; The sizes of `nl-canvas--halve', without the pixels yet.
@@ -1431,14 +1434,8 @@ COPY holds what the mapping was made from.")
                   (nl-canvas-native--matrix-p inv)
                   (< -1 left stride) (< -2 right stride)
                   (< -1 top rows) (< -2 bottom rows)
-                  ;; Lisp samples these with its cubic filter.
-                  (not (and smooth
-                            (eq (nl-canvas--state-smoothing-quality st) 'high)
-                            (>= (+ (expt (aref full 0) 2) (expt (aref full 1) 2))
-                                1.0001)
-                            (>= (+ (expt (aref full 2) 2) (expt (aref full 3) 2))
-                                1.0001)))
-                  (nl-canvas-native--ready-p (if smooth 'smooth 'nearest))
+                  (nl-canvas-native--ready-p
+                   (setq kind (nl-canvas-native--sampling st full smooth)))
                   (or (not (cdr sizes)) (nl-canvas-native--ready-p 'halve))))
         nil)
        ((<= (nl-canvas--state-alpha st) 0) t)
@@ -1448,11 +1445,14 @@ COPY holds what the mapping was made from.")
                             (eq (nl-canvas--backend-sync backend)
                                 #'nl-canvas-native--sync)
                             (nl-canvas--backend-data backend)))
-               (from (if source
-                         (prog1 (nl-canvas-native--upload image source)
-                           (when (eq (nl-canvas-native--state-where source) 'lisp)
-                             (setf (nl-canvas-native--state-where source) 'both)))
-                       (nl-canvas-native--source (nl-canvas--peek image)))))
+               (from (cond
+                      ((eq image canvas)
+                       (nl-canvas-native--self canvas state top bottom (cdr sizes)))
+                      (source
+                       (prog1 (nl-canvas-native--upload image source)
+                         (when (eq (nl-canvas-native--state-where source) 'lisp)
+                           (setf (nl-canvas-native--state-where source) 'both))))
+                      (t (nl-canvas-native--source (nl-canvas--peek image))))))
           (when from
             (setq from (nl-canvas-native--halved from (nreverse sizes)))
             (let ((p (lambda (x y)
@@ -1463,8 +1463,9 @@ COPY holds what the mapping was made from.")
                (list (vconcat (funcall p dx dy) (funcall p (+ dx dw) dy)
                               (funcall p (+ dx dw) (+ dy dh))
                               (funcall p dx (+ dy dh))))
-               nil (if smooth 'smooth 'nearest)
+               nil kind
                (lambda (params)
+                 (nl-canvas-native--sampling-params params kind)
                  (nl-canvas-native--constants params inv)
                  (nl-canvas-native--integers
                   params 'src from 'stride stride 'sleft left 'stop top
@@ -2253,21 +2254,24 @@ has no repetitions."
            (drawn
             (and inv
                  (or (integerp style)
-                     (and (not (nl-canvas--pattern-p style))
-                          (memq (nl-canvas--gradient-kind style)
-                                '(linear radial))))
+                     (nl-canvas--pattern-p style)
+                     (memq (nl-canvas--gradient-kind style)
+                           '(linear radial conic)))
                  (nl-canvas-native--ready-p 'edges)
                  (nl-canvas-native--ready-p 'stroke)
                  (progn
                    (nl-canvas-native--outlines subpaths st m inv)
-                   (if (integerp style)
+                   (cond
+                    ((nl-canvas--pattern-p style)
+                     (nl-canvas-native--pattern canvas state 'outlines nil style))
+                    ((integerp style)
                        (nl-canvas-native--solid
                         canvas state 'outlines nil style
                         (nl-canvas--state-alpha st)
                         (nl-canvas--clip-bounds canvas)
-                        (nl-canvas--state-mask st))
-                     (nl-canvas-native--gradient canvas state 'outlines nil
-                                                 style))))))
+                        (nl-canvas--state-mask st)))
+                    (t (nl-canvas-native--gradient canvas state 'outlines nil
+                                                   style)))))))
       (setf (nl-canvas-native--state-refused state) (not drawn))
       drawn)))
 
@@ -2695,4 +2699,5 @@ Where machine code is not available it is an ordinary canvas."
     (nl-canvas-create width height color)))
 
 (provide 'nl-canvas-native)
+(require 'nl-canvas-native-sample)
 ;;; nl-canvas-native.el ends here
