@@ -837,7 +837,8 @@ The canvases KEEP must stay on the GPU."
           ;; Upload once, and remember that both copies agree.
           (prog1 (apply #'nl-canvas-gpu--handle image keep)
             (setf (nl-canvas-gpu--state-where state) 'both))))
-    (let* ((pixels (nl-canvas--canvas-pixels image))
+    ;; Another back end may hold the newer picture.
+    (let* ((pixels (nl-canvas--peek image))
            (entry (assq pixels nl-canvas-gpu--sources)))
       (when (and entry (not (equal (nth 1 entry) pixels)))
         (nl-canvas-gpu--temp (nth 2 entry))

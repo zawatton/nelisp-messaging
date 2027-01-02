@@ -279,7 +279,8 @@ Do nothing when FUNCTION is not a function."
              (nl-canvas-host-node-pic node)
              (not (eq (nl-canvas-host-node-gpu node) 'reads-often)))
     (setf (nl-canvas-host-node-gpu node)
-          (nl-canvas-host-gpu2d-attach (nl-canvas-host-node-pic node)))))
+          (nl-canvas-host-gpu2d-attach (nl-canvas-host-node-pic node)
+                                       (eq (nl-canvas-host-node-gpu node) 'gpu)))))
 
 (defun nl-canvas-host--resize-node (host node width height)
   "Give the canvas NODE of HOST a new transparent picture of WIDTH by HEIGHT."
