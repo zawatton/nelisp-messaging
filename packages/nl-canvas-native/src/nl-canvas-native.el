@@ -2259,7 +2259,7 @@ has no repetitions."
                  (nl-canvas-native--ready-p 'edges)
                  (nl-canvas-native--ready-p 'stroke)
                  (progn
-                   (nl-canvas-native--outlines subpaths st m inv)
+                   (nl-canvas-native-path--outlines subpaths st m inv)
                    (if (integerp style)
                        (nl-canvas-native--solid
                         canvas state 'outlines nil style
@@ -2695,4 +2695,7 @@ Where machine code is not available it is an ordinary canvas."
     (nl-canvas-create width height color)))
 
 (provide 'nl-canvas-native)
+
+;; Curves, round joins and caps, dashes.
+(require 'nl-canvas-native-path)
 ;;; nl-canvas-native.el ends here
