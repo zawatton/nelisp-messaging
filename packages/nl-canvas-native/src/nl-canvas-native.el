@@ -2695,4 +2695,5 @@ Where machine code is not available it is an ordinary canvas."
     (nl-canvas-create width height color)))
 
 (provide 'nl-canvas-native)
+(require 'nl-canvas-native-png)        ; after `provide': it needs this file
 ;;; nl-canvas-native.el ends here
