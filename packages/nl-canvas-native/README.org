@@ -1,6 +1,6 @@
 #+TITLE: nl-canvas-native
 
-Solid-colour drawing of nl-canvas in x86-64 machine code, for NeLisp on Linux.
+Drawing of nl-canvas in x86-64 machine code, for NeLisp on Linux.
 
 #+begin_src emacs-lisp
 (require 'nl-canvas-native)
@@ -22,6 +22,10 @@ CPU) =nl-canvas-native-create= returns a canvas without the back end.
 - Paths and text filled or stroked in one colour, including alpha and clip paths
   of any shape.
 - Rectangles on whole pixels.
+- Linear and radial gradients.
+- =nl-canvas-draw-image= scaled, rotated or on fractional places, with
+  smoothing on or off, below half size too.  Pictures which are not native
+  canvases are copied into mappings: at most 16 of them and 32 MB.
 - =nl-canvas-draw-image= of another native canvas, unscaled on whole pixels
   (this is how the chart copies its fixed layer).
 - The frame bytes for a window, over its background.
@@ -29,7 +33,9 @@ CPU) =nl-canvas-native-create= returns a canvas without the back end.
 - =nl-canvas-native-coverage=: how much of each pixel a shape covers, used by
   nl-canvas-gpu for the shapes which it does not leave to the GPU.
 
-Anything else (gradients, patterns, effects, reading pixels) is done by nl-canvas in Lisp.  The whole
+Anything else (patterns, conic gradients, effects, reading pixels) is done by nl-canvas in Lisp.  So are
+a picture drawn onto itself, one enlarged with the smoothing quality =high=,
+and numbers of extreme size (a gradient line shorter than 0.000001, say).  The whole
 picture is then copied back to Lisp, and to the mapping again by the next
 native operation, which costs far more than a native frame.
 =nl-canvas-native-uploads= and =nl-canvas-native-downloads= count these copies.
@@ -40,7 +46,7 @@ native operation, which costs far more than a native frame.
 draw an ordinary canvas.  BLANK says that it is transparent.  After MAX-READS
 copies back to Lisp the canvas is an ordinary one again by itself, so a program
 that mixes native and other drawing loses little; the function LEAVE is then
-called with CANVAS and =style= (gradients, patterns, scaled pictures were mostly
+called with CANVAS and =style= (gradients, patterns, pictures were mostly
 the reason) or =read=.  nl-canvas-host does this for
 pages.  =(nl-canvas-native-detach CANVAS &optional DISCARD)= ends it at once.
 

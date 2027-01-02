@@ -4,11 +4,11 @@
 
 ;; Where nl-canvas-native is installed and can be used (`nl-canvas-host-native'),
 ;; machine code draws every 2D canvas first.  After `nl-canvas-host-gpu-max-reads'
-;; copies of the picture back to Lisp the canvas leaves it for good: for the GPU
-;; when gradients, patterns and scaled pictures were the reason and the rule
-;; below allows it, else for Lisp.  Measured on NeLisp at 800x600, machine code
-;; is two to eight times faster than the GPU for plain shapes, text and sprites,
-;; the GPU ten times faster for gradients, and slower than Lisp for shadows.
+;; copies of the picture back to Lisp it goes to Lisp for good.  Not to the GPU:
+;; what machine code leaves to Lisp (patterns, conic gradients, cubic pictures,
+;; reads), nl-canvas-gpu does too, and it is slower than Lisp for shadows.
+;; Measured on NeLisp at 800x600, machine code is as fast as the GPU or up to
+;; eight times faster for all that both can draw.
 ;;
 ;; Else a 2D canvas draws with nl-canvas-gpu when `nl-canvas-host-gpu' is on, a
 ;; device is there, it has at least `nl-canvas-host-gpu-min-pixels' pixels and
@@ -49,39 +49,20 @@
   "Return non-nil when nl-canvas-native could be loaded."
   (condition-case nil (require 'nl-canvas-native nil t) (error nil)))
 
-(defvar nl-canvas-host-gpu2d--left (make-hash-table :test 'eq :weakness 'key)
-  "Why pictures left machine code: `style' or `read'.")
-
-(defun nl-canvas-host-gpu2d--leave (picture reason)
-  (puthash picture reason nl-canvas-host-gpu2d--left))
-
 (defun nl-canvas-host-gpu2d--native (picture)
   "Let machine code draw the transparent PICTURE.  Return nil when it can't."
   (and nl-canvas-host-native
        (nl-canvas-host-gpu2d-load-native)
-       (nl-canvas-native-attach picture t nl-canvas-host-gpu-max-reads
-                                #'nl-canvas-host-gpu2d--leave)))
-
-(defun nl-canvas-host-gpu2d-left (picture)
-  "Where PICTURE goes when machine code has given it up, else nil.
-It is `gpu' or `reads-often'."
-  (let ((reason (gethash picture nl-canvas-host-gpu2d--left)))
-    (when reason
-      (remhash picture nl-canvas-host-gpu2d--left)
-      (if (and (eq reason 'style)
-               (eq (nl-canvas-host-gpu2d--gpu picture) 'gpu))
-          'gpu
-        'reads-often))))
+       (nl-canvas-native-attach picture t nl-canvas-host-gpu-max-reads)))
 
 (defun nl-canvas-host-gpu2d--native-p (picture)
   "Non-nil when machine code draws PICTURE."
   (and (fboundp 'nl-canvas-native-p) (nl-canvas-native-p picture)))
 
-(defun nl-canvas-host-gpu2d-attach (picture &optional gpu)
+(defun nl-canvas-host-gpu2d-attach (picture)
   "Choose what draws PICTURE, a transparent one.
-GPU non-nil says that machine code did not suit the canvas before.  Return
-`native', `gpu' or the reason why Lisp draws."
-  (if (and (not gpu) (nl-canvas-host-gpu2d--native picture))
+Return `native', `gpu' or the reason why Lisp draws."
+  (if (nl-canvas-host-gpu2d--native picture)
       'native
     (nl-canvas-host-gpu2d--gpu picture)))
 
