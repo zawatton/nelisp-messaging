@@ -363,7 +363,9 @@ Signal `nl-canvas-host-error' when it cannot be read."
       (unless (and (integerp width) (integerp height) (< 0 width 8193) (< 0 height 8193))
         (nl-canvas-host--error "Bad window size"))
       (when (or (not (plist-member options :compile)) (plist-get options :compile))
+        ;; Before compiling, which takes the loaded libraries.
         (when nl-canvas-host-gpu (nl-canvas-host-gpu2d-load))
+        (when nl-canvas-host-native (nl-canvas-host-gpu2d-load-native))
         (nl-canvas-host-compile-start)
         (puthash host 0.0 nl-canvas-host--drawn-for))
       (nl-canvas-host--report-start host)

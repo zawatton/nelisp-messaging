@@ -41,11 +41,15 @@
   "Return non-nil when nl-canvas-gpu could be loaded."
   (condition-case nil (require 'nl-canvas-gpu nil t) (error nil)))
 
+(defun nl-canvas-host-gpu2d-load-native ()
+  "Return non-nil when nl-canvas-native could be loaded."
+  (condition-case nil (require 'nl-canvas-native nil t) (error nil)))
+
 (defun nl-canvas-host-gpu2d--native (picture reason)
   "Let machine code draw the transparent PICTURE and return `native'.
 Return REASON when it can't."
   (if (and nl-canvas-host-native
-           (condition-case nil (require 'nl-canvas-native nil t) (error nil))
+           (nl-canvas-host-gpu2d-load-native)
            (nl-canvas-native-attach picture t nl-canvas-host-gpu-max-reads))
       'native
     reason))

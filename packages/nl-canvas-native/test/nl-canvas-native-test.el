@@ -254,6 +254,31 @@
           (should (eq (nl-canvas-native-p c) (null limit))))
         (nl-canvas-native-release c)))))
 
+(defun nl-canvas-native-test--clipped (c)
+  "Draw on C through more clips of any shape than are remembered, twice."
+  (dotimes (k 24)
+    (nl-canvas-save c)
+    (nl-canvas-begin-path c)
+    (if (= (% k 2) 0)
+        (nl-canvas-rect c (+ 2.3 (% k 12)) 3.6 30.5 20.2)
+      (nl-canvas-arc c (+ 20 (% k 12)) 15 12.5 0 7))
+    (nl-canvas-clip c)
+    (nl-canvas-set-fill-style c (if (= (% k 3) 0) "#c04" "rgba(0,90,200,0.4)"))
+    (nl-canvas-fill-rect c 0.5 (- k 3.5) 60 9)
+    (nl-canvas-restore c)))
+
+(ert-deftest nl-canvas-native-clip-masks ()
+  "Drawing through clip masks is the same and stays in machine code."
+  (let ((want (nl-canvas-create 60 40)) (c (nl-canvas-native-create 60 40))
+        (downloads nl-canvas-native-downloads))
+    (nl-canvas-native-test--clipped want)
+    (nl-canvas-native-test--clipped c)
+    (should (= downloads nl-canvas-native-downloads))
+    (should (<= (length nl-canvas-native--masks) nl-canvas-native--masks-kept))
+    (should (equal (nl-canvas-native-test--pixels c)
+                   (nl-canvas-native-test--pixels want)))
+    (nl-canvas-native-release c)))
+
 (ert-deftest nl-canvas-native-attach-and-detach ()
   (let ((c (nl-canvas-create 20 20 "#123456"))
         (want (nl-canvas-create 20 20 "#123456")))

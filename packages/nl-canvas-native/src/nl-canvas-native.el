@@ -58,7 +58,7 @@
 ;; `rbp' holds the address of the parameter block; a slot is 8 bytes.
 (defconst nl-canvas-native--slots
   '(pix width left top right bottom evenodd color sa counts edges active cross
-    delta area row nact edgep k weight first last nc to opaque low high))
+    delta area row nact edgep k weight first last nc to opaque low high mask))
 
 (defun nl-canvas-native--p (name)
   "The memory operand of the parameter NAME of the paint kernel."
@@ -235,6 +235,14 @@ TAG makes the labels unique.  Clobbers rax, rcx, rdx, rdi, r8 and r11."
       (mov rdx rax) (shl rax 8) (sub rax rdx)
       (xor32 rdx rdx) (movabs r8 1536) (div r8)
       (test rax rax) (jz :no-paint)
+      ;; The clip mask has one byte for each pixel.
+      (mov rcx ,(p 'mask)) (test rcx rcx) (jz :unmasked)
+      (mov rdx rsi) (sub rdx ,(p 'pix)) (shr rdx 2)
+      (mov32 rcx (m rcx rdx 1)) (and rcx 255)
+      (imul rax rcx) (add rax ,nl-canvas-native--rounding)
+      ,@(nl-canvas-native--div255)
+      (test rax rax) (jz :no-paint)
+      :unmasked
       (cmp rax 255) (jnz :partial)
       (mov rdx ,(p 'sa)) (cmp rdx 255) (jnz :partial)
       (mov rdx ,(p 'opaque)) (mov32 (m rsi) rdx) (jmp :no-paint)
@@ -528,12 +536,48 @@ The table has the state of the canvas as its only key.")
 (defun nl-canvas-native--paint (canvas polygons evenodd style)
   (nl-canvas-native--with-state canvas state
     (let ((st (nl-canvas--st canvas)))
-      (when (and (integerp style) (not (nl-canvas--state-mask st)))
+      (when (integerp style)
         (nl-canvas-native--solid canvas state polygons evenodd style
                                  (nl-canvas--state-alpha st)
-                                 (nl-canvas--clip-bounds canvas))))))
+                                 (nl-canvas--clip-bounds canvas)
+                                 (nl-canvas--state-mask st))))))
 
-(defun nl-canvas-native--solid (canvas state polygons evenodd style alpha bounds)
+(defconst nl-canvas-native--masks-kept 8
+  "How many masks are kept, as many as nl-canvas remembers clips.")
+
+(defvar nl-canvas-native--masks nil
+  "The clip masks used last, newest first: (MASK ADDRESS . BYTES).")
+
+(defun nl-canvas-native--mask (mask)
+  "Return the address of a copy of the clip MASK with one byte for a pixel.
+A mask is never changed once made, so the last copies are kept."
+  (let ((found (assq mask nl-canvas-native--masks)))
+    (unless found
+      (let* ((n (length mask))
+             (bytes (make-string n 0))
+             ;; The kernel reads four bytes at a time.
+             (size (* 4096 (/ (+ n 4 4095) 4096)))
+             (i 0))
+        (while (< i n)
+          (let ((c (aref mask i)))
+            (unless (eq c 0) (aset bytes i c)))
+          (setq i (1+ i)))
+        (setq found (cons mask (cons (nl-canvas-native--map size) size)))
+        (ptr-write-bytes (cadr found) bytes)
+        (push found nl-canvas-native--masks)
+        (let ((old (nth nl-canvas-native--masks-kept nl-canvas-native--masks)))
+          (when old
+            (nl-canvas-native--unmap (cadr old) (cddr old))
+            (setcdr (nthcdr (1- nl-canvas-native--masks-kept)
+                            nl-canvas-native--masks)
+                    nil)))))
+    (unless (eq found (car nl-canvas-native--masks))
+      (setq nl-canvas-native--masks
+            (cons found (delq found nl-canvas-native--masks))))
+    (cadr found)))
+
+(defun nl-canvas-native--solid (canvas state polygons evenodd style alpha bounds
+                                     mask)
   "Paint POLYGONS in the colour STYLE.  Return nil when Lisp has to do it."
   (let* ((width (nl-canvas--canvas-width canvas))
          (height (nl-canvas--canvas-height canvas))
@@ -546,13 +590,14 @@ The table has the state of the canvas as its only key.")
      (lambda ()
        (prog1 (nl-canvas-native--upload canvas state)
          (setf (nl-canvas-native--state-where state) 'native)))
-     width left top right bottom polygons evenodd (ash style -8) sa)))
+     width left top right bottom polygons evenodd (ash style -8) sa mask)))
 
 (defun nl-canvas-native--sweep (surface width left top right bottom
-                                        polygons evenodd color sa)
+                                        polygons evenodd color sa
+                                        &optional mask)
   "Paint POLYGONS in COLOR, #xRRGGBB, with the alpha SA inside a rectangle.
 SURFACE is called when there is something to paint and returns the address of
-the pixel 0, 0 of a picture WIDTH pixels wide.
+the pixel 0, 0 of a picture WIDTH pixels wide.  MASK is its clip mask or nil.
 Return nil when the numbers are too large for the machine code."
   (let ((ylo 1e30) (yhi -1e30))
     (dolist (p polygons)
@@ -602,7 +647,8 @@ Return nil when the numbers are too large for the machine code."
              color sa counts first active (+ active (* 8 edges))
              (car columns) (+ (car columns) (* 8 (cdr columns)))
              0 0 0 0 0 0 0 0 0
-             (logior #xff000000 color) (* left 256) (* right 256))
+             (logior #xff000000 color) (* left 256) (* right 256)
+             (if mask (nl-canvas-native--mask mask) 0))
             (nl-canvas-native--call 'paint params)
             t)))))))
 
