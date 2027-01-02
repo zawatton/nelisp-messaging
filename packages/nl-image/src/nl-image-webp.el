@@ -14,6 +14,8 @@
 
 (declare-function nl-image-vp8-decode "nl-image-vp8" (data start end))
 (declare-function nl-image-vp8-size "nl-image-vp8" (data start end))
+(declare-function nl-image-webp-native-argb "nl-image-webp-native" (br width height))
+(declare-function nl-image-webp-native-picture "nl-image-webp-native" (data start end))
 
 ;;; Bits, least significant first
 
@@ -511,7 +513,8 @@ With TOP non-nil, it may use several groups of prefix codes."
         (aset alpha i (aref data (+ start 1 i)))))
      ((= method 1)
       (let ((br (nl-image-webp--make-bits data (1+ start) end)))
-        (setq alpha (nl-image-webp--stream br width height))
+        (setq alpha (or (nl-image-webp-native-argb br width height)
+                        (nl-image-webp--stream br width height)))
         (nl-image-webp--check-end br)
         (dotimes (i n)
           (aset alpha i (logand (ash (aref alpha i) -8) 255)))))
@@ -584,7 +587,9 @@ With TOP non-nil, it may use several groups of prefix codes."
         (lossy (assoc "VP8 " chunks))
         (alpha (assoc "ALPH" chunks)))
     (cond
-     (lossless (cons (nl-image-webp--vp8l data (nth 1 lossless) (nth 2 lossless)) t))
+     (lossless (cons (or (nl-image-webp-native-picture data (nth 1 lossless) (nth 2 lossless))
+                         (nl-image-webp--vp8l data (nth 1 lossless) (nth 2 lossless)))
+                     t))
      (lossy
       (require 'nl-image-vp8)
       (let ((picture (nl-image-vp8-decode data (nth 1 lossy) (nth 2 lossy))))
@@ -710,4 +715,5 @@ With BLEND non-nil, blend it, except inside HOLE, a rectangle (X Y W H)."
         (list (nl-image--make-frame picture 0))))))
 
 (provide 'nl-image-webp)
+(require 'nl-image-webp-native)
 ;;; nl-image-webp.el ends here
