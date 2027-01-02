@@ -586,7 +586,9 @@ substantial cost when none of its rows can be reused."
 
 (defun nl-canvas-gpu--state (canvas)
   (let ((b (nl-canvas--canvas-backend canvas)))
-    (and b (nl-canvas--backend-data b))))
+    ;; Other backends have states of their own.
+    (and b (eq (nl-canvas--backend-sync b) #'nl-canvas-gpu--sync)
+         (nl-canvas--backend-data b))))
 
 (defun nl-canvas-gpu--lose (err)
   "Give up the server after ERR: every canvas goes on as an ordinary one."
@@ -1460,7 +1462,7 @@ The count is 0 for a canvas which is not on the GPU."
 
 (defun nl-canvas-gpu-p (canvas)
   "Return non-nil when CANVAS draws on the GPU."
-  (and (nl-canvas--canvas-backend canvas) t))
+  (and (nl-canvas-gpu--state canvas) t))
 
 (defun nl-canvas-gpu-release (canvas)
   "Move CANVAS off the GPU; it stays usable as an ordinary canvas."

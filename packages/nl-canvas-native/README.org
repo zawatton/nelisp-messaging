@@ -19,7 +19,8 @@ CPU) =nl-canvas-native-create= returns a canvas without the back end.
 
 * What is native
 
-- Paths filled or stroked in one colour, including alpha, without a clip mask.
+- Paths and text filled or stroked in one colour, including alpha and clip paths
+  of any shape.
 - Rectangles on whole pixels.
 - =nl-canvas-draw-image= of another native canvas, unscaled on whole pixels
   (this is how the chart copies its fixed layer).
@@ -28,11 +29,18 @@ CPU) =nl-canvas-native-create= returns a canvas without the back end.
 - =nl-canvas-native-coverage=: how much of each pixel a shape covers, used by
   nl-canvas-gpu for the shapes which it does not leave to the GPU.
 
-Anything else (gradients, patterns, clip paths which are not upright
-rectangles, effects, reading pixels) is done by nl-canvas in Lisp.  The whole
+Anything else (gradients, patterns, effects, reading pixels) is done by nl-canvas in Lisp.  The whole
 picture is then copied back to Lisp, and to the mapping again by the next
 native operation, which costs far more than a native frame.
 =nl-canvas-native-uploads= and =nl-canvas-native-downloads= count these copies.
+
+* An existing canvas
+
+=(nl-canvas-native-attach CANVAS &optional BLANK MAX-READS)= lets machine code
+draw an ordinary canvas.  BLANK says that it is transparent.  After MAX-READS
+copies back to Lisp the canvas is an ordinary one again by itself, so a program
+that mixes native and other drawing loses little.  nl-canvas-host does this for
+pages.  =(nl-canvas-native-detach CANVAS &optional DISCARD)= ends it at once.
 
 * Memory
 

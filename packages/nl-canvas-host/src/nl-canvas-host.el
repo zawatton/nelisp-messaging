@@ -363,7 +363,9 @@ Signal `nl-canvas-host-error' when it cannot be read."
       (unless (and (integerp width) (integerp height) (< 0 width 8193) (< 0 height 8193))
         (nl-canvas-host--error "Bad window size"))
       (when (or (not (plist-member options :compile)) (plist-get options :compile))
+        ;; Before compiling, which takes the loaded libraries.
         (when nl-canvas-host-gpu (nl-canvas-host-gpu2d-load))
+        (when nl-canvas-host-native (nl-canvas-host-gpu2d-load-native))
         (nl-canvas-host-compile-start)
         (puthash host 0.0 nl-canvas-host--drawn-for))
       (nl-canvas-host--report-start host)
@@ -496,6 +498,11 @@ Animation frames come 60 times a second.  Return HOST."
       (dolist (node (nl-canvas-host-nodes host))
         (when (and (eq (nl-canvas-host-node-gpu node) 'gpu)
                    (nl-canvas-host-gpu2d-read (nl-canvas-host-node-pic node)))
+          (setf (nl-canvas-host-node-gpu node) 'reads-often))
+        ;; One drawn by machine code goes by itself.
+        (when (and (eq (nl-canvas-host-node-gpu node) 'native)
+                   (not (nl-canvas-host-gpu2d--native-p
+                         (nl-canvas-host-node-pic node))))
           (setf (nl-canvas-host-node-gpu node) 'reads-often)))
       (nl-canvas-host--timed host start))
     host))

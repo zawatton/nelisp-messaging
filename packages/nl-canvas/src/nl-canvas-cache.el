@@ -49,7 +49,7 @@ Only when the cache has nothing by then, which is so at the first use.")
 (defconst nl-canvas-cache--libraries
   '("nl-canvas-common" "nl-canvas" "nl-canvas-path" "nl-canvas-font" "nl-canvas-png"
     "nl-canvas-data" "nl-canvas-style" "nl-canvas-composite" "nl-canvas-effects"
-    "nl-canvas-image" "nl-canvas-gpu" "nl-canvas-text" "nl-canvas-window"
+    "nl-canvas-image" "nl-canvas-gpu" "nl-canvas-native" "nl-canvas-text" "nl-canvas-window"
     "nl-canvas-chart" "nelisp-gpu-server"
     ;; What draws each frame of a 3D scene.
     "nl-webgl-core" "nl-webgl-buffer" "nl-webgl-program" "nl-webgl-texture"
