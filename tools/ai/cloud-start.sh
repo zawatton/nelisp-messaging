@@ -23,7 +23,7 @@ open(sys.argv[1], "w").write(t[:i] + """(unless (fboundp 'skip-unless)
 """ + t[i:])
 PY
 # The assembler of the machine code.
-[ -d "$W/nl-ndarray/packages" ] || git clone -q --depth 1 https://github.com/zawatton/nl-ndarray "$W/nl-ndarray"
+[ -d "$W/nl-ndarray/packages" ] || git clone -q --depth 1 --branch lane/asm-bytes https://github.com/zawatton/nl-ndarray "$W/nl-ndarray"
 [ -f "$W/nelix/nelix-builder.el" ] || git clone -q --depth 1 https://github.com/zawatton/nelix "$W/nelix"
 cat > "$W/env" <<X
 export LANG=C.UTF-8 LC_ALL=C.UTF-8 EMACS=emacs
