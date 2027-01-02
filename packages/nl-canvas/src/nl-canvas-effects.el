@@ -378,6 +378,13 @@ X and Y are the corner of SHADOW relative to that of LAYER."
 
 (defun nl-canvas--color-filter (layer name v)
   "Apply the colour filter NAME with the amount V to LAYER."
+  (let* ((b (nl-canvas--canvas-backend layer))
+         (filter (and b (nl-canvas--backend-filter b))))
+    (unless (and filter (funcall filter layer name v))
+      (nl-canvas--color-filter-cpu layer name v))))
+
+(defun nl-canvas--color-filter-cpu (layer name v)
+  "Apply the colour filter NAME with the amount V to LAYER in Lisp."
   (let ((pixels (nl-canvas--pixels layer))
         (matrix (and (memq name '(saturate grayscale sepia hue-rotate))
                      (nl-canvas--color-matrix name v)))
@@ -419,6 +426,10 @@ X and Y are the corner of SHADOW relative to that of LAYER."
   (dolist (op ops)
     (cond
      ((eq (car op) 'blur) (nl-canvas--blur-layer layer (nth 1 op)))
+     ((and (eq (car op) 'drop-shadow)
+           (let* ((b (nl-canvas--canvas-backend layer))
+                  (filter (and b (nl-canvas--backend-filter b))))
+             (and filter (funcall filter layer (car op) (cdr op))))))
      ((eq (car op) 'drop-shadow)
       (cl-destructuring-bind (shadow x y)
           (nl-canvas--shadow-layer layer (nth 4 op) (nth 1 op) (nth 2 op) (nth 3 op))
@@ -493,7 +504,8 @@ with a layer and the position of its corner."
                ;; Colour filters are computed from the pixels, and shadows
                ;; too unless the back end has its own.
                (remote (and b (or (not shadow) (nl-canvas--backend-shadow b))
-                            (cl-every (lambda (op) (eq (car op) 'blur)) ops)))
+                            (or (nl-canvas--backend-filter b)
+                                (cl-every (lambda (op) (eq (car op) 'blur)) ops))))
                (layer (if remote
                           (funcall (nl-canvas--backend-layer b)
                                    canvas (- x1 x0) (- y1 y0))

@@ -2404,7 +2404,9 @@ Return nil when machine code is not available or the numbers are too large."
 (defun nl-canvas-native--composite (canvas layer lx ly mode)
   "Combine LAYER with CANVAS as `nl-canvas--composite-cpu' does.
 Return nil for the modes and arguments which Lisp has to handle."
-  (when (and (assq mode nl-canvas--porter-duff)
+  (if (not (assq mode nl-canvas--porter-duff))
+      (nl-canvas-native-blend--composite canvas layer lx ly mode)
+   (when (and (assq mode nl-canvas--porter-duff)
              (not (eq canvas layer))
              (integerp lx) (integerp ly)
              (nl-canvas-native--ready-p (list 'porter mode)))
@@ -2441,7 +2443,7 @@ Return nil for the modes and arguments which Lisp has to handle."
              (if copy (+ copy (* top width) left) 0) width
              (+ sx (- right left)) sy (1- lh) (1- lw) (* 4 lw))
             (nl-canvas-native--call (list 'porter mode) params))))
-      t)))
+      t))))
 
 (defun nl-canvas-native--blur-ready-p ()
   (cl-every #'nl-canvas-native--ready-p
@@ -2640,6 +2642,7 @@ It needs nl-ndarray 0.2.3 or later; older assemblers lack instructions."
              :paint #'nl-canvas-native--paint
              :picture #'nl-canvas-native--picture
              :composite #'nl-canvas-native--composite
+             :filter #'nl-canvas-native-blend--filter
              :blur #'nl-canvas-native--blur
              :shadow #'nl-canvas-native--shadow
              :layer #'nl-canvas-native--layer
@@ -2695,4 +2698,6 @@ Where machine code is not available it is an ordinary canvas."
     (nl-canvas-create width height color)))
 
 (provide 'nl-canvas-native)
+;; The blend modes and filters; it needs what is above.
+(require 'nl-canvas-native-blend)
 ;;; nl-canvas-native.el ends here
