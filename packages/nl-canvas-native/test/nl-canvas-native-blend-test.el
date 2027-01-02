@@ -174,6 +174,28 @@
                                            (list name v))
         (nl-canvas-native-release (car pair))))))
 
+(ert-deftest nl-canvas-native-blend-test-damaged-shadows ()
+  "Random damaged drop-shadows fail or draw as Lisp does."
+  (skip-unless (nl-canvas-native-blend-test--native-p))
+  (dotimes (seed (* 4 nl-canvas-native-blend-test--seeds))
+    (let* ((next (nl-canvas-native-blend-test--random (+ 1500 seed)))
+           (pick (lambda (list) (nth (funcall next (length list)) list)))
+           (pair (nl-canvas-native-blend-test--pair
+                  (1+ (funcall next 7)) (1+ (funcall next 5)) next))
+           (ops (list (list 'drop-shadow
+                            (funcall pick (list 0 2.5 -900 1e13 0.0e+NaN nil))
+                            (funcall pick (list 0 -1.25 70 -1e300 "2"))
+                            (funcall pick (list 0 1.5 -3 0.0e+NaN 1e9))
+                            (funcall pick (list #x000000ff #x11223300 -1
+                                                (ash 1 40) nil))))))
+      (should (equal (nl-canvas-native-blend-test--outcome
+                      (lambda () (nl-canvas--apply-filters (car pair) ops)))
+                     (nl-canvas-native-blend-test--outcome
+                      (lambda () (nl-canvas--apply-filters (cadr pair) ops)))))
+      (nl-canvas-native-blend-test--same (car pair) (cadr pair)
+                                         (list seed ops))
+      (nl-canvas-native-release (car pair)))))
+
 (ert-deftest nl-canvas-native-blend-test-filtered-drawing ()
   "Layered drawing keeps the layer native and gives the same picture."
   (skip-unless (nl-canvas-native-blend-test--native-p))
