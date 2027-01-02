@@ -2713,4 +2713,5 @@ Where machine code is not available it is an ordinary canvas."
 (require 'nl-canvas-native-data)
 ;; The `text' hook; it uses what is defined here.
 (require 'nl-canvas-native-text)
+(require 'nl-canvas-native-png)        ; after `provide': it needs this file
 ;;; nl-canvas-native.el ends here

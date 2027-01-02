@@ -15,6 +15,19 @@
 
 (defconst nl-canvas--png-magic (unibyte-string 137 80 78 71 13 10 26 10))
 
+;;; Machine code
+
+;; nl-canvas-native-png.el sets these.  Each function returns nil when Lisp
+;; has to do the work; the pixels, bytes and errors are those of this file.
+
+(defvar nl-canvas--crc32-function nil
+  "Nil, or a function (STRING START) like `nl-canvas--crc32'.")
+(defvar nl-canvas--pixels-function nil
+  "Nil, or a function (DATA W H COLOR DEPTH PALETTE TRANS).
+DATA is the zlib stream; the value is the pixel vector.")
+(defvar nl-canvas--encode-function nil
+  "Nil, or a function (CANVAS) like `nl-canvas--encode-png'.")
+
 ;;; Checksums
 
 (defconst nl-canvas--crc-table
@@ -28,14 +41,16 @@
 
 (defun nl-canvas--crc32 (string &optional start)
   "Return the CRC-32 of STRING, continuing from the value START."
-  (let ((c (logxor (or start 0) #xffffffff))
-        (i 0)
-        (n (length string))
-        (table nl-canvas--crc-table))
-    (while (< i n)
-      (setq c (logxor (aref table (logand (logxor c (aref string i)) 255)) (ash c -8)))
-      (setq i (1+ i)))
-    (logxor c #xffffffff)))
+  (or
+   (and nl-canvas--crc32-function (funcall nl-canvas--crc32-function string start))
+   (let ((c (logxor (or start 0) #xffffffff))
+         (i 0)
+         (n (length string))
+         (table nl-canvas--crc-table))
+     (while (< i n)
+       (setq c (logxor (aref table (logand (logxor c (aref string i)) 255)) (ash c -8)))
+       (setq i (1+ i)))
+     (logxor c #xffffffff))))
 
 (defun nl-canvas--adler32 (bytes n)
   "Return the Adler-32 of the first N values of the string or vector BYTES."
@@ -287,7 +302,9 @@ colours of anti-aliased edges are found again."
 
 (defun nl-canvas--encode-png (canvas)
   "Return CANVAS as a PNG file in a unibyte string."
-  (let* ((w (nl-canvas--canvas-width canvas))
+  (or
+   (and nl-canvas--encode-function (funcall nl-canvas--encode-function canvas))
+   (let* ((w (nl-canvas--canvas-width canvas))
          (h (nl-canvas--canvas-height canvas))
          (pixels (nl-canvas--peek canvas))
          (alpha (not (nl-canvas--opaque-p pixels))))
@@ -295,7 +312,7 @@ colours of anti-aliased edges are found again."
             (nl-canvas--chunk "IHDR" (concat (nl-canvas--be32 w) (nl-canvas--be32 h)
                                              (unibyte-string 8 (if alpha 6 2) 0 0 0)))
             (nl-canvas--chunk "IDAT" (nl-canvas--zlib-pixels pixels w h alpha))
-            (nl-canvas--chunk "IEND" ""))))
+            (nl-canvas--chunk "IEND" "")))))
 
 ;;; Inflate
 
@@ -542,10 +559,15 @@ STRIDE is the number of data bytes per row."
         (nl-canvas--error 'png "bit depth %d is not supported" depth))
       (when (and (= color 3) (not (and palette (= (% (length palette) 3) 0))))
         (nl-canvas--error 'png "missing palette"))
+      (setq idat (list (mapconcat #'identity (nreverse idat) "")))
+      (let ((made (and nl-canvas--pixels-function
+                       (funcall nl-canvas--pixels-function
+                                (car idat) w h color depth palette trans))))
+        (if made
+            (nl-canvas--make-canvas :width w :height h :store made)
       (let* ((stride (/ (+ (* w channels depth) 7) 8))
              (bpp (if (= depth 8) channels 1))
-             (raw (nl-canvas--inflate (mapconcat #'identity (nreverse idat) "")
-                                      (* h (1+ stride))))
+             (raw (nl-canvas--inflate (car idat) (* h (1+ stride))))
              (pixels (make-vector (* w h) 0))
              (colors (and (= color 3) (/ (length palette) 3)))
              (key-grey (and trans (= color 0) (>= (length trans) 2) (aref trans 1)))
@@ -588,7 +610,7 @@ STRIDE is the number of data bytes per row."
                             (t 255)))))))
               (setq x (1+ x))))
           (setq y (1+ y)))
-        (nl-canvas--make-canvas :width w :height h :store pixels)))))
+        (nl-canvas--make-canvas :width w :height h :store pixels)))))))
 
 (provide 'nl-canvas-png)
 ;;; nl-canvas-png.el ends here
