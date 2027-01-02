@@ -30,7 +30,8 @@
 (declare-function syscall-direct "ext:nelisp")
 (declare-function ptr-call "ext:nelisp")
 (declare-function ptr-read-bytes "ext:nelisp")
-(declare-function ptr-write-bytes "ext:nelisp")
+(declare-function ptr-read-u32 "ext:nelisp")
+(declare-function ptr-write-u32 "ext:nelisp")
 (declare-function ptr-write-u64 "ext:nelisp")
 
 (defvar nl-canvas-native-calls 0 "How many times machine code was called.")
@@ -51,7 +52,10 @@
                (:constructor nl-canvas-native--state-make) (:copier nil))
   addr bytes where width height
   (reads 0)                      ; times Lisp took the picture back
-  limit)                         ; reads after which Lisp keeps it, or nil
+  limit                          ; reads after which Lisp keeps it, or nil
+  refused                        ; non-nil after a style or picture for Lisp
+  (styles 0)                     ; the reads which these caused
+  leave)                         ; function called when Lisp keeps it, or nil
 
 ;;;; Kernels
 
@@ -447,17 +451,12 @@ The table has the state of the canvas as its only key.")
     (when (eq (nl-canvas-native--state-where state) 'lisp)
       (let* ((pixels (nl-canvas--canvas-pixels canvas))
              (n (length pixels))
-             (bytes (make-string (* 4 n) 0))
              (i 0) (o 0))
+        ;; Filling a string byte by byte takes forty times as long.
         (while (< i n)
           (let ((p (aref pixels i)))
-            (unless (= p 0)
-              (aset bytes o (logand (ash p -8) 255))
-              (aset bytes (+ o 1) (logand (ash p -16) 255))
-              (aset bytes (+ o 2) (ash p -24))
-              (aset bytes (+ o 3) (logand p 255))))
+            (ptr-write-u32 addr o (logior (ash (logand p 255) 24) (ash p -8))))
           (setq i (1+ i) o (+ o 4)))
-        (ptr-write-bytes addr bytes)
         (setq nl-canvas-native-uploads (1+ nl-canvas-native-uploads))))
     addr))
 
@@ -467,18 +466,19 @@ The table has the state of the canvas as its only key.")
     (when (eq (nl-canvas-native--state-where state) 'native)
       (let* ((pixels (nl-canvas--canvas-pixels canvas))
              (n (length pixels))
-             (bytes (ptr-read-bytes addr (* 4 n)))
              (i 0) (o 0))
         (while (< i n)
-          (aset pixels i (logior (ash (aref bytes (+ o 2)) 24)
-                                 (ash (aref bytes (+ o 1)) 16)
-                                 (ash (aref bytes o) 8)
-                                 (aref bytes (+ o 3))))
+          (let ((w (ptr-read-u32 addr o)))
+            (aset pixels i (logior (ash (logand w #xffffff) 8) (ash w -24))))
           (setq i (1+ i) o (+ o 4))))
       (setq nl-canvas-native-downloads (1+ nl-canvas-native-downloads))
       (setf (nl-canvas-native--state-where state) 'both)
       (setf (nl-canvas-native--state-reads state)
-            (1+ (nl-canvas-native--state-reads state))))
+            (1+ (nl-canvas-native--state-reads state)))
+      (when (nl-canvas-native--state-refused state)
+        (setf (nl-canvas-native--state-styles state)
+              (1+ (nl-canvas-native--state-styles state)))))
+    (setf (nl-canvas-native--state-refused state) nil)
     (when write
       (setf (nl-canvas-native--state-where state) 'lisp))
     ;; The picture is in Lisp now, so an attached canvas can stay there.
@@ -486,7 +486,13 @@ The table has the state of the canvas as its only key.")
                (>= (nl-canvas-native--state-reads state)
                    (nl-canvas-native--state-limit state)))
       (nl-canvas-native-release canvas)
-      (setf (nl-canvas--canvas-backend canvas) nil))))
+      (setf (nl-canvas--canvas-backend canvas) nil)
+      (when (nl-canvas-native--state-leave state)
+        (funcall (nl-canvas-native--state-leave state) canvas
+                 (if (> (* 2 (nl-canvas-native--state-styles state))
+                        (nl-canvas-native--state-reads state))
+                     'style
+                   'read))))))
 
 (defmacro nl-canvas-native--with-state (canvas state &rest body)
   (declare (indent 2))
@@ -536,6 +542,7 @@ The table has the state of the canvas as its only key.")
 (defun nl-canvas-native--paint (canvas polygons evenodd style)
   (nl-canvas-native--with-state canvas state
     (let ((st (nl-canvas--st canvas)))
+      (setf (nl-canvas-native--state-refused state) (not (integerp style)))
       (when (integerp style)
         (nl-canvas-native--solid canvas state polygons evenodd style
                                  (nl-canvas--state-alpha st)
@@ -554,16 +561,24 @@ A mask is never changed once made, so the last copies are kept."
   (let ((found (assq mask nl-canvas-native--masks)))
     (unless found
       (let* ((n (length mask))
-             (bytes (make-string n 0))
+             (whole (- n (% n 4)))
              ;; The kernel reads four bytes at a time.
              (size (* 4096 (/ (+ n 4 4095) 4096)))
+             (addr (nl-canvas-native--map size)) ; zeros
              (i 0))
-        (while (< i n)
-          (let ((c (aref mask i)))
-            (unless (eq c 0) (aset bytes i c)))
-          (setq i (1+ i)))
-        (setq found (cons mask (cons (nl-canvas-native--map size) size)))
-        (ptr-write-bytes (cadr found) bytes)
+        (while (< i whole)
+          (let ((w (logior (aref mask i) (ash (aref mask (+ i 1)) 8)
+                           (ash (aref mask (+ i 2)) 16)
+                           (ash (aref mask (+ i 3)) 24))))
+            (unless (eq w 0) (ptr-write-u32 addr i w)))
+          (setq i (+ i 4)))
+        (when (< i n)
+          (let ((w 0) (shift 0))
+            (while (< i n)
+              (setq w (logior w (ash (aref mask i) shift))
+                    i (1+ i) shift (+ shift 8)))
+            (ptr-write-u32 addr whole w)))
+        (setq found (cons mask (cons addr size)))
         (push found nl-canvas-native--masks)
         (let ((old (nth nl-canvas-native--masks-kept nl-canvas-native--masks)))
           (when old
@@ -716,6 +731,7 @@ Return nil when machine code is not available or the numbers are too large."
                         (eq (nl-canvas--backend-sync backend)
                             #'nl-canvas-native--sync)
                         (nl-canvas--backend-data backend))))
+      (setf (nl-canvas-native--state-refused state) t)
       (when (and source
                  (not (nl-canvas--state-mask st))
                  (= (aref m 0) 1) (= (aref m 1) 0)
@@ -728,6 +744,7 @@ Return nil when machine code is not available or the numbers are too large."
               (w (nl-canvas-native--whole sw))
               (h (nl-canvas-native--whole sh)))
           (when (and x y u v w h)
+            (setf (nl-canvas-native--state-refused state) nil)
             (let* ((width (nl-canvas--canvas-width canvas))
                    (stride (nl-canvas--canvas-width image))
                    (bounds (nl-canvas--clip-bounds canvas))
@@ -825,7 +842,7 @@ It needs nl-ndarray 0.2.3 or later; older assemblers lack instructions."
                  (error nil)))))
   nl-canvas-native--available)
 
-(defun nl-canvas-native--attach (canvas where limit)
+(defun nl-canvas-native--attach (canvas where limit &optional leave)
   "Give CANVAS a mapping; WHERE says whether its picture is `lisp' or `both'."
   (let* ((width (nl-canvas--canvas-width canvas))
          (height (nl-canvas--canvas-height canvas))
@@ -836,7 +853,8 @@ It needs nl-ndarray 0.2.3 or later; older assemblers lack instructions."
       (nl-canvas-native-reclaim))
     (let ((state (nl-canvas-native--state-make
                   :addr (nl-canvas-native--map bytes) :bytes bytes
-                  :where where :limit limit :width width :height height))
+                  :where where :limit limit :leave leave
+                  :width width :height height))
           (table (make-hash-table :test 'eq :weakness 'key)))
       (puthash state t table)
       (push (cons table (cons (nl-canvas-native--state-addr state) bytes))
@@ -869,16 +887,18 @@ It needs nl-ndarray 0.2.3 or later; older assemblers lack instructions."
        width 0 0 width height (nl-canvas-native--argb color)))
     canvas))
 
-(defun nl-canvas-native-attach (canvas &optional blank max-reads)
+(defun nl-canvas-native-attach (canvas &optional blank max-reads leave)
   "Let machine code draw CANVAS, an ordinary one, keeping its picture.
 BLANK non-nil says that the picture is transparent, which saves moving it.
 After MAX-READS times of Lisp taking the picture back, CANVAS is an ordinary
-one again.  Return non-nil when machine code draws CANVAS now."
+one again.  The function LEAVE is then called with CANVAS and `style', when
+mostly gradients, patterns and pictures were the reason, else `read'; it must
+not draw.  Return non-nil when machine code draws CANVAS now."
   (cond ((nl-canvas-native-p canvas) t)
         ((or (nl-canvas--canvas-backend canvas)
              (not (nl-canvas-native-available-p)))
          nil)
-        (t (nl-canvas-native--attach canvas (if blank 'both 'lisp) max-reads)
+        (t (nl-canvas-native--attach canvas (if blank 'both 'lisp) max-reads leave)
            t)))
 
 (defun nl-canvas-native-detach (canvas &optional discard)

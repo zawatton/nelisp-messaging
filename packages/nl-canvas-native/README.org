@@ -36,10 +36,12 @@ native operation, which costs far more than a native frame.
 
 * An existing canvas
 
-=(nl-canvas-native-attach CANVAS &optional BLANK MAX-READS)= lets machine code
+=(nl-canvas-native-attach CANVAS &optional BLANK MAX-READS LEAVE)= lets machine code
 draw an ordinary canvas.  BLANK says that it is transparent.  After MAX-READS
 copies back to Lisp the canvas is an ordinary one again by itself, so a program
-that mixes native and other drawing loses little.  nl-canvas-host does this for
+that mixes native and other drawing loses little; the function LEAVE is then
+called with CANVAS and =style= (gradients, patterns, scaled pictures were mostly
+the reason) or =read=.  nl-canvas-host does this for
 pages.  =(nl-canvas-native-detach CANVAS &optional DISCARD)= ends it at once.
 
 * Memory

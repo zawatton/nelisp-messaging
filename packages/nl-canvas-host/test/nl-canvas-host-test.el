@@ -603,6 +603,7 @@ console.log(gl instanceof WebGLRenderingContext, gl.getContextAttributes().stenc
 
 (defvar nl-canvas-host-gpu)
 (defvar nl-canvas-host-gpu-min-pixels)
+(defvar nl-canvas-host-native)
 (defvar nelisp-gpu-server-bin)
 
 (defconst nl-canvas-host-test--gpu-page
@@ -625,6 +626,7 @@ for (var i = 0; i < 6; i++) console.log(a.getImageData(50, 50, 1, 1).data[0]);
     (setq nelisp-gpu-server-bin (getenv "NL_GPU_SERVER")))
   (unless (nl-canvas-gpu-available-p) (ert-skip "no usable GPU"))
   (let* ((nl-canvas-host-gpu t)
+         (nl-canvas-host-native nil)
          (nl-canvas-host-gpu-min-pixels (* 128 128))
          (logged nil)
          (host (nl-canvas-host-open
@@ -642,7 +644,6 @@ for (var i = 0; i < 6; i++) console.log(a.getImageData(50, 50, 1, 1).data[0]);
                              (and p (nl-canvas-gpu-p p))))
                          (nl-canvas-host-nodes host)))))
 
-(defvar nl-canvas-host-native)
 (ert-deftest nl-canvas-host-native-2d ()
   "Machine code draws a page without a GPU, and the pixels are those of Lisp."
   (unless (and (require 'nl-canvas-native nil t) (nl-canvas-native-available-p))
@@ -688,6 +689,58 @@ requestAnimationFrame(frame);
     (should (equal (nth 1 results) '(native reads-often)))
     (should (equal (nth 3 results) '(off off)))
     (should (equal (nth 0 results) (nth 2 results)))))
+
+(defconst nl-canvas-host-test--leave-page
+  "<canvas id=a width=150 height=120></canvas><script>
+var a = document.getElementById('a').getContext('2d'), n = 0;
+var g = a.createLinearGradient(0, 0, 150, 0);
+g.addColorStop(0, 'red'); g.addColorStop(1, 'blue');
+function frame() {
+  n++; if (n == 9) a.canvas.width = 160;
+  a.fillStyle = 'rgba(9,120,40,0.7)'; a.fillRect(n, 2.5, 90, 70);
+  DRAW
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script>")
+
+(defun nl-canvas-host-test--leave (draw native gpu)
+  "Where a page which does DRAW ends up after 7 and 12 frames, and its pixels."
+  (let* ((nl-canvas-host-gpu gpu) (nl-canvas-host-native native)
+         (host (nl-canvas-host-open
+                (string-replace "DRAW" draw nl-canvas-host-test--leave-page)))
+         (where (lambda ()
+                  (nth 2 (car (plist-get (nl-canvas-host-report host) :canvases)))))
+         early late)
+    (dotimes (i 12)
+      (nl-canvas-host-frame host (* 20 (1+ i)))
+      (when (= i 6) (setq early (funcall where))))
+    (setq late (funcall where))
+    (prog1 (list early late
+                 (nl-canvas-image-data-data
+                  (nl-canvas-get-image-data
+                   (plist-get (nl-canvas-host-canvas host) :picture) 0 0 160 120)))
+      (nl-canvas-host-close host))))
+
+(ert-deftest nl-canvas-host-leaving-machine-code ()
+  "Gradients move a page from machine code to the GPU, shadows to Lisp."
+  (unless (and (require 'nl-canvas-native nil t) (nl-canvas-native-available-p))
+    (ert-skip "no machine code"))
+  (when (getenv "NL_GPU_LISP") (add-to-list 'load-path (getenv "NL_GPU_LISP")))
+  (when (getenv "NL_GPU_SERVER")
+    (setq nelisp-gpu-server-bin (getenv "NL_GPU_SERVER")))
+  (let ((gpu (and (condition-case nil (require 'nl-canvas-gpu nil t) (error nil))
+                  (nl-canvas-gpu-available-p))))
+    (pcase-dolist (`(,draw ,to)
+                   `(("a.fillStyle = g; a.fillRect(0, 5 * n, 150, 4);"
+                      ,(if gpu 'gpu 'reads-often))
+                     ("a.shadowBlur = 3; a.shadowColor = 'black'; a.fillRect(9, 9, 20, 20); a.shadowColor = 'transparent';"
+                      reads-often)
+                     ("" native)))
+      (let ((got (nl-canvas-host-test--leave draw t gpu)))
+        (should (equal (list (nth 0 got) (nth 1 got)) (list to to)))
+        (should (equal (nth 2 got)
+                       (nth 2 (nl-canvas-host-test--leave draw nil nil))))))))
 
 (provide 'nl-canvas-host-test)
 

@@ -500,10 +500,9 @@ Animation frames come 60 times a second.  Return HOST."
                    (nl-canvas-host-gpu2d-read (nl-canvas-host-node-pic node)))
           (setf (nl-canvas-host-node-gpu node) 'reads-often))
         ;; One drawn by machine code goes by itself.
-        (when (and (eq (nl-canvas-host-node-gpu node) 'native)
-                   (not (nl-canvas-host-gpu2d--native-p
-                         (nl-canvas-host-node-pic node))))
-          (setf (nl-canvas-host-node-gpu node) 'reads-often)))
+        (when (eq (nl-canvas-host-node-gpu node) 'native)
+          (let ((to (nl-canvas-host-gpu2d-left (nl-canvas-host-node-pic node))))
+            (when to (setf (nl-canvas-host-node-gpu node) to)))))
       (nl-canvas-host--timed host start))
     host))
 
