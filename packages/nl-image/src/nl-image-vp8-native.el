@@ -1106,6 +1106,20 @@ across, the slots along, count, limit, interior, hev and mbedge."
       (nl-image-vp8-native--bytes (+ w nl-image-vp8-native--offs (* 2 blk))
                                   (list offset (ash offset -8))))))
 
+(defun nl-image-vp8-native--bounded-p (d data)
+  "Non-nil when the window of the boolean decoder D stays within its range.
+A partition which starts with the byte 255 puts the window outside; it then
+grows without bound in Lisp, which 64 bits cannot follow."
+  (let ((value (nl-image-vp8--bool-value d))
+        (range (nl-image-vp8--bool-range d))
+        (count (nl-image-vp8--bool-count d))
+        (pos (nl-image-vp8--bool-pos d)))
+    (if (= count -8)
+        (not (and (< pos (nl-image-vp8--bool-end d)) (= (aref data pos) 255)))
+      (if (>= count 0)
+          (< value (ash range count))
+        (< (ash value (- count)) range)))))
+
 (defun nl-image-vp8-native-picture (f data)
   "Return the picture of the frame F read from DATA, or nil.
 F is what `nl-image-vp8--header' returns.  The work is accounted as by
@@ -1115,7 +1129,9 @@ F is what `nl-image-vp8--header' returns.  The work is accounted as by
          (low (apply #'min (mapcar #'nl-image-vp8--bool-pos decoders)))
          (high (apply #'max (mapcar #'nl-image-vp8--bool-end decoders))))
     (when (and (nl-image-vp8-native-p)
-               (<= 0 low) (<= low high) (<= high (length data)))
+               (<= 0 low) (<= low high) (<= high (length data))
+               (not (memq nil (mapcar (lambda (d) (nl-image-vp8-native--bounded-p d data))
+                                      decoders))))
       (let* ((width (nl-image-vp8--frame-width f))
              (height (nl-image-vp8--frame-height f))
              (mbw (nl-image-vp8--frame-mbw f))
