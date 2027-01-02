@@ -71,5 +71,5 @@ are found through weak hash tables after a garbage collection, once
 * Requirements
 
 nl-canvas.  The machine code needs the assembler of
-[[https://github.com/zawatton/nl-ndarray][nl-ndarray]] 0.2.3 or later, which is installed separately.  Without it, or with
+[[https://github.com/zawatton/nl-ndarray][nl-ndarray]] 0.2.4 or later, which is installed separately.  Without it, or with
 an older one, the canvas is drawn in Lisp; =nl-canvas-native-available-p= tells.

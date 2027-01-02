@@ -73,6 +73,11 @@ else nl-canvas's default fonts are used; without any font, text is skipped.
 | progressive 4:2:0    | 3.5 s  | 0.73 s          | 4.9 s      | 0.46 s         |
 | baseline 4:4:4       | 3.6 s  | 0.82 s          | 5.1 s      | 0.46 s         |
 
+With nl-ndarray 0.2.4 or later (installed separately) on x86-64 Linux, NeLisp decodes
+JPEG, GIF and WebP in machine code, with the pixels and errors of the Lisp code.
+400x300, compiled: JPEG 673 -> 19 ms, WebP 1545 -> 24 ms, lossless WebP 2240 -> 19 ms, GIF 309 -> 15 ms.
+=nl-image-native= nil turns it off.
+
 The VP8 constants in =nl-image-vp8-tables.el= are those of RFC 6386; the colour names are Pillow's table.
 
 Licence: GPL-3.0-or-later.
