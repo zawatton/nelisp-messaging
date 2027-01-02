@@ -19,6 +19,7 @@
 (declare-function nl-canvas--layout "nl-canvas" (canvas text))
 (declare-function nl-canvas--fonts-of "nl-canvas" (canvas))
 (declare-function nl-canvas--glyph-subpaths "nl-canvas" (m outline scale ox oy))
+(declare-function nl-canvas--multiply "nl-canvas" (m a b c d e f))
 
 ;;; Properties
 
@@ -173,6 +174,9 @@
               (setq at (+ at (nl-canvas--u16 s (+ at 2)))))))
         (cons 'kern pairs))))))
 
+(defvar nl-canvas--pair-cache (make-hash-table :test 'eq :weakness 'key)
+  "Per font: glyph pairs whose GPOS adjustment was looked up.")
+
 (defun nl-canvas--kerning (font first second)
   "Return the adjustment in font units between the glyphs FIRST and SECOND."
   (let ((data (or (gethash font nl-canvas--kern-cache)
@@ -183,15 +187,22 @@
     (cond
      ((eq (car data) 'kern) (gethash (+ (* first 65536) second) (cdr data) 0))
      ((eq (car data) 'gpos)
-      (let ((s (cadr data))
-            (sum 0))
-        (dolist (tables (cddr data))
-          (let ((value nil))
-            (while (and tables (not value))
-              (setq value (nl-canvas--pair-value s (car tables) first second)
-                    tables (cdr tables)))
-            (setq sum (+ sum (or value 0)))))
-        sum))
+      (let* ((kept (or (gethash font nl-canvas--pair-cache)
+                       (puthash font (make-hash-table :test 'eql)
+                                nl-canvas--pair-cache)))
+             (key (+ (* first 65536) second)))
+        (or (gethash key kept)
+            (let ((s (cadr data))
+                  (sum 0))
+              (dolist (tables (cddr data))
+                (let ((value nil))
+                  (while (and tables (not value))
+                    (setq value (nl-canvas--pair-value s (car tables) first second)
+                          tables (cdr tables)))
+                  (setq sum (+ sum (or value 0)))))
+              (when (>= (hash-table-count kept) nl-canvas-lookup-cache-limit)
+                (clrhash kept))
+              (puthash key sum kept)))))
      (t 0))))
 
 (defun nl-canvas--space-text (st text layout)
@@ -210,7 +221,8 @@
             (setq shift (+ shift (/ (* size (nl-canvas--kerning
                                              (nth 0 glyph) (nth 1 previous) (nth 1 glyph)))
                                     (nl-canvas--font-units (nth 0 glyph))))))
-          (setq previous (copy-sequence glyph))
+          ;; Only its font and number are read later; they stay.
+          (setq previous glyph)
           (setcar (nthcdr 2 glyph) (+ (nth 2 glyph) shift))
           (setq shift (+ shift letter (if (memq (aref text i) '(?\s #xa0 ?\t ?\n ?\r))
                                           word
@@ -335,6 +347,96 @@ The keys are :width, :actual-bounding-box-left, -right, -ascent and -descent,
           :alphabetic-baseline (- shift)
           :ideographic-baseline (- (- descent) shift)
           :ascent ascent :descent descent)))
+
+;;; Text drawn by the back end
+
+(defconst nl-canvas--run-text-limit 1024
+  "Longest text a back end is asked to draw.")
+
+(defconst nl-canvas--run-limit 512
+  "Number of texts laid out which are kept for each list of fonts.")
+
+(defvar nl-canvas--runs nil
+  "Laid out texts: a list of (FONTS . TABLE), the font list last used first.")
+
+(defun nl-canvas--text-run (canvas text)
+  "Return [WIDTH GLYPHS SIZE DATA FONTS KEY] for TEXT on CANVAS.
+GLYPHS are those of `nl-canvas--layout'.  DATA is for the back end.  The same
+vector comes back while the text, the fonts, the size and the spacing stay."
+  (let* ((st (nl-canvas--st canvas))
+         (fonts (nl-canvas--fonts-of canvas))
+         (size (nl-canvas--state-font-size st))
+         (letter (nl-canvas--state-letter-spacing st))
+         (word (nl-canvas--state-word-spacing st))
+         (kerning (nl-canvas--state-kerning st))
+         (entry (car nl-canvas--runs)))
+    (unless (and entry
+                 (let ((a (car entry)) (b fonts))
+                   (while (and a b (eq (car a) (car b)))
+                     (setq a (cdr a) b (cdr b)))
+                   (not (or a b))))
+      (setq entry nil)
+      (dolist (e nl-canvas--runs)
+        (let ((a (car e)) (b fonts))
+          (while (and a b (eq (car a) (car b)))
+            (setq a (cdr a) b (cdr b)))
+          (unless (or entry a b) (setq entry e))))
+      (unless entry
+        (setq entry (cons (copy-sequence fonts) (make-hash-table :test 'equal))))
+      (setq nl-canvas--runs (cons entry (seq-take (delq entry nl-canvas--runs) 3))))
+    (let* ((table (cdr entry))
+           (found (gethash text table))
+           (run nil))
+      (dolist (r found)
+        (let ((key (aref r 5)))
+          (when (and (not run) (= (aref r 2) size) (= (car key) letter)
+                     (= (cadr key) word) (eq (nth 2 key) kerning))
+            (setq run r))))
+      (or run
+          (let ((layout (nl-canvas--layout canvas text)))
+            (setq run (vector (car layout) (cdr layout) size nil (car entry)
+                              (list letter word kerning)))
+            (when (>= (hash-table-count table) nl-canvas--run-limit)
+              (clrhash table)
+              (setq found nil))
+            ;; The caller may reuse and change its string.
+            (puthash (copy-sequence text)
+                     (cons run (and (< (length found) 4) found))
+                     table)
+            run)))))
+
+(defun nl-canvas--text-by-backend (canvas text x y max-width style)
+  "Fill TEXT through the `text' hook of the back end of CANVAS.
+Return nil when the caller has to do it."
+  (let* ((b (nl-canvas--canvas-backend canvas))
+         (draw (and b (nl-canvas--backend-text b)))
+         (st (nl-canvas--st canvas)))
+    (and draw
+         (not (nl-canvas--state-effects st))
+         (stringp text)
+         (<= (length text) nl-canvas--run-text-limit)
+         (nl-canvas--finite-p x y)
+         (or (null max-width) (numberp max-width))
+         (or (integerp style)
+             (and (nl-canvas--gradient-p style)
+                  (memq (nl-canvas--gradient-kind style) '(linear radial))))
+         (let* ((run (nl-canvas--text-run canvas text))
+                (width (aref run 0))
+                (squeeze (if (and max-width (< max-width width) (> width 0))
+                             (/ (max 0 max-width) width)
+                           1.0))
+                (dy (nl-canvas--baseline-shift canvas))
+                (dx (* squeeze (pcase (nl-canvas--state-text-align st)
+                                 ('center (- (/ width 2.0)))
+                                 ((or 'right 'end) (- width))
+                                 (_ 0.0)))))
+           (and (> squeeze 0)
+                (aref run 1)
+                (funcall draw canvas run
+                         (nl-canvas--multiply (nl-canvas--state-matrix st)
+                                              squeeze 0.0 0.0 1.0
+                                              (+ x dx) (+ y dy))
+                         style))))))
 
 (provide 'nl-canvas-text)
 ;;; nl-canvas-text.el ends here

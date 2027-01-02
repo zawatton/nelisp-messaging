@@ -2648,7 +2648,8 @@ It needs nl-ndarray 0.2.3 or later; older assemblers lack instructions."
              :bytes #'nl-canvas-native--bytes
              :over #'nl-canvas-native--over
              :data state
-             :stroke #'nl-canvas-native--stroke))
+             :stroke #'nl-canvas-native--stroke
+             :text #'nl-canvas-native--text))
       canvas)))
 
 (defun nl-canvas-native--create (width height color)
@@ -2695,4 +2696,6 @@ Where machine code is not available it is an ordinary canvas."
     (nl-canvas-create width height color)))
 
 (provide 'nl-canvas-native)
+;; The `text' hook; it uses what is defined here.
+(require 'nl-canvas-native-text)
 ;;; nl-canvas-native.el ends here

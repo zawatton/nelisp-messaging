@@ -71,7 +71,8 @@
   over          ; (canvas background): opaque bytes over #xRRGGBB, or nil
   data
   shadow        ; (layer color dx dy sigma): (SHADOW X Y), or nil
-  stroke)       ; (canvas subpaths style): non-nil when drawn
+  stroke        ; (canvas subpaths style): non-nil when drawn
+  text)         ; (canvas run matrix style): non-nil when drawn
 
 ;;;; Frames
 
