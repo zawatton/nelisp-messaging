@@ -34,6 +34,14 @@ picture is then copied back to Lisp, and to the mapping again by the next
 native operation, which costs far more than a native frame.
 =nl-canvas-native-uploads= and =nl-canvas-native-downloads= count these copies.
 
+* An existing canvas
+
+=(nl-canvas-native-attach CANVAS &optional BLANK MAX-READS)= lets machine code
+draw an ordinary canvas.  BLANK says that it is transparent.  After MAX-READS
+copies back to Lisp the canvas is an ordinary one again by itself, so a program
+that mixes native and other drawing loses little.  nl-canvas-host does this for
+pages.  =(nl-canvas-native-detach CANVAS &optional DISCARD)= ends it at once.
+
 * Memory
 
 =nl-canvas-native-release= frees the mapping.  Canvases which are only dropped

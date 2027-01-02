@@ -49,7 +49,9 @@
 ;; ADDR is nil once the canvas was released.
 (cl-defstruct (nl-canvas-native--state
                (:constructor nl-canvas-native--state-make) (:copier nil))
-  addr bytes where width height)
+  addr bytes where width height
+  (reads 0)                      ; times Lisp took the picture back
+  limit)                         ; reads after which Lisp keeps it, or nil
 
 ;;;; Kernels
 
@@ -466,9 +468,17 @@ The table has the state of the canvas as its only key.")
                                  (aref bytes (+ o 3))))
           (setq i (1+ i) o (+ o 4))))
       (setq nl-canvas-native-downloads (1+ nl-canvas-native-downloads))
-      (setf (nl-canvas-native--state-where state) 'both))
+      (setf (nl-canvas-native--state-where state) 'both)
+      (setf (nl-canvas-native--state-reads state)
+            (1+ (nl-canvas-native--state-reads state))))
     (when write
-      (setf (nl-canvas-native--state-where state) 'lisp))))
+      (setf (nl-canvas-native--state-where state) 'lisp))
+    ;; The picture is in Lisp now, so an attached canvas can stay there.
+    (when (and (nl-canvas-native--state-limit state)
+               (>= (nl-canvas-native--state-reads state)
+                   (nl-canvas-native--state-limit state)))
+      (nl-canvas-native-release canvas)
+      (setf (nl-canvas--canvas-backend canvas) nil))))
 
 (defmacro nl-canvas-native--with-state (canvas state &rest body)
   (declare (indent 2))
@@ -769,8 +779,10 @@ It needs nl-ndarray 0.2.3 or later; older assemblers lack instructions."
                  (error nil)))))
   nl-canvas-native--available)
 
-(defun nl-canvas-native--create (width height color)
-  (let* ((canvas (nl-canvas-create width height))
+(defun nl-canvas-native--attach (canvas where limit)
+  "Give CANVAS a mapping; WHERE says whether its picture is `lisp' or `both'."
+  (let* ((width (nl-canvas--canvas-width canvas))
+         (height (nl-canvas--canvas-height canvas))
          (bytes (* 4096 (/ (+ (* 4 width height) 4095) 4096))))
     (when (> (setq nl-canvas-native--since-reclaim
                    (+ nl-canvas-native--since-reclaim bytes))
@@ -778,7 +790,7 @@ It needs nl-ndarray 0.2.3 or later; older assemblers lack instructions."
       (nl-canvas-native-reclaim))
     (let ((state (nl-canvas-native--state-make
                   :addr (nl-canvas-native--map bytes) :bytes bytes
-                  :where 'both :width width :height height))
+                  :where where :limit limit :width width :height height))
           (table (make-hash-table :test 'eq :weakness 'key)))
       (puthash state t table)
       (push (cons table (cons (nl-canvas-native--state-addr state) bytes))
@@ -798,12 +810,38 @@ It needs nl-ndarray 0.2.3 or later; older assemblers lack instructions."
              :bytes #'nl-canvas-native--bytes
              :over #'nl-canvas-native--over
              :data state))
-      (unless (= color 0)
-        (fillarray (nl-canvas--canvas-pixels canvas) color)
-        (nl-canvas-native--fill-rect (nl-canvas-native--state-addr state) width
-                                     0 0 width height
-                                     (nl-canvas-native--argb color)))
       canvas)))
+
+(defun nl-canvas-native--create (width height color)
+  (let ((canvas (nl-canvas-native--attach (nl-canvas-create width height)
+                                          'both nil)))
+    (unless (= color 0)
+      (fillarray (nl-canvas--canvas-pixels canvas) color)
+      (nl-canvas-native--fill-rect
+       (nl-canvas-native--addr
+        (nl-canvas--backend-data (nl-canvas--canvas-backend canvas)))
+       width 0 0 width height (nl-canvas-native--argb color)))
+    canvas))
+
+(defun nl-canvas-native-attach (canvas &optional blank max-reads)
+  "Let machine code draw CANVAS, an ordinary one, keeping its picture.
+BLANK non-nil says that the picture is transparent, which saves moving it.
+After MAX-READS times of Lisp taking the picture back, CANVAS is an ordinary
+one again.  Return non-nil when machine code draws CANVAS now."
+  (cond ((nl-canvas-native-p canvas) t)
+        ((or (nl-canvas--canvas-backend canvas)
+             (not (nl-canvas-native-available-p)))
+         nil)
+        (t (nl-canvas-native--attach canvas (if blank 'both 'lisp) max-reads)
+           t)))
+
+(defun nl-canvas-native-detach (canvas &optional discard)
+  "Make CANVAS an ordinary canvas again and free its mapping.
+The picture is kept, unless DISCARD is non-nil: then it is unspecified."
+  (when (nl-canvas-native-p canvas)
+    (unless discard (nl-canvas-native--sync canvas nil))
+    (nl-canvas-native-release canvas)
+    (setf (nl-canvas--canvas-backend canvas) nil)))
 
 (defun nl-canvas-native-create (width height &optional color)
   "Return a WIDTH by HEIGHT canvas, transparent or filled with COLOR.

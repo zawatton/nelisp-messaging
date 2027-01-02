@@ -8,6 +8,10 @@
 ;; `nl-canvas-host-gpu-max-reads' reads (getImageData, putImageData, the CPU
 ;; reading the picture back) it goes to the CPU for good, keeping the picture.
 ;; nl-canvas-gpu is loaded only when wanted.
+;;
+;; Without the GPU, nl-canvas-native draws the canvas in machine code when it
+;; is installed and can be used (`nl-canvas-host-native').  The same number of
+;; reads sends the canvas to Lisp for good.
 
 ;;; Code:
 
@@ -20,35 +24,57 @@
 (declare-function nl-canvas-gpu-discard "nl-canvas-gpu")
 (declare-function nl-canvas-gpu-note-read "nl-canvas-gpu")
 (declare-function nl-canvas-gpu-reads "nl-canvas-gpu")
+(declare-function nl-canvas-native-attach "nl-canvas-native")
+(declare-function nl-canvas-native-detach "nl-canvas-native")
+(declare-function nl-canvas-native-p "nl-canvas-native")
 
 (defvar nl-canvas-host-gpu-min-pixels (* 128 128)
   "Smaller 2D canvases stay on the CPU.")
 
 (defvar nl-canvas-host-gpu-max-reads 4
-  "Reads after which a 2D canvas goes back to the CPU.")
+  "Reads after which a 2D canvas goes back to the CPU, or to Lisp.")
+
+(defvar nl-canvas-host-native t
+  "Non-nil to draw 2D canvases in machine code where the GPU does not.")
 
 (defun nl-canvas-host-gpu2d-load ()
   "Return non-nil when nl-canvas-gpu could be loaded."
   (condition-case nil (require 'nl-canvas-gpu nil t) (error nil)))
 
+(defun nl-canvas-host-gpu2d--native (picture reason)
+  "Let machine code draw the transparent PICTURE and return `native'.
+Return REASON when it can't."
+  (if (and nl-canvas-host-native
+           (condition-case nil (require 'nl-canvas-native nil t) (error nil))
+           (nl-canvas-native-attach picture t nl-canvas-host-gpu-max-reads))
+      'native
+    reason))
+
+(defun nl-canvas-host-gpu2d--native-p (picture)
+  "Non-nil when machine code draws PICTURE."
+  (and (fboundp 'nl-canvas-native-p) (nl-canvas-native-p picture)))
+
 (defun nl-canvas-host-gpu2d-attach (picture)
   "Put PICTURE on the GPU when the rule for 2D canvases says so.
-Return `gpu' or the reason why it stays on the CPU."
+Return `gpu', `native' when machine code draws it, or the reason why Lisp
+does.  PICTURE is transparent."
   (cond
-   ((not nl-canvas-host-gpu) 'off)
+   ((not nl-canvas-host-gpu) (nl-canvas-host-gpu2d--native picture 'off))
    ((< (* (nl-canvas--canvas-width picture) (nl-canvas--canvas-height picture))
        nl-canvas-host-gpu-min-pixels)
     'small)
    ((and (nl-canvas-host-gpu2d-load)
          (nl-canvas-gpu-attach picture))
     'gpu)
-   (t 'no-device)))
+   (t (nl-canvas-host-gpu2d--native picture 'no-device))))
 
 (defun nl-canvas-host-gpu2d-discard (picture)
-  "Free the GPU copy of PICTURE, which is being thrown away."
-  (when (and picture (nl-canvas--canvas-backend picture)
-             (fboundp 'nl-canvas-gpu-discard))
-    (nl-canvas-gpu-discard picture)))
+  "Free the copy of PICTURE outside Lisp, which is being thrown away."
+  (when (and picture (nl-canvas--canvas-backend picture))
+    (cond ((nl-canvas-host-gpu2d--native-p picture)
+           (nl-canvas-native-detach picture t))
+          ((fboundp 'nl-canvas-gpu-discard)
+           (nl-canvas-gpu-discard picture)))))
 
 (defun nl-canvas-host-gpu2d-read (picture &optional explicit)
   "Take PICTURE off the GPU when it was read too often.

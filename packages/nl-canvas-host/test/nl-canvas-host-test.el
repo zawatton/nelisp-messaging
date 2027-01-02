@@ -642,6 +642,53 @@ for (var i = 0; i < 6; i++) console.log(a.getImageData(50, 50, 1, 1).data[0]);
                              (and p (nl-canvas-gpu-p p))))
                          (nl-canvas-host-nodes host)))))
 
+(defvar nl-canvas-host-native)
+(ert-deftest nl-canvas-host-native-2d ()
+  "Machine code draws a page without a GPU, and the pixels are those of Lisp."
+  (unless (and (require 'nl-canvas-native nil t) (nl-canvas-native-available-p))
+    (ert-skip "no machine code"))
+  (let ((page "<canvas id=a width=90 height=60></canvas>
+<canvas id=b width=90 height=60></canvas><script>
+var a = document.getElementById('a').getContext('2d');
+var b = document.getElementById('b').getContext('2d');
+var g = b.createLinearGradient(0, 0, 90, 0), n = 0;
+g.addColorStop(0, 'red'); g.addColorStop(1, 'blue');
+function frame() {
+  n++;
+  if (n == 3) a.canvas.width = 90; else a.clearRect(0, 0, 90, 60);
+  a.fillStyle = 'rgba(20,160,40,0.6)';
+  a.beginPath(); a.arc(30 + n, 30, 20.5, 0, 7); a.fill();
+  b.fillStyle = 'green'; b.fillRect(n, 2, 30, 30);
+  b.fillStyle = g; b.fillRect(0, 5 * n, 90, 4);
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script>")
+        results)
+    (dolist (native '(nil t))
+      (let* ((nl-canvas-host-gpu nil) (nl-canvas-host-native native)
+             (host (nl-canvas-host-open page)) pictures)
+        (dotimes (i 8)
+          (nl-canvas-host-frame host (* 20 (1+ i))))
+        (push (sort (mapcar (lambda (c) (nth 2 c))
+                            (plist-get (nl-canvas-host-report host) :canvases))
+                    (lambda (x y) (string< (symbol-name x) (symbol-name y))))
+              results)
+        (dolist (n (nl-canvas-host-nodes host))
+          (when (nl-canvas-host-node-pic n)
+            (push (nl-canvas-image-data-data
+                   (nl-canvas-get-image-data (nl-canvas-host-node-pic n) 0 0 90 60))
+                  pictures)))
+        (push pictures results)
+        (nl-canvas-host-close host)
+        (should-not (cl-some (lambda (n)
+                               (let ((p (nl-canvas-host-node-pic n)))
+                                 (and p (nl-canvas-native-p p))))
+                             (nl-canvas-host-nodes host)))))
+    (should (equal (nth 1 results) '(native reads-often)))
+    (should (equal (nth 3 results) '(off off)))
+    (should (equal (nth 0 results) (nth 2 results)))))
+
 (provide 'nl-canvas-host-test)
 
 ;;; nl-canvas-host-test.el ends here

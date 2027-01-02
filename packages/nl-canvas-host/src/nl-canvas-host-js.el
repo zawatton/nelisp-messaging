@@ -265,7 +265,7 @@ Do nothing when FUNCTION is not a function."
   context-data                   ; record of the 2d context
   broken                         ; an image that failed to load
   data ; data of the image element
-  gpu)                           ; of a 2d canvas: `gpu' or why not
+  gpu)                           ; of a 2d canvas: `gpu', `native' or why not
 
 (defconst nl-canvas-host--max-canvas-pixels (* 4096 4096)
   "Most pixels of one canvas.")
