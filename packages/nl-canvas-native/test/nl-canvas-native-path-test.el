@@ -282,4 +282,26 @@
   ;; Nothing was broken: a picture is still drawn as it should be.
   (should-not (nl-canvas-native-path-test--differing 0 4)))
 
+(ert-deftest nl-canvas-native-path-many-crossings ()
+  "Hundreds of edges which cross, start and end within a row: as in Lisp."
+  (skip-unless (nl-canvas-native-available-p))
+  (let (pictures)
+    (dolist (c (list (nl-canvas-create 90 70 "#fff")
+                     (nl-canvas-native-create 90 70 "#fff")))
+      (dolist (rule '("nonzero" "evenodd"))
+        (nl-canvas-begin-path c)
+        (dotimes (i 300)
+          (nl-canvas-line-to c (- (mod (* i 37.3) 110) 10) (- (mod (* i 53.7) 90) 10)))
+        (dotimes (i 60)
+          (nl-canvas-rect c (mod (* i 31.4) 90) (mod (* i 17.3) 70) 1.3 0.7))
+        (nl-canvas-set-fill-style c "rgba(200,30,90,0.4)")
+        (nl-canvas-fill c rule))
+      (nl-canvas-set-line-join c "round")
+      (nl-canvas-set-line-width c 3)
+      (nl-canvas-stroke c)
+      (push (nl-canvas-image-data-data (nl-canvas-get-image-data c 0 0 90 70))
+            pictures)
+      (when (nl-canvas-native-p c) (nl-canvas-native-release c)))
+    (should (equal (car pictures) (cadr pictures)))))
+
 ;;; nl-canvas-native-path-test.el ends here

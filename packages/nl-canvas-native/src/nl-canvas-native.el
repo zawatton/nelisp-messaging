@@ -456,26 +456,33 @@ else `linear' or `radial' gradient, or a `smooth' or `nearest' picture."
       (xor32 rax rax) (mov ,(p 'k) rax)
       :sample
       (movabs rax 6) (imul rax ,(p 'row)) (add rax ,(p 'k)) (mov r10 rax)
+      ;; The crossings of this sample, sorted.  The active edges are kept in the
+      ;; order of the sample before, which is nearly that of this one, so the
+      ;; insertion sort moves little.  r11 counts the crossings; edges which
+      ;; the sample misses go to the end.
+      (mov rbx ,(p 'cross)) (mov r12 ,(p 'active))
       (xor32 r11 r11) (xor32 rcx rcx)
       :edge
-      (mov rdi ,(p 'active)) (mov r9 (m rdi rcx 8))
-      (mov rax (m r9)) (cmp r10 rax) (jl :skip)
-      (mov rax (m r9 nil 1 8)) (cmp r10 rax) (jge :skip)
+      (mov r9 (m r12 rcx 8))
+      (mov rax (m r9)) (cmp r10 rax) (jl :missed)
+      (mov rax (m r9 nil 1 8)) (cmp r10 rax) (jge :missed)
       (mov rax (m r9 nil 1 16)) (mov rdx rax) (add rdx (m r9 nil 1 24))
       (mov (m r9 nil 1 16) rdx)
       (sar rax 8)
       (mov rdx ,(p 'low)) (cmp rax rdx) (jge :low-ok) (mov rax rdx) :low-ok
       (mov rdx ,(p 'high)) (cmp rax rdx) (jle :high-ok) (mov rax rdx) :high-ok
-      (shl rax 2)
+      (shl rax 2) (add r11 1)
       (mov rdx (m r9 nil 1 32)) (cmp rdx 0) (jle :insert) (add rax 1)
+      (jmp :insert)
+      :missed (movabs rax ,(ash 1 61))
       :insert
-      ;; Insertion sort of the crossings.
-      (mov rdi ,(p 'cross)) (mov rdx r11)
+      (mov rdx rcx)
       :sift (test rdx rdx) (jz :put)
-      (mov r8 (m rdi rdx 8 -8)) (cmp r8 rax) (jle :put)
-      (mov (m rdi rdx 8) r8) (sub rdx 1) (jmp :sift)
-      :put (mov (m rdi rdx 8) rax) (add r11 1)
-      :skip
+      (mov r8 (m rbx rdx 8 -8)) (cmp r8 rax) (jle :put)
+      (mov (m rbx rdx 8) r8)
+      (mov rsi (m r12 rdx 8 -8)) (mov (m r12 rdx 8) rsi)
+      (sub rdx 1) (jmp :sift)
+      :put (mov (m rbx rdx 8) rax) (mov (m r12 rdx 8) r9)
       (add rcx 1) (cmp rcx ,(p 'nact)) (jl :edge)
       (test r11 r11) (jz :sampled)
       (mov ,(p 'nc) r11)
