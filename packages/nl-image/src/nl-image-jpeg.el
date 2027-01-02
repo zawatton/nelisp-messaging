@@ -631,7 +631,7 @@ WS is a work vector of 64; STRIDE is the width of the plane OUT."
               (nl-image-jpeg--state-cnt st) 0
               (nl-image-jpeg--state-hit st) nil
               (nl-image-jpeg--state-eobrun st) 0)
-        (nl-image-jpeg--mcus st (vconcat (nreverse scan)) ss se ah al)
+        (nl-image-jpeg-native-scan st (vconcat (nreverse scan)) ss se ah al)
         (nl-image-jpeg--state-pos st)))))
 
 (defun nl-image-jpeg--mcus (st scan ss se ah al)
@@ -924,7 +924,9 @@ WS is a work vector of 64; STRIDE is the width of the plane OUT."
                 (setq pos (if (= m #xda) (nl-image-jpeg--scan st body end) end)))))))))
     (unless (> (nl-image-jpeg--state-scans st) 0)
       (nl-image--error 'bad-data "no picture data"))
-    (nl-image-jpeg--output st)))
+    (nl-image-jpeg-native-output st)))
 
 (provide 'nl-image-jpeg)
+;; Machine code for the scans and the picture; it needs the definitions above.
+(require 'nl-image-jpeg-native)
 ;;; nl-image-jpeg.el ends here
