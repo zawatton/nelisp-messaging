@@ -845,3 +845,25 @@
     (should (equal (funcall sweep 0) (funcall sweep 1)))
     (should (equal (aref (nth 2 (funcall sweep 0)) 2) (* nl-canvas--samples 68)))))
 
+(ert-deftest nl-canvas-test-measure-again ()
+  "A text measured before has the measures of the state it is asked in."
+  (skip-unless (nl-canvas-find-font 'latin))
+  (let ((c (nl-canvas-create 10 10)) (seen nil))
+    (dolist (change (list #'ignore
+                          (lambda (c) (setf (nl-canvas--state-font-size (nl-canvas--st c)) 23.0))
+                          (lambda (c) (nl-canvas-set-text-align c 'center))
+                          (lambda (c) (nl-canvas-set-text-baseline c 'top))
+                          (lambda (c) (setf (nl-canvas--state-letter-spacing (nl-canvas--st c)) 2.0))
+                          (lambda (c) (setf (nl-canvas--state-word-spacing (nl-canvas--st c)) 3.0))))
+      (funcall change c)
+      (dolist (text (list "AV To" (concat "AV" " To") "" "x"))
+        (let ((fresh (nl-canvas--measure-text c text)))
+          (should (equal fresh (nl-canvas-measure-text c text)))
+          (let ((again (nl-canvas-measure-text c text)))
+            (should (equal fresh again))
+            ;; The caller may change what it got.
+            (setcar (cdr again) -1)
+            (should (equal fresh (nl-canvas-measure-text c text))))))
+      (push (nl-canvas-measure-text c "AV To") seen))
+    (should (= 6 (length (delete-dups seen))))
+    (should-error (nl-canvas-measure-text c 5) :type 'nl-canvas-error)))

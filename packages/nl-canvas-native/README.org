@@ -25,6 +25,9 @@ CPU) =nl-canvas-native-create= returns a canvas without the back end.
   (this is how the chart copies its fixed layer).
 - The frame bytes for a window, over its background.
 
+- =nl-canvas-native-coverage=: how much of each pixel a shape covers, used by
+  nl-canvas-gpu for the shapes which it does not leave to the GPU.
+
 Anything else (gradients, patterns, clip paths which are not upright
 rectangles, effects, reading pixels) is done by nl-canvas in Lisp.  The whole
 picture is then copied back to Lisp, and to the mapping again by the next

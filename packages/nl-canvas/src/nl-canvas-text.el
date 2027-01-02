@@ -249,12 +249,53 @@
       ('ideographic (- descent))
       (_ 0.0))))
 
+(defvar nl-canvas--measured nil
+  "Measured texts: a list of (FONTS . TABLE), the font list last used first.")
+
+(defun nl-canvas--measured-table (fonts)
+  "Return the table of texts measured with the list FONTS."
+  (let ((entry (cl-find-if (lambda (e)
+                             (let ((a (car e)) (b fonts))
+                               (while (and a b (eq (car a) (car b)))
+                                 (setq a (cdr a) b (cdr b)))
+                               (not (or a b))))
+                           nl-canvas--measured)))
+    (if entry
+        (unless (eq entry (car nl-canvas--measured))
+          (setq nl-canvas--measured
+                (cons entry (delq entry nl-canvas--measured))))
+      (setq entry (cons fonts (make-hash-table :test 'equal)))
+      (setq nl-canvas--measured
+            (cons entry (seq-take nl-canvas--measured 7))))
+    (cdr entry)))
+
 (defun nl-canvas-measure-text (canvas text)
   "Return the metrics of TEXT as a plist, the values of `TextMetrics'.
 The keys are :width, :actual-bounding-box-left, -right, -ascent and -descent,
 :font-bounding-box-ascent and -descent, :em-height-ascent and -descent,
 :hanging-baseline, :alphabetic-baseline and :ideographic-baseline; :ascent and
 :descent are those of the font box from the alphabetic baseline."
+  (if (not (and (stringp text) (< (length text) 256)))
+      (nl-canvas--measure-text canvas text)
+    (let* ((st (nl-canvas--st canvas))
+           (table (nl-canvas--measured-table (nl-canvas--fonts-of canvas)))
+           ;; All that the measures depend on.
+           (key (list text (nl-canvas--state-font-size st)
+                      (nl-canvas--state-text-align st)
+                      (nl-canvas--state-text-baseline st)
+                      (nl-canvas--state-letter-spacing st)
+                      (nl-canvas--state-word-spacing st)
+                      (nl-canvas--state-kerning st)))
+           (found (gethash key table)))
+      (unless found
+        (setq found (nl-canvas--measure-text canvas text))
+        (when (>= (hash-table-count table) 512)
+          (clrhash table))
+        (puthash (cons (copy-sequence text) (cdr key)) found table))
+      (copy-sequence found))))
+
+(defun nl-canvas--measure-text (canvas text)
+  "`nl-canvas-measure-text' without looking for an earlier result."
   (let* ((layout (nl-canvas--layout canvas text))
          (width (car layout))
          (st (nl-canvas--st canvas))

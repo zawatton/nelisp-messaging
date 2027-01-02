@@ -128,9 +128,23 @@ Return a list of (NUMBER . PERCENT-P), or nil when TEXT is not one."
   (delete "" (mapcar (lambda (f) (string-trim (string-trim f) "[\"']+" "[\"']+"))
                      (split-string text ","))))
 
+(defvar nl-canvas-host-css--font-cache (make-hash-table :test 'equal)
+  "Parsed CSS fonts; the value is nil for a string that is not valid.")
+
 (defun nl-canvas-host-css-font (string)
   "Parse the CSS font shorthand STRING.
-Return (SIZE BOLD ITALIC FAMILIES CANONICAL), or nil when it is not valid."
+Return (SIZE BOLD ITALIC FAMILIES CANONICAL), or nil when it is not valid.
+The result is kept for the next time: don't change it."
+  (let ((found (gethash string nl-canvas-host-css--font-cache 'none)))
+    (when (eq found 'none)
+      (setq found (nl-canvas-host-css--parse-font string))
+      (when (>= (hash-table-count nl-canvas-host-css--font-cache) 256)
+        (clrhash nl-canvas-host-css--font-cache))
+      (puthash (copy-sequence string) found nl-canvas-host-css--font-cache))
+    found))
+
+(defun nl-canvas-host-css--parse-font (string)
+  "`nl-canvas-host-css-font' without looking for an earlier result."
   (when (and (< (length string) 500)
              (string-match
               (concat "\\`[ \t]*\\(\\(?:[-a-zA-Z0-9]+[ \t]+\\)*\\)\\("

@@ -15,6 +15,9 @@
 (require 'cl-lib)
 (require 'nl-canvas)
 (require 'nelisp-gpu-frame)
+(require 'nl-canvas-native nil t)      ; coverage in machine code
+
+(declare-function nl-canvas-native-coverage "nl-canvas-native")
 
 (defgroup nl-canvas-gpu nil
   "Canvas drawing on the GPU."
@@ -1033,7 +1036,16 @@ progression, so modular uint32 arithmetic on the device is exact."
       (nl-canvas-gpu--coverage-of polygons evenodd bounds width mask x y w h))))
 
 (defun nl-canvas-gpu--coverage-of (polygons evenodd bounds width mask x y w h)
-  "The coverage bytes of POLYGONS in the rectangle X Y W H, times MASK."
+  "The coverage bytes of POLYGONS in the rectangle X Y W H, times MASK.
+Machine code makes them when nl-canvas-native is installed."
+  (or (and (not mask) (fboundp 'nl-canvas-native-coverage)
+           (nl-canvas-native-coverage polygons evenodd x y w h
+                                      (aref bounds 1)))
+      (nl-canvas-gpu--lisp-coverage-of
+       polygons evenodd bounds width mask x y w h)))
+
+(defun nl-canvas-gpu--lisp-coverage-of (polygons evenodd bounds width mask x y w h)
+  "`nl-canvas-gpu--coverage-of' in Lisp."
   (let* ((cover (make-string (* w h) 0))
          (shape (and mask (gethash mask nl-canvas--mask-shapes)))
          (solid (and shape (cdr shape)))
