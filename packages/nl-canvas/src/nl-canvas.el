@@ -491,7 +491,7 @@ A point outside the canvas is (0 0 0 0)."
         (mod (- end start) tau)))))
 
 (defun nl-canvas--elliptic-point (m x y rx ry cr sr u v)
-  "Return the device point by the matrix M of U, V on the unit circle of an ellipse.
+  "The device point by M of U, V on the unit circle of an ellipse.
 CR and SR are the cosine and sine of its rotation."
   (let ((px (+ x (- (* cr rx u) (* sr ry v))))
         (py (+ y (* sr rx u) (* cr ry v))))

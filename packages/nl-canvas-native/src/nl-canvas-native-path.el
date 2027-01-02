@@ -736,8 +736,8 @@ Return (PARAMS ROUND CAPS HALF-WIDTH SCALE ROOT)."
 (defun nl-canvas-native-path--line (data count src closed raw job)
   "Add the pieces of one polyline of COUNT points to the outlines.
 The points are the elements DATA of a subpath, or when DATA is nil those at
-SRC.  RAW says they are device points.  JOB is what `nl-canvas-native-path--setup'
-returned.  Return nil when DATA is not as expected."
+SRC.  RAW says they are device points.
+JOB is what `nl-canvas-native-path--setup' returned.  Return nil when DATA is not as expected."
   (let* ((params (car job))
          (work (car (setq nl-canvas-native--work
                           (nl-canvas-native--grow nl-canvas-native--work
