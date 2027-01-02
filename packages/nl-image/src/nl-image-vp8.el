@@ -13,6 +13,8 @@
 (require 'nl-image-common)
 (require 'nl-image-vp8-tables)
 
+(declare-function nl-image-vp8-native-picture "nl-image-vp8-native" (f data))
+
 ;;; Boolean decoder (section 7)
 
 ;; VALUE holds the window of the stream; its top COUNT bits are below the
@@ -763,7 +765,9 @@ PLANES are (Y STRIDE U V STRIDE); INNER is non-nil to filter subblock edges."
   "Return the picture of the key frame in DATA from START to END."
   (let ((f (nl-image-vp8--header data start end)))
     (nl-image--spend (* 2 (nl-image-vp8--frame-width f) (nl-image-vp8--frame-height f)))
-    (nl-image-vp8--rgba f (nl-image-vp8--decode-planes f))))
+    (or (nl-image-vp8-native-picture f data)
+        (nl-image-vp8--rgba f (nl-image-vp8--decode-planes f)))))
 
 (provide 'nl-image-vp8)
+(require 'nl-image-vp8-native)
 ;;; nl-image-vp8.el ends here
