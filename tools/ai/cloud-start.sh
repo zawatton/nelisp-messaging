@@ -14,11 +14,21 @@ mkdir -p "$W/compat"
     curl -fsSL --retry 3 https://raw.githubusercontent.com/zawatton/nelisp/b3ff386225fce26fdd84c3afb012c3073c5389fd/standalone-compat/ert.el -o "$W/compat/ert.new"
     echo "db15fa1220aea9d2fb464b758babb03ecff269d434cfdeca29d9cf65bedf97f3  $W/compat/ert.new" | sha256sum -c --quiet
     mv "$W/compat/ert.new" "$W/compat/ert.el"; }
+grep -q 'skip-unless' "$W/compat/ert.el" || python3 - "$W/compat/ert.el" <<'PY'
+import sys
+t = open(sys.argv[1]).read(); i = t.rindex("(provide 'ert)")
+open(sys.argv[1], "w").write(t[:i] + """(unless (fboundp 'skip-unless)
+  (defmacro skip-unless (form) `(unless ,form (ert-skip "not here"))))
+
+""" + t[i:])
+PY
+# The assembler of the machine code.
+[ -d "$W/nl-ndarray/packages" ] || git clone -q --depth 1 https://github.com/zawatton/nl-ndarray "$W/nl-ndarray"
 [ -f "$W/nelix/nelix-builder.el" ] || git clone -q --depth 1 https://github.com/zawatton/nelix "$W/nelix"
 cat > "$W/env" <<X
 export LANG=C.UTF-8 LC_ALL=C.UTF-8 EMACS=emacs
 export NELISP_NO_RUNTIME_DUMP=1  # plain start, as users have it: fewer functions than with the editor image
-export NELISP=$W/runtime/target/nelisp NELISP_COMPAT=$W/compat NL_NELIX=$W/nelix
+export NELISP=$W/runtime/target/nelisp NELISP_COMPAT=$W/compat NL_NELIX=$W/nelix NL_NDARRAY=$W/nl-ndarray/packages/nl-ndarray/src
 ulimit -v 8388608
 X
 . "$W/env"
