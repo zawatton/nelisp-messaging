@@ -77,12 +77,10 @@ the document loses its drawing buffer after a frame.
 
 ** Machine code for 2D canvases
 Where [[file:../nl-canvas-native/README.org][nl-canvas-native]] is installed and can be used, machine code
-draws every 2D canvas first, unless =nl-canvas-host-native= is nil.  After
-=nl-canvas-host-gpu-max-reads= copies of the picture back to Lisp the canvas
-leaves it for good: for the GPU, by the rule below, when gradients, patterns or
-scaled pictures were mostly the reason, else (=getImageData=, shadows, blend
-modes) for Lisp.  =nl-canvas-host-report= says =native=, =gpu= or =reads-often=.
-The pixels are the same.
+draws every 2D canvas, unless =nl-canvas-host-native= is nil.  After
+=nl-canvas-host-gpu-max-reads= copies of the picture back to Lisp (=getImageData=,
+shadows, blend modes, patterns, conic gradients) Lisp draws the canvas for good.
+=nl-canvas-host-report= says =native= or =reads-often=.  The pixels are the same.
 
 ** GPU for 2D canvases
 With =nl-canvas-host-gpu= (default t) a 2D canvas that machine code does not draw

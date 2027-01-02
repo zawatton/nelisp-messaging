@@ -310,4 +310,215 @@
     (dotimes (_ 200) (nl-canvas-native-create 256 256))
     (should (< (- (length nl-canvas-native--registry) before) 100))))
 
+;;;; Gradients
+
+(defun nl-canvas-native-test--gradient (c next)
+  "Return a gradient for the canvas C chosen by NEXT."
+  (let* ((number (lambda ()
+                   (let ((v (- (funcall next 130) 20)))
+                     (pcase (funcall next 4)
+                       (0 v) (1 (+ v 0.5)) (2 (+ v (/ (funcall next 97) 97.0)))
+                       (_ (* v 0.001))))))
+         (g
+          (pcase (funcall next 8)
+            ;; Exact ties on whole pixels.
+            (0 (nl-canvas-create-linear-gradient 0 0 (+ 1023 (funcall next 2)) 0))
+            (1 (nl-canvas-create-linear-gradient 0.5 0 1023.5 0))
+            ;; Steep, tiny and degenerate.
+            (2 (let ((x (funcall number)))
+                 (nl-canvas-create-linear-gradient
+                  x 3 (+ x (nth (funcall next 5) '(0 1e-7 1e-5 0.01 1.5))) 3)))
+            ((or 3 4) (nl-canvas-create-linear-gradient
+                       (funcall number) (funcall number)
+                       (funcall number) (funcall number)))
+            (5 (let ((x (funcall number)) (y (funcall number)))
+                 (nl-canvas-create-radial-gradient
+                  x y (funcall next 20) x y (funcall next 60))))
+            ;; Two circles; the focus may be outside and qa zero.
+            (6 (let ((x (funcall number)) (y (funcall number))
+                     (r (funcall next 30)) (d (funcall next 40)))
+                 (nl-canvas-create-radial-gradient
+                  x y r (+ x d) y (+ r d))))
+            (_ (nl-canvas-create-radial-gradient
+                (funcall number) (funcall number) (funcall next 30)
+                (funcall number) (funcall number) (funcall next 50))))))
+    (ignore c)
+    (dotimes (_ (funcall next 6))
+      (nl-canvas-add-color-stop
+       g (nth (funcall next 7) '(0 0.25 0.5 0.5 0.75 0.999 1))
+       (nth (funcall next 6) '("#3060c0" "rgba(200,30,40,0.5)" "#0a0"
+                               "rgba(9,9,9,0.01)" "rgba(250,250,0,0)" "#fff"))))
+    g))
+
+(defun nl-canvas-native-test--transform (c next)
+  (pcase (funcall next 5)
+    (0 (nl-canvas-rotate c (/ (funcall next 60) 10.0)))
+    (1 (nl-canvas-transform c 1.2 0.3 -0.4 0.9 5 -3))
+    (2 (nl-canvas-translate c (/ (funcall next 40) 7.0) (funcall next 9))
+       (nl-canvas-scale c (nth (funcall next 3) '(0.1 1.7 -2))
+                        (nth (funcall next 3) '(1 0.3 5))))))
+
+(defun nl-canvas-native-test--clip (c next)
+  (when (= (funcall next 4) 0)
+    (nl-canvas-begin-path c)
+    (nl-canvas-arc c 40 30 (+ 5 (funcall next 40)) 0 7)
+    (nl-canvas-clip c)))
+
+(defun nl-canvas-native-test--gradient-scene (c next)
+  (dotimes (_ 5)
+    (nl-canvas-save c)
+    (nl-canvas-set-global-alpha c (nth (funcall next 3) '(1.0 0.5 0.03)))
+    (nl-canvas-native-test--clip c next)
+    (nl-canvas-native-test--transform c next)
+    (let ((g (nl-canvas-native-test--gradient c next)))
+      (nl-canvas-set-fill-style c g)
+      (nl-canvas-set-stroke-style c g))
+    (pcase (funcall next 5)
+      (0 (nl-canvas-fill-rect c -20 -10 (+ 1 (funcall next 150))
+                              (+ 1 (funcall next 100))))
+      (1 (nl-canvas-begin-path c)
+         (nl-canvas-arc c (funcall next 97) (funcall next 61)
+                        (1+ (funcall next 60)) 0 7)
+         (nl-canvas-fill c))
+      (2 (nl-canvas-set-line-width c (1+ (funcall next 20)))
+         (nl-canvas-begin-path c)
+         (nl-canvas-move-to c (- (funcall next 120) 20) (funcall next 60))
+         (nl-canvas-line-to c (funcall next 120) (- (funcall next 90) 15))
+         (nl-canvas-stroke c))
+      (3 (nl-canvas-begin-path c)
+         (nl-canvas-move-to c (- (funcall next 200) 100) -5)
+         (dotimes (_ 4)
+           (nl-canvas-line-to c (- (funcall next 200) 50) (- (funcall next 120) 30)))
+         (nl-canvas-fill c nil 'evenodd))
+      (_ (nl-canvas-fill-rect c 0 0 97 61)))
+    (nl-canvas-restore c)))
+
+;;;; Pictures
+
+(defun nl-canvas-native-test--source (next native)
+  "Return a picture chosen by NEXT, drawn by machine code when NATIVE."
+  (let* ((w (nth (funcall next 7) '(1 2 7 16 33 64 130)))
+         (h (nth (funcall next 7) '(1 3 8 15 32 61 129)))
+         (p (if native (nl-canvas-native-create w h) (nl-canvas-create w h))))
+    (nl-canvas-native-test--paint-source p next)
+    p))
+
+(defun nl-canvas-native-test--paint-source (p next)
+  (let ((w (nl-canvas-width p)) (h (nl-canvas-height p)))
+    (dotimes (_ 12)
+      (nl-canvas-set-fill-style
+       p (format "rgba(%d,%d,%d,%s)" (funcall next 256) (funcall next 256)
+                 (funcall next 256)
+                 (nth (funcall next 5) '("1" "1" "0.5" "0.01" "0"))))
+      (nl-canvas-fill-rect p (- (funcall next (1+ w)) 1) (- (funcall next (1+ h)) 1)
+                           (1+ (funcall next (1+ w))) (1+ (funcall next (1+ h)))))))
+
+(defun nl-canvas-native-test--picture-scene (c next sources)
+  "Draw pictures of SOURCES on C as chosen by NEXT."
+  (dotimes (_ 6)
+    (nl-canvas-save c)
+    (nl-canvas-set-global-alpha c (nth (funcall next 3) '(1.0 0.5 0.03)))
+    (nl-canvas-native-test--clip c next)
+    (when (= (funcall next 3) 0) (nl-canvas-native-test--transform c next))
+    (when (= (funcall next 4) 0) (nl-canvas-set-image-smoothing c nil))
+    (when (= (funcall next 8) 0) (nl-canvas-set-image-smoothing-quality c 'high))
+    (let* ((s (nth (funcall next (length sources)) sources))
+           (w (nl-canvas-width s))
+           (h (nl-canvas-height s))
+           (x (/ (- (funcall next 400) 100) 4.0))
+           (y (/ (- (funcall next 240) 60) 4.0)))
+      (pcase (funcall next 5)
+        (0 (nl-canvas-draw-image c s x y))
+        (1 (nl-canvas-draw-image c s (funcall next 60) (funcall next 40)))
+        ;; Small, several halvings.
+        (2 (nl-canvas-draw-image c s x y (/ (1+ (funcall next 60)) 5.0)
+                                 (/ (1+ (funcall next 60)) 5.0)))
+        (3 (nl-canvas-draw-image c s x y (1+ (funcall next 150))
+                                 (1+ (funcall next 100))))
+        (_ (nl-canvas-draw-image
+            c s (/ (funcall next (* 4 w)) 4.0) (/ (funcall next (* 4 h)) 4.0)
+            (/ (1+ (funcall next (* 4 w))) 4.0) (/ (1+ (funcall next (* 4 h))) 4.0)
+            x y (- (funcall next 120) 20) (1+ (funcall next 80))))))
+    (nl-canvas-restore c)))
+
+(defun nl-canvas-native-test--differing-shades (count draw)
+  "The seeds below COUNT for which (DRAW CANVAS NEXT) differs."
+  (cl-loop for seed below count
+           unless (nl-canvas-native-test--same
+                   97 61 (nth (% seed 3) '(nil "#fff" "rgba(10,20,30,0.4)"))
+                   (lambda (c)
+                     (funcall draw c (nl-canvas-native-test--random seed))))
+           collect seed))
+
+(defun nl-canvas-native-test--pictures (c next)
+  (let ((sources (cl-loop for i below 3
+                          collect (nl-canvas-native-test--source
+                                   next (= (% i 2) 0)))))
+    (nl-canvas-native-test--picture-scene c next sources)
+    ;; A source which changed between two draws.
+    (dolist (s sources)
+      (nl-canvas-native-test--paint-source s next))
+    (nl-canvas-native-test--picture-scene c next sources)))
+
+(ert-deftest nl-canvas-native-gradients ()
+  (let ((before nl-canvas-native-calls))
+    (should-not (nl-canvas-native-test--differing-shades
+                 nl-canvas-native-test--seeds
+                 #'nl-canvas-native-test--gradient-scene))
+    (when (nl-canvas-native-available-p)
+      (should (> nl-canvas-native-calls before)))))
+
+(ert-deftest nl-canvas-native-scaled-pictures ()
+  (should-not (nl-canvas-native-test--differing-shades
+               nl-canvas-native-test--seeds
+               #'nl-canvas-native-test--pictures)))
+
+(ert-deftest nl-canvas-native-shading-stays-in-machine-code ()
+  (skip-unless (nl-canvas-native-available-p))
+  (let* ((c (nl-canvas-native-create 97 61 "#fff"))
+         (s (nl-canvas-native-create 40 40 "#a05010"))
+         (o (nl-canvas-create 40 40 "#105010"))
+         (downloads nl-canvas-native-downloads)
+         (g (nl-canvas-create-linear-gradient 0 0 97 61))
+         (r (nl-canvas-create-radial-gradient 30 30 2 40 30 50))
+         (calls nl-canvas-native-calls))
+    (dolist (gradient (list g r))
+      (nl-canvas-add-color-stop gradient 0 "#000")
+      (nl-canvas-add-color-stop gradient 1 "rgba(1,200,3,0.5)")
+      (nl-canvas-set-fill-style c gradient)
+      (nl-canvas-fill-rect c 3 3 80 50))
+    (dolist (p (list s o))
+      (nl-canvas-rotate c 0.2)
+      (nl-canvas-draw-image c p 3.5 4 70 50)
+      (nl-canvas-draw-image c p 3 4 9 7)
+      (nl-canvas-set-image-smoothing c nil)
+      (nl-canvas-draw-image c p 3 4 60 50)
+      (nl-canvas-set-image-smoothing c t))
+    (should (= downloads nl-canvas-native-downloads))
+    (should (>= (- nl-canvas-native-calls calls) 8))
+    (nl-canvas-native-release c)
+    (nl-canvas-native-release s)))
+
+(ert-deftest nl-canvas-native-source-copies-are-bounded ()
+  (skip-unless (nl-canvas-native-available-p))
+  (let ((c (nl-canvas-native-create 30 30))
+        (sources (cl-loop for i below 40 collect (nl-canvas-create 9 9 "#123456"))))
+    (dolist (s sources)
+      (nl-canvas-draw-image c s 1 2 20 20))
+    (should (<= (length nl-canvas-native--sources)
+                nl-canvas-native--sources-kept))
+    (nl-canvas-native-release c)))
+
+(ert-deftest nl-canvas-native-broken-shading-constant-is-seen ()
+  (skip-unless (nl-canvas-native-available-p))
+  (unwind-protect
+      (progn
+        (setq nl-canvas-native--code nil)
+        (let ((nl-canvas-native--rounding 0))
+          (should (nl-canvas-native-test--differing-shades
+                   10 #'nl-canvas-native-test--gradient-scene))
+          (should (nl-canvas-native-test--differing-shades
+                   10 #'nl-canvas-native-test--pictures))))
+    (setq nl-canvas-native--code nil)))
+
 ;;; nl-canvas-native-test.el ends here
