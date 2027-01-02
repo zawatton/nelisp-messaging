@@ -216,6 +216,17 @@ console.log(JSON.stringify(out))")
    globalThis[s]=5; console.log({}.toString.call(globalThis), globalThis[s], Object.getOwnPropertySymbols(globalThis).includes(s), delete globalThis[s], globalThis[s])"
   "[object Window] 5 true true undefined")
 
+(ert-deftest nl-js-number-strings ()
+  "Numbers are written with the shortest digits, as browsers do."
+  (pcase-dolist (`(,n ,s)
+                 '((0.5 "0.5") (-2.25 "-2.25") (0.016666666666666666 "0.016666666666666666")
+                   (1e-6 "0.000001") (1.5e-7 "1.5e-7") (1e-7 "1e-7") (1e21 "1e+21")
+                   (1.5e22 "1.5e+22") (123456789012345680000.0 "123456789012345680000")
+                   (9007199254740992.0 "9007199254740992") (1e20 "100000000000000000000")
+                   (5e-324 "5e-324") (1.7976931348623157e308 "1.7976931348623157e+308")
+                   (100.0 "100") (12345.678 "12345.678") (-0.0 "0")))
+    (should (equal (nl-js--number-to-string n) s))))
+
 (provide 'nl-js-test)
 
 ;;; nl-js-test.el ends here

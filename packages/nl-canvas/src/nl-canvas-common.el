@@ -162,7 +162,7 @@ The result is (BYTES PREMULTIPLIED OPAQUE), as in the `frame' slot."
     (nl-canvas--canvas-pixels canvas)))
 
 (cl-defstruct (nl-canvas--state (:constructor nl-canvas--state-make)
-                                (:copier nl-canvas--state-copy))
+                                (:copier nil))
   (matrix (vector 1.0 0.0 0.0 1.0 0.0 0.0))
   (fill-style #x000000ff)
   (stroke-style #x000000ff)
@@ -194,6 +194,16 @@ The result is (BYTES PREMULTIPLIED OPAQUE), as in the `frame' slot."
   ;; The clip mask (a vector of 0..255 per pixel) or nil, and its bounds.
   (mask nil)
   (bounds nil))
+
+(defmacro nl-canvas--state-copy-1 (state)
+  "Code which makes a record with the slots of STATE, a variable."
+  `(record ,@(cl-loop for i to (length (cdr (cl-struct-slot-info 'nl-canvas--state)))
+                      collect `(aref ,state ,i))))
+
+(defun nl-canvas--state-copy (state)
+  "Return a copy of STATE.
+On NeLisp this is much faster than `copy-sequence' of a record."
+  (nl-canvas--state-copy-1 state))
 
 ;; A subpath: points newest first, in device coordinates, as (X . Y).
 (cl-defstruct (nl-canvas--sub (:constructor nl-canvas--sub-make) (:copier nil))
