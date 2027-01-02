@@ -307,6 +307,12 @@ SVG and Skia blurs do."
 (defun nl-canvas--shadow-layer (layer color dx dy sigma)
   "Return (SHADOW X Y): the shadow of LAYER in COLOR, moved by DX, DY and blurred.
 X and Y are the corner of SHADOW relative to that of LAYER."
+  (let* ((b (nl-canvas--canvas-backend layer))
+         (shadow (and b (nl-canvas--backend-shadow b))))
+    (or (and shadow (funcall shadow layer color dx dy sigma))
+        (nl-canvas--shadow-layer-cpu layer color dx dy sigma))))
+
+(defun nl-canvas--shadow-layer-cpu (layer color dx dy sigma)
   (let* ((w (nl-canvas--canvas-width layer))
          (h (nl-canvas--canvas-height layer))
          (source (nl-canvas--peek layer))
@@ -484,8 +490,9 @@ with a layer and the position of its corner."
                              (+ (nl-canvas--canvas-height canvas) reach)))))
     (if (and (< x0 x1) (< y0 y1))
         (let* ((b (nl-canvas--canvas-backend canvas))
-               ;; Shadows and colour filters are computed from the pixels.
-               (remote (and b (not shadow)
+               ;; Colour filters are computed from the pixels, and shadows
+               ;; too unless the back end has its own.
+               (remote (and b (or (not shadow) (nl-canvas--backend-shadow b))
                             (cl-every (lambda (op) (eq (car op) 'blur)) ops)))
                (layer (if remote
                           (funcall (nl-canvas--backend-layer b)
@@ -497,7 +504,10 @@ with a layer and the position of its corner."
           (when shadow
             (cl-destructuring-bind (under x y)
                 (nl-canvas--shadow-layer layer color dx dy sigma)
-              (nl-canvas--composite canvas under (+ x0 x) (+ y0 y) mode)))
+              (nl-canvas--composite canvas under (+ x0 x) (+ y0 y) mode)
+              (when remote
+                (let ((ub (nl-canvas--canvas-backend under)))
+                  (when ub (funcall (nl-canvas--backend-release ub) under))))))
           (nl-canvas--composite canvas layer x0 y0 mode)
           (when remote (funcall (nl-canvas--backend-release b) layer)))
       ;; A shape wholly outside still clears in some modes; an empty path,

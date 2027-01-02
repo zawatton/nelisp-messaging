@@ -4,10 +4,10 @@
 
 (nelix-package
  :name "nl-canvas-native"
- :version "0.1.5"
+ :version "0.1.6"
  :class 'emacs-package
  :systems
- '((x86_64-linux :source (:type url :url "file://dist/nl-canvas-native-0.1.5.tar.gz" :sha256 "sha256-727a7cca874c185c1ffb2efceab172b9d6af96918b260f18198be90fcabfc151") :dependencies ("nl-canvas") :install (:type build :build-system emacs-package :pname "nl-canvas-native" :load-paths ("src") :extra-data-paths ("README.org") :features (nl-canvas-native)))
-   (x86_64-windows :source (:type url :url "file://dist/nl-canvas-native-0.1.5.tar.gz" :sha256 "sha256-727a7cca874c185c1ffb2efceab172b9d6af96918b260f18198be90fcabfc151") :dependencies ("nl-canvas") :install (:type build :build-system emacs-package :pname "nl-canvas-native" :load-paths ("src") :extra-data-paths ("README.org") :features (nl-canvas-native)))))
+ '((x86_64-linux :source (:type url :url "file://dist/nl-canvas-native-0.1.6.tar.gz" :sha256 "sha256-1cd4926e4ce646a81a2b743f613e7922893fffb814cc51a5d6147562ba8678a3") :dependencies ("nl-canvas") :install (:type build :build-system emacs-package :pname "nl-canvas-native" :load-paths ("src") :extra-data-paths ("README.org") :features (nl-canvas-native)))
+   (x86_64-windows :source (:type url :url "file://dist/nl-canvas-native-0.1.6.tar.gz" :sha256 "sha256-1cd4926e4ce646a81a2b743f613e7922893fffb814cc51a5d6147562ba8678a3") :dependencies ("nl-canvas") :install (:type build :build-system emacs-package :pname "nl-canvas-native" :load-paths ("src") :extra-data-paths ("README.org") :features (nl-canvas-native)))))
 
 ;;; nl-canvas-native.el ends here
