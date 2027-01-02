@@ -101,18 +101,27 @@ The default one uses nl-webgl-js when it can be loaded.  While it is nil,
             (max 1.0 (nl-canvas--state-miter-limit st))
             (+ (abs (aref m 0)) (abs (aref m 1)) (abs (aref m 2)) (abs (aref m 3)))))))
 
+(defmacro nl-canvas-host-2d--reach (x y)
+  "Widen X0 Y0 X1 Y1 by the point X, Y."
+  `(let ((x ,x) (y ,y))
+     (when (< x x0) (setq x0 x))
+     (when (> x x1) (setq x1 x))
+     (when (< y y0) (setq y0 y))
+     (when (> y y1) (setq y1 y))))
+
 (defun nl-canvas-host-2d--damage-path (d c grow)
-  "Record the bounds of the current path of C grown by GROW."
+  "Record the bounds of the current path of C grown by GROW.
+A curve lies within its control points, so it is not evaluated for this."
   (if (nl-canvas--state-effects (nl-canvas--st c))
       (nl-canvas-host-2d--all d)
     (let ((x0 1e30) (y0 1e30) (x1 -1e30) (y1 -1e30))
       (dolist (sub (nl-canvas--canvas-path c))
-        (dolist (p (nl-canvas--sub-points sub))
-          (let ((x (car p)) (y (cdr p)))
-            (when (< x x0) (setq x0 x))
-            (when (> x x1) (setq x1 x))
-            (when (< y y0) (setq y0 y))
-            (when (> y y1) (setq y1 y)))))
+        (dolist (e (nl-canvas--sub-data sub))
+          (if (consp e)
+              (nl-canvas-host-2d--reach (car e) (cdr e))
+            (nl-canvas-host-2d--reach (aref e 0) (aref e 1))
+            (nl-canvas-host-2d--reach (aref e 2) (aref e 3))
+            (nl-canvas-host-2d--reach (aref e 4) (aref e 5)))))
       (when (<= x0 x1)
         (nl-canvas-host--damage (nl-canvas-host-ctx-node d)
                                 (- x0 grow 1) (- y0 grow 1) (+ x1 grow 1) (+ y1 grow 1))))))
